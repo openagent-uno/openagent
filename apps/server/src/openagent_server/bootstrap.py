@@ -226,7 +226,7 @@ def standalone_spec_resolver(config, *, environment=None):
         "tool-search", "vault", "vault-gate", "attachments", "logs",
         "memory-search", "scheduler", "mcp-manager", "model-manager",
         "workflow-manager", "events-manager", "budget-manager", "skills",
-        "skill-data", "delegation", "ptc",
+        "skill-data", "delegation", "ptc", "connector-attachments",
     })
 
     selected_tools = _server_host_selection(config)

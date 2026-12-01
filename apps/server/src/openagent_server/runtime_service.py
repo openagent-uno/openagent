@@ -565,7 +565,8 @@ class NativeRuntimeService:
             from openagent_server.document_vault import create_dream_evidence
             registry.bind(DocumentDreamEvidence, await create_dream_evidence(self,self.document_vault))
         from openagent_server.attachment_publisher import build_attachment_publisher
-        registry.bind("attachments.publisher", build_attachment_publisher(self))
+        attachment_publisher = build_attachment_publisher(self)
+        registry.bind("attachments.publisher", attachment_publisher)
         if self.code_executor is not None:
             registry.bind(CodeExecutor, self.code_executor)
             registry.bind("code_executor", self.code_executor)
@@ -600,6 +601,11 @@ class NativeRuntimeService:
             modules=(executor,),
             profile=profile,
             module_catalog=build_module_catalog(),
+        )
+        from openagent_server.connector_attachments import register_connector_attachments
+
+        register_connector_attachments(
+            self.runtime, self.agent.memory_db, attachment_publisher, environment,
         )
         if hasattr(self.agent, "extensions"):
             from openagent_server.dashboard_capabilities import DashboardCapabilities

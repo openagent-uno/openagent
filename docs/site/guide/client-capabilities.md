@@ -164,6 +164,11 @@ download reference. Iroh request readers pause with the HTTP parser's
 backpressure while the multipart handler stages the transfer in bounded
 blocks.
 
+When a server-local connector needs to use a file from a connected device,
+OpenAgent can request the file through that device's attachment picker and
+stage the original bytes without putting them into the model context. This
+requires the server's [connector attachment configuration](./connector-operations#files-for-server-local-mcp-tools).
+
 The gateway activates a capability socket after sending its authenticated
 registration acknowledgement. Desktop then checks heartbeat acknowledgements
 to detect a stalled connection.

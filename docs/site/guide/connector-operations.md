@@ -279,6 +279,35 @@ missing credential key, recover the matching key from the protected backup
 before starting the host. Do not clear records or create a new key to bypass
 the recovery error.
 
+### Files for server-local MCP tools
+
+Some local MCP tools accept a file path in a directory managed by the
+connector. On macOS or Linux, set `OPENAGENT_CONNECTOR_ATTACHMENTS` in the
+standalone server process environment to enable staging for those exact tools.
+The value is JSON keyed by MCP source ID. Use exact tool names as listed by
+OpenAgent's tool discovery, including the source prefix.
+
+```json
+{
+  "local-mail": {
+    "directory": "/srv/openagent/mail-attachments/openagent",
+    "tools": ["local_mail_reply_with_attachments"]
+  }
+}
+```
+
+Create the directory with mode `0700` under the connector's allowed path,
+owned by the server user. The connector must run locally over stdio and be
+able to read files in nested directories there. Restart the server to apply
+changes. Use the connector's existing retention policy for staged copies.
+
+In a private interactive session, the agent can stage a session attachment or
+request one exact file up to 32 MiB from an authorized connected device. It passes the
+staged path to the connector through its ordinary attachment argument. The
+session and tool authorizations still apply to each operation. The staging
+tool prepares the file without sending a provider request or adding an
+attachment to the current chat reply.
+
 ## Embedding host opt-in
 
 Go embedding hosts import the same versioned connector module. They retain their
