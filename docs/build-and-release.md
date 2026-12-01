@@ -24,16 +24,17 @@ manifest with source hashes, package versions, SHA-256 digests, and whether
 the source snapshot contains uncommitted changes. Use a new empty output
 directory for each build. This prevents an old CLI wheel from overwriting
 the separately owned client transport package.
-When building the standalone server, the builder resolves the newest published
-release in each OpenAgent dependency family, then compiles against exact
-versioned artifacts. A server build also compiles the Python product components
-that share its Core constraints. The active Core and Tools families include published beta
-releases. Connectors use their stable family. The server snapshot embeds the
+When building the standalone server, the builder resolves Core, Connectors and
+Channel Bridges from published releases, then compiles against exact versioned
+artifacts. A server build also compiles the Python product components that share
+its Core constraints. Core and Channel Bridges include published beta releases.
+Connectors use their stable family. The server snapshot embeds the
 matching connector SDK and native bundle lock. The build manifest records the
 selected tags, manifest digests, wheels and generated input hashes. Qualification
 installs that same wheel set and runs the product tests before publication.
-The separately published Host Tools dependency and its exact capability-host
-dependency retain their checked-in compatible pair.
+The separately published Host Tools wheel, its exact dependencies and the
+execution wheel retain their checked-in compatible set. In particular, Host
+Tools and Execution must use the same Shell wheel.
 
 Set `OPENAGENT_RELEASE_TOKEN` to an optional read-only API token for builds that
 share GitHub's anonymous rate limit. For an offline or historical build with the

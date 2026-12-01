@@ -14,9 +14,19 @@ from resolve_upstream import Releases, asset_url, family, verify_asset
 DEPENDENCY = re.compile(r'"(openagent-[a-z0-9-]+)(\[[^"\]]+\])?==[^"]+"')
 CONSTRAINT = re.compile(r'"(openagent-[a-z0-9-]+) @ [^"]+"')
 URL_SOURCE = re.compile(r'(?m)^(openagent-[a-z0-9-]+) = \{ url = "[^"]+" \}$')
-# The published Host Tools wheel currently requires an older, exact capability
-# host. Keep that independent dependency until its owner releases a cohesive set.
-HOST_COMPATIBILITY_PINS = {"openagent-host-tools", "openagent-capability-host"}
+# Host Tools depends on exact versions of its component wheels. Execution and
+# Host Tools also share the same exact Shell dependency. Resolve their checked-in
+# set together so a newer Tools release cannot leave this set uninstallable.
+HOST_COMPATIBILITY_PINS = {
+    "openagent-host-tools",
+    "openagent-capability-host",
+    "openagent-device-tools",
+    "openagent-editor",
+    "openagent-execution",
+    "openagent-filesystem",
+    "openagent-shell",
+    "openagent-tool-protocol",
+}
 
 
 def refresh_project(source: str, wheels: dict[str, dict]) -> str:
