@@ -1394,7 +1394,7 @@ class Gateway:
                 await asyncio.sleep(interval)
                 if not self.clients:
                     continue
-                snap = await telemetry.snapshot()
+                snap = await telemetry.snapshot(refresh_details=False)
                 await self.broadcast({
                     "type": P.SYSTEM_SNAPSHOT,
                     "snapshot": snap,

@@ -83,9 +83,14 @@ rejects token, bridge and agent-peer identities. See
 | `pong` | `{}` | Keep-alive ack |
 | `audio_start` / `audio_chunk` / `audio_end` | `{session_id, …}` | TTS audio streaming |
 | `resource_event` | `{resource, action, id}` | Broadcast on MCP/vault/task/config mutations |
-| `system_snapshot` | `{cpu_percent, ram_percent, disk_percent}` | System health broadcast |
+| `system_snapshot` | `{snapshot}` | Host metrics every two seconds while clients are connected |
 | `error` | `{text}` | Recoverable error |
 | `command_result` | `{text}` | Response to a slash command |
+
+The system broadcast samples CPU, RAM and network throughput on each tick.
+It reuses the top process list and socket count for up to ten seconds.
+`GET /api/system` refreshes those details immediately and updates the shared
+sample used by the broadcasts.
 
 ### Attachments
 

@@ -15,7 +15,8 @@ Two surfaces:
     re-renders without polling.
 
 Network and per-process CPU rates are deltas between consecutive ticks,
-so the first snapshot has zeroes — every subsequent one has live values.
+so the first snapshot has zeroes. Broadcasts reuse the most recent process
+list and socket count for up to :data:`DETAIL_INTERVAL_S` seconds.
 """
 
 from __future__ import annotations
@@ -33,10 +34,11 @@ if TYPE_CHECKING:
 
 logger = logging.getLogger(__name__)
 
-# How often the gateway pushes a snapshot. 2s feels live without
-# burning CPU on the iter-processes call (which can take 50–200ms on
-# busy hosts).
+# Push CPU, memory and throughput at the dashboard's live cadence.
 BROADCAST_INTERVAL_S = 2.0
+# Process and socket enumeration scans the whole host. Several gateways on
+# the same machine would otherwise repeat those scans on every broadcast.
+DETAIL_INTERVAL_S = 10.0
 
 # Cap on the process list returned per snapshot. Top N by CPU.
 MAX_PROCESSES = 25
@@ -59,6 +61,7 @@ class SystemTelemetry:
         self._prev_net_ts: float = 0.0
         self._lock = asyncio.Lock()
         self._primed = False
+        self._details: tuple[float, list[dict[str, Any]], int] | None = None
         # Disk usage cache. On macOS we shell out to osascript to read
         # the URL-resource keys that match Finder (purgeable-aware),
         # and that costs ~100ms — too much to redo every 2s tick. Disk
@@ -80,7 +83,7 @@ class SystemTelemetry:
         self._primed = True
         await asyncio.to_thread(_prime_cpu)
 
-    async def snapshot(self) -> dict[str, Any]:
+    async def snapshot(self, *, refresh_details: bool = True) -> dict[str, Any]:
         """Collect a full telemetry snapshot.
 
         Runs the psutil calls in a worker thread so a slow
@@ -89,11 +92,15 @@ class SystemTelemetry:
         """
         async with self._lock:
             await self.prime()
-            return await asyncio.to_thread(self._collect)
+            return await asyncio.to_thread(self._collect, refresh_details)
 
-    def _collect(self) -> dict[str, Any]:
-        import psutil
-
+    def _collect(self, refresh_details: bool) -> dict[str, Any]:
+        monotonic_now = time.monotonic()
+        details = self._details
+        if refresh_details or details is None or monotonic_now - details[0] >= DETAIL_INTERVAL_S:
+            details = (monotonic_now, _collect_processes(), _safe_connection_count())
+            self._details = details
+        _, processes, connections = details
         now = time.time()
         snap: dict[str, Any] = {
             "timestamp": now,
@@ -102,8 +109,8 @@ class SystemTelemetry:
             "memory": _collect_memory(),
             "swap": _collect_swap(),
             "disks": self._collect_disks_cached(now),
-            "network": self._collect_network(now),
-            "processes": _collect_processes(),
+            "network": self._collect_network(now, connections),
+            "processes": processes,
         }
         return snap
 
@@ -123,7 +130,7 @@ class SystemTelemetry:
         self._disks_cache_ts = now
         return disks
 
-    def _collect_network(self, now: float) -> dict[str, Any]:
+    def _collect_network(self, now: float, connections: int) -> dict[str, Any]:
         import psutil
 
         try:
@@ -142,7 +149,6 @@ class SystemTelemetry:
             self._prev_net_ts = now
 
         primary_iface, ipv4, ipv6 = _primary_interface()
-        connections = _safe_connection_count()
 
         return {
             "primary_iface": primary_iface,
