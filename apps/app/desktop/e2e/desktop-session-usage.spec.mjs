@@ -1,0 +1,132 @@
+import { mkdtemp, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { dirname, join, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { _electron as electron, expect, test } from '@playwright/test';
+import { DeterministicGateway } from './fixtures.mjs';
+
+const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
+const nativeConnections = ['first', 'second'].map((name, index) => ({
+  provider: name, provider_id: index + 1, enabled: true, reachable: true, metrics: null,
+  accounts: [{ id: `${name}-account`, name: `${name} account`, status: index === 0 ? 'rate_limited' : 'ok',
+    quota: { primary_window_minutes: 300, primary_used_percent: index === 0 ? 100 : 20,
+      primary_reset_after_s: 7200, secondary_window_minutes: 10080, secondary_used_percent: 36 } }],
+}));
+
+class UsageGateway extends DeterministicGateway {
+  pin = null;
+  usageStatus = 200;
+
+  handleChatSocket(socket) {
+    socket.on('message', raw => {
+      const frame = JSON.parse(raw.toString());
+      this.chatFrames.push(frame);
+      if (frame.type === 'auth') socket.send(JSON.stringify({ type: 'auth_ok', agent_name: this.accountId, version: 'e2e' }));
+    });
+  }
+
+  async handleHttp(request, response) {
+    const path = new URL(request.url, 'http://fixture').pathname;
+    function json(body, status = 200) {
+      response.writeHead(status, { 'Content-Type': 'application/json', 'Access-Control-Allow-Origin': '*' }).end(JSON.stringify(body));
+    }
+    if (request.method === 'OPTIONS') return super.handleHttp(request, response);
+    if (path === '/api/agent/identity') return json({ name: this.accountId, system_prompt: '', revision: '0'.repeat(64), thumbnail: null });
+    if (path === '/api/accounts') {
+      return this.usageStatus === 200
+        ? json({ providers: this.accountId === 'Atlas' ? nativeConnections : [] })
+        : json({ error: 'Quota temporarily unavailable' }, this.usageStatus);
+    }
+    if (path === '/api/models') {
+      return json({ models: nativeConnections.map((provider, index) => ({
+        id: index + 1, provider_id: provider.provider_id, provider_name: provider.provider,
+        framework: 'api-based', kind: 'llm', model: 'text', runtime_id: `${provider.provider}:text`,
+        display_name: 'Text model', enabled: true, provider_enabled: true, is_classifier: index === 0, metadata: {},
+      })) });
+    }
+    if (path === '/api/sessions/e2e-session/model') {
+      if (request.method === 'PUT') {
+        const chunks = [];
+        for await (const chunk of request) chunks.push(chunk);
+        this.pin = JSON.parse(Buffer.concat(chunks).toString()).runtime_id;
+      } else if (request.method === 'DELETE') {
+        this.pin = null;
+      }
+      return json({ session_id: 'e2e-session', runtime_id: this.pin, pinned: this.pin !== null });
+    }
+    if (path === '/api/sessions/e2e-session/context') {
+      return json({ session_id: 'e2e-session', context_window: 10_000, used_tokens: 7_800, used_pct: 78,
+        sections: [{ key: 'messages', label: 'Messages', tokens: 7_800, pct: 78 }, { key: 'free', label: 'Free', tokens: 2_200, pct: 22 }] });
+    }
+    return super.handleHttp(request, response);
+  }
+}
+
+test('shows context and quota, switches the session account, and stages a reviewed agent handoff', async () => {
+  const profile = await mkdtemp(join(tmpdir(), 'openagent-session-usage-'));
+  const accounts = ['Atlas', 'Nova'];
+  const [atlas, nova] = await Promise.all(accounts.map(async accountId => {
+    const gateway = await new UsageGateway({ accountId, networkId: accountId, deviceId: 'usage-device',
+      agentNodeId: accountId, webRoot: resolve(root, '../universal/dist') }).start();
+    gateway.runMessages = [{ role: 'user', text: `Original work on ${accountId}`, timestamp: 1700000000 }];
+    return gateway;
+  }));
+  let app;
+  try {
+    app = await electron.launch({ cwd: root,
+      args: [root, `--user-data-dir=${profile}`, '--use-mock-keychain'],
+      env: { ...process.env, NODE_ENV: 'test', OPENAGENT_DESKTOP_E2E: '1',
+        HOME: profile, USERPROFILE: profile, XDG_CONFIG_HOME: join(profile, '.config'),
+        OPENAGENT_DESKTOP_E2E_RENDERER_URL: atlas.baseUrl,
+        OPENAGENT_DESKTOP_E2E_LOOPBACK: JSON.stringify([atlas, nova].map(gateway => gateway.loopbackConfig())) },
+    });
+    const page = await app.firstWindow();
+    await page.setViewportSize({ width: 1280, height: 820 });
+    await page.evaluate(async ids => {
+      await window.desktop.setItem('openagent:accounts', JSON.stringify(ids.map(id => ({
+        id, name: id, network: 'desktop-e2e', handle: 'e2e-user', agentHandle: 'e2e-agent',
+        isLocal: true, createdAt: Date.now(),
+      }))));
+      await window.desktop.setItem('openagent:activeConnection', JSON.stringify({ accountId: ids[0] }));
+    }, accounts);
+    await page.reload();
+    await expect(page.getByText('Original work on Atlas')).toBeVisible();
+    const composer = page.getByPlaceholder('Message OpenAgent...');
+    await expect.poll(async () => (await composer.boundingBox())?.height).toBeGreaterThanOrEqual(64);
+    await page.getByRole('button', { name: 'Context 78%', exact: true }).click();
+    await expect(page.getByText('Session context', { exact: true })).toBeVisible();
+    await expect(page.getByText('Messages', { exact: true }).last()).toBeVisible();
+    await page.getByRole('button', { name: /^Usage, Limited/ }).click();
+    await expect(page.getByText(/Weekly · 36% used/).last()).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Use account first account' })).toHaveCount(0);
+    await page.getByRole('button', { name: 'Use account second account' }).click();
+    await expect.poll(() => atlas.pin).toBe('second:text');
+    await expect(page.getByRole('button', { name: 'Usage, 64% left' })).toBeVisible();
+
+    atlas.usageStatus = 503;
+    await page.getByRole('button', { name: 'Refresh usage' }).click();
+    await expect(page.getByText('Last reported usage. Refresh failed.')).toBeVisible();
+    await expect(page.getByText('second account', { exact: true })).toBeVisible();
+    atlas.usageStatus = 200;
+    await page.getByRole('button', { name: 'Refresh usage' }).click();
+    await expect(page.getByText('Last reported usage. Refresh failed.')).toHaveCount(0);
+
+    await composer.fill('Draft before moving');
+    await page.getByRole('button', { name: 'Continue on another agent' }).click();
+    const preview = page.getByRole('textbox', { name: 'Handoff draft' });
+    await expect(preview).toHaveValue(/Original work on Atlas[\s\S]*Draft before moving/);
+    await page.getByRole('radio', { name: 'Nova', exact: true }).click();
+    await preview.fill('Reviewed continuation for Nova');
+    await page.getByRole('button', { name: 'Open draft' }).click();
+    await expect(page.getByTestId('agent-rail-account-Nova').getByTestId('selected-agent-marker')).toBeVisible();
+    await expect(composer).toHaveValue('Reviewed continuation for Nova');
+    await expect(page.getByRole('button', { name: 'Usage', exact: true })).toBeVisible();
+    await expect(page.getByText('Original work on Atlas')).toHaveCount(0);
+    expect(nova.chatFrames.some(frame => JSON.stringify(frame).includes('Reviewed continuation for Nova'))).toBe(false);
+    expect(nova.pin).toBeNull();
+  } finally {
+    await app?.close();
+    await Promise.all([atlas.close(), nova.close()]);
+    await rm(profile, { recursive: true, force: true });
+  }
+});

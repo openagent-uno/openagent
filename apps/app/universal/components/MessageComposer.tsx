@@ -126,6 +126,8 @@ export interface MessageComposerProps {
   alwaysListening?: boolean;
   onToggleAlwaysListen?: () => void;
   placeholder?: string;
+  inputMinHeight?: number;
+  inputMaxHeight?: number;
   showHint?: boolean;                  // default true (Enter / Shift+Enter)
   /** Forwarded to the underlying text field so a parent can focus it
    *  programmatically — used by the chat screen's type-to-focus, which
@@ -165,6 +167,8 @@ export default function MessageComposer({
   alwaysListening,
   onToggleAlwaysListen,
   placeholder = 'Message OpenAgent...',
+  inputMinHeight = COMPOSER_INPUT_BASE_HEIGHT,
+  inputMaxHeight = inputMinHeight * 4,
   showHint = true,
   inputRef,
   topAccessory,
@@ -185,7 +189,6 @@ export default function MessageComposer({
   const [slashActive, setSlashActive] = useState(0);
   const [modelMenuOpen, setModelMenuOpen] = useState(false);
   const fieldRef = useRef<any>(null);
-  const baseFieldHeightRef = useRef<number | null>(null);
   const setFieldRef = useCallback((node: any) => {
     fieldRef.current = node;
     if (!inputRef) return;
@@ -205,15 +208,12 @@ export default function MessageComposer({
     if (Platform.OS !== 'web') return;
     const el = fieldRef.current as HTMLTextAreaElement | null;
     if (!el) return;
-    const measuredBase = baseFieldHeightRef.current
-      ?? Math.ceil(el.getBoundingClientRect().height || COMPOSER_INPUT_BASE_HEIGHT);
-    baseFieldHeightRef.current = measuredBase;
-    const maxHeight = measuredBase * 4;
-    el.style.height = `${measuredBase}px`;
-    const nextHeight = Math.min(Math.max(measuredBase, el.scrollHeight), maxHeight);
+    el.style.height = `${inputMinHeight}px`;
+    const contentHeight = el.scrollHeight;
+    const nextHeight = Math.min(Math.max(inputMinHeight, contentHeight), inputMaxHeight);
     el.style.height = `${nextHeight}px`;
-    el.style.overflowY = el.scrollHeight > maxHeight ? 'auto' : 'hidden';
-  }, [input]);
+    el.style.overflowY = contentHeight > inputMaxHeight ? 'auto' : 'hidden';
+  }, [input, inputMinHeight, inputMaxHeight]);
   const acceptSlash = useCallback((cmd: SlashCommand) => {
     // A command whose argument is picked from the model list opens the
     // composer's built-in picker instead of dropping the user into a
@@ -464,8 +464,8 @@ export default function MessageComposer({
                 paddingLeft: 0, paddingRight: 0, paddingTop: 6, paddingBottom: 6,
                 color: colors.text, fontSize: 14, lineHeight: 1.5,
                 fontFamily: font.sans,
-                minHeight: COMPOSER_INPUT_BASE_HEIGHT,
-                maxHeight: COMPOSER_INPUT_BASE_HEIGHT * 4,
+                minHeight: inputMinHeight,
+                maxHeight: inputMaxHeight,
                 overflowY: 'hidden',
                 resize: 'none', outline: 'none',
               } as any}
@@ -473,7 +473,7 @@ export default function MessageComposer({
           ) : (
             <TextInput
               ref={setFieldRef as any}
-              style={styles.textInput}
+              style={[styles.textInput, { minHeight: inputMinHeight, maxHeight: inputMaxHeight }]}
               value={input} onChangeText={onInputChange}
               placeholder={placeholder} placeholderTextColor={colors.textMuted}
               // multiline inputs insert a newline on Return by default;
@@ -757,8 +757,6 @@ const styles = StyleSheet.create({
   textInput: {
     flex: 1, color: colors.text, fontSize: 14,
     paddingVertical: 6, paddingHorizontal: 0,
-    minHeight: COMPOSER_INPUT_BASE_HEIGHT,
-    maxHeight: COMPOSER_INPUT_BASE_HEIGHT * 4,
   },
   composerActions: {
     flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between',

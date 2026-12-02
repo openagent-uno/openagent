@@ -2246,6 +2246,7 @@ export async function deleteSkill(name: string): Promise<void> {
  *  dead proxy comes back as `reachable: false` rather than stalling. */
 export async function listServingAccounts(): Promise<ProviderAccounts[]> {
   const data = await get<{ providers: ProviderAccounts[] }>('/api/accounts');
+  if (!Array.isArray(data?.providers)) throw new Error('The agent returned no account usage report.');
   return data.providers;
 }
 
