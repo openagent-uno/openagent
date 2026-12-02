@@ -144,6 +144,7 @@ def _shape_model(row: dict[str, Any]) -> dict[str, Any]:
         "runtime_id": row["runtime_id"],
         "model": row["model"],
         "display_name": display_name,
+        **({key: row[key] for key in ("chat_options", "description") if row.get(key) is not None}),
         "tier_hint": row.get("tier_hint"),
         "enabled": bool(row.get("enabled", True)),
         "is_classifier": bool(row.get("is_classifier", False)),
@@ -228,6 +229,12 @@ async def handle_list_db(request: web.Request) -> web.Response:
         provider_id=provider_id,
         kind=kind,
     )
+    if request.query.get("chat_options") == "1" and kind == "llm":
+        from openagent_core.session_control import SessionControl
+
+        control = SessionControl(request.app["gateway"].agent)
+        if chat_catalog := getattr(control, "chat_catalog", None):
+            rows = await chat_catalog(rows)
     shaped = [_shape_model(r) for r in rows]
 
     # Append the synthetic Piper row only when no real TTS row exists

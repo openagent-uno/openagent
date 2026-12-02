@@ -20,14 +20,9 @@ Two sources, merged behind one endpoint:
   and tracks each one's health. That pool is in-process, so it is read
   directly rather than over HTTP.
 
-The honest part: **quota is reported only when the upstream reports it.**
-The Codex proxy returns a real ``used_percent`` against a real window; the
-Claude proxy returns only "limited / not limited", because Anthropic does
-not tell it more — it learns an account is spent by being told 429. So
-``quota`` is ``null`` for those accounts and the client must say "not
-reported" rather than draw a meter it invented. A fabricated headroom number
-on this screen is worse than no number: it is the one an operator would plan
-around.
+Quota is only reported for windows the provider supplied. Claude's fractional
+usage and absolute reset times from inference headers are normalized to the
+same percentage and reset-duration fields as the other account sources.
 
 Fail-soft throughout. A proxy that is down, slow, or not a proxy at all
 yields ``reachable: false`` and an empty account list — never a 500, and
@@ -38,6 +33,8 @@ this endpoint sits behind a UI that must paint.
 from __future__ import annotations
 
 import asyncio
+import math
+import time
 from typing import TYPE_CHECKING, Any
 
 if TYPE_CHECKING:
@@ -133,7 +130,7 @@ def account_status(raw: dict, now_ms: int) -> str:
     expires = raw.get("expires_at_ms")
     expired_without_refresh = (isinstance(expires, (int, float)) and expires < now_ms
                                and raw.get("has_refresh_token") is False)
-    if raw.get("auth_expired") is True or expired_without_refresh or any(m in error for m in _AUTH_ERROR_MARKERS):
+    if raw.get("status") == "auth_expired" or raw.get("auth_expired") is True or expired_without_refresh or any(m in error for m in _AUTH_ERROR_MARKERS):
         return "auth_expired"
     until = raw.get("limited_until_ms")
     if raw.get("limited") and (not isinstance(until, (int, float)) or until > now_ms):
@@ -151,19 +148,43 @@ def provider_status(entry: dict) -> str:
     return "rate_limited" if "rate_limited" in states else "auth_expired"
 
 
+def _normalise_quota(raw: Any, now_ms: int) -> dict | None:
+    if not isinstance(raw, dict):
+        return None
+    quota = _pick(raw, _QUOTA_FIELDS)
+
+    def number(key: str) -> float | None:
+        value = raw.get(key)
+        if type(value) in (int, float) and math.isfinite(value) and value >= 0:
+            return value
+        return None
+
+    for window, suffix, minutes in (("primary", "5h", 300), ("secondary", "7d", 10080)):
+        percent_key = f"{window}_used_percent"
+        used = number(f"util_{suffix}")
+        if percent_key in quota or used is None or not math.isfinite(used * 100):
+            continue
+        reset = number(f"reset_{suffix}")
+        seconds_left = reset - now_ms / 1000 if reset else None
+        if seconds_left is not None and seconds_left <= 0:
+            continue
+        quota[percent_key] = used * 100
+        quota[f"{window}_window_minutes"] = minutes
+        if seconds_left is not None:
+            quota[f"{window}_reset_after_s"] = math.ceil(seconds_left)
+    return quota or None
+
+
 def _normalise_account(raw: Any, now_ms: int | None = None) -> dict | None:
     if not isinstance(raw, dict):
         return None
     out = _pick(raw, _ACCOUNT_FIELDS)
     if not out.get("id") and not out.get("name"):
         return None
-    quota = _pick(raw.get("quota"), _QUOTA_FIELDS)
-    # An empty dict would render as "quota known, all zeroes". Null means
-    # "this upstream does not report quota", which is a different claim.
-    out["quota"] = quota or None
+    now_ms = int(time.time() * 1000) if now_ms is None else now_ms
+    out["quota"] = _normalise_quota(raw.get("quota"), now_ms)
     out["source"] = "proxy"
-    import time
-    out["status"] = account_status(raw, int(time.time() * 1000) if now_ms is None else now_ms)
+    out["status"] = account_status(raw, now_ms)
     return out
 
 
@@ -437,7 +458,9 @@ async def handle_list(request):
 
     if native:
         from openagent_server.provider_management import for_request
-        admin, context = await for_request(request)
+        # This grant is confined to the account snapshot. Other management
+        # endpoints still use the owner-only authorizer.
+        admin, context = await for_request(request, usage_only=True)
         import time
         import httpx
         slots = asyncio.Semaphore(4)
