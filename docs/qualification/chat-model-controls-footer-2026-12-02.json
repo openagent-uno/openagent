@@ -1,0 +1,25 @@
+{
+  "date": "2026-12-02",
+  "components": ["app"],
+  "status": "source-and-local-desktop-qualified",
+  "checks": {
+    "app_common_tests_passed": 315,
+    "desktop_tests_passed": 157,
+    "universal_typecheck": "passed",
+    "expo_web_export": "passed",
+    "electron_mac": {
+      "passed": 2,
+      "scenarios": [
+        "Auto and another provider show effort and speed in the footer. Browsing leaves the pin intact. Choosing an effort from a preview pins its runtime, Auto clears the pin and the speed menu applies registered presets.",
+        "Agent switching preserves saved logins and drawer geometry."
+      ]
+    },
+    "local_install": {
+      "platform": "macOS arm64",
+      "shell_version": "1.1.0-beta.77",
+      "code_signature_and_packaged_smoke": "passed",
+      "signed_in_catalog": "The Codex Sol preview displays Effort Default and High. The Speed dropdown opens and lists the registered Default speed."
+    }
+  },
+  "release_scope": "Local renderer update only."
+}

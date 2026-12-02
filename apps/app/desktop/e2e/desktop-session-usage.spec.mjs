@@ -104,6 +104,7 @@ test('shows context and quota, switches the session account, and stages a review
     await page.getByRole('button', { name: 'Context 78%', exact: true }).click();
     await expect(page.getByText('Session context', { exact: true })).toBeVisible();
     await expect(page.getByText('Messages', { exact: true }).last()).toBeVisible();
+    await page.getByRole('button', { name: 'Close usage details' }).click();
 
     const modelButton = page.getByRole('button', { name: 'Choose model', exact: true });
     const picker = page.getByTestId('chat-model-picker');
