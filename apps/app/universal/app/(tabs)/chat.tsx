@@ -19,7 +19,7 @@ import {
 } from 'react-native';
 
 import type { Attachment } from '../../../common/types';
-import { sessionHandoffDraft } from '../../../common/session-usage';
+import { accountAtLimit, sessionHandoffDraft } from '../../../common/session-usage';
 import { hasUnloadedTail } from '../../../common/transcript-window';
 import { runRoutePath, type RunLaunchTarget, type MemoryTarget } from '../../../common/types';
 import { mergeOutboundTranscript, unconfirmedMessages } from '../../../common/shared-transcript';
@@ -69,7 +69,7 @@ import {
 } from '../../services/api';
 import { chatModelOption } from '../../../common/chat-model-options';
 import type { ModelEntry, GatewayCommandSpec, ProviderAccounts } from '../../../common/types';
-import { formatDuration } from '../../components/AccountsPanel';
+import { accountState, formatDuration, quotaWindows } from '../../components/accountQuota';
 
 // Commands that act on the agent, not on one conversation: they must be
 // sent without a session_id (see WSClient.sendCommand). Everything else is
@@ -1600,7 +1600,7 @@ export default function ChatScreen() {
     const out = new Map<string, { hint: string; tone: 'ok' | 'warn' | 'bad' | undefined }>();
     for (const p of accounts ?? []) {
       if (!p.accounts.length) continue;
-      const usable = p.accounts.filter((a) => !a.limited && !a.dead);
+      const usable = p.accounts.filter(account => account.enabled !== false && accountState(account) === 'ok' && !accountAtLimit(account));
       if (usable.length === 0) {
         // Everything is cooling down: say when the earliest one returns.
         const soonest = p.accounts
@@ -1614,9 +1614,8 @@ export default function ChatScreen() {
         });
         continue;
       }
-      const withQuota = usable
-        .map((a) => a.quota?.primary_used_percent)
-        .filter((v): v is number => typeof v === 'number');
+      const withQuota = usable.map(quotaWindows).filter(windows => windows.length > 0)
+        .map(windows => Math.max(...windows.map(window => window.usedPercent)));
       if (withQuota.length === 0) {
         // No upstream quota to report — say "available", never a fake 100%.
         out.set(p.provider, { hint: 'available', tone: 'ok' });

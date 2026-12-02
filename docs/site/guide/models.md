@@ -114,9 +114,10 @@ choice applies to that conversation. The provider still applies its declared
 routing and fallback policy. Multi-account pools display their reported quota
 and continue to route internally. **Use automatic routing** clears the pin.
 
-The model picker searches the enabled catalog by model, provider or
-account. Sections carry the product's provider marks and group multiple
-connections independently. **Effort** and **Speed** select registered presets on
+Provider tabs sit above the search field and show the selected provider's
+enabled catalog. Search within that provider by model or account. The tabs
+carry the product's provider marks and the model list groups each account
+connection independently. **Effort** and **Speed** select registered presets on
 the same connection and preserve the other setting when a matching preset
 exists. The session pin identifies the exact registered preset, and global
 provider settings stay in model administration.
