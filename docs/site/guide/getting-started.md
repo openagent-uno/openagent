@@ -1,9 +1,9 @@
 # Getting Started
 
 OpenAgent is available as the standalone product or as independently versioned
-libraries. The desktop section shows the newest stable App when available.
-Server and CLI links follow each component's version order. See
-[downloads](../downloads) for platform packages and release qualification.
+libraries. Each component's downloads show its newest stable release when
+available. See [downloads](../downloads) for platform packages and release
+qualification.
 
 ## Desktop app
 
@@ -28,9 +28,11 @@ embedded Core supports other topologies through host-supplied optional grants.
 
 The server and thin remote CLI are portable Python 3.11+ wheels. The interpreter
 must include `venv` and `ensurepip` (for example, `python3-venv` on Debian).
-Choose the release above, then use its manifest and installation notes to acquire
-the complete dependency set. Keep first-party versions aligned when the server
-and CLI share an environment.
+Download the [standalone installer](https://openagent.uno/install.sh) and run it with `--server` or
+`--cli`. The installer verifies the release's pinned wheel and native
+dependencies. For an exact historical version, use the installer and
+installation notes linked from that release. Upgrade both commands when the
+Server and CLI share an environment.
 
 A Framework wheel alone is not the complete standalone installation: its qualified
 distribution also uses independently versioned Core, modules, native Host Tools and

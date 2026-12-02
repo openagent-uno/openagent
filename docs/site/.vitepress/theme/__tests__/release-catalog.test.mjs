@@ -2,8 +2,8 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import {latestMatch,fetchCatalogue,assetLabel,REPOSITORY} from '../release-catalog.ts';
 const asset=(tag,name)=>({name,size:1024,browser_download_url:`https://github.com/${REPOSITORY}/releases/download/${tag}/${name}`});
-const app=(v,files=['macos-arm64.dmg'])=>({tag_name:'app-v'+v,published_at:'2026-11-01',draft:false,prerelease:true,assets:files.map(f=>asset('app-v'+v,`openagent-app-${v}-${f}`))});
-const product=(v,w,targets=['framework','cli'])=>({tag_name:'v'+v,published_at:'2026-11-01',draft:false,prerelease:true,assets:targets.map(t=>asset('v'+v,`openagent_${t}-${w}-py3-none-any.whl`))});
+const app=(v,files=['macos-arm64.dmg'])=>({tag_name:'app-v'+v,published_at:'2026-11-01',draft:false,prerelease:v.includes('-'),assets:files.map(f=>asset('app-v'+v,`openagent-app-${v}-${f}`))});
+const product=(v,w,targets=['framework','cli'])=>({tag_name:'v'+v,published_at:'2026-11-01',draft:false,prerelease:v.includes('-'),assets:targets.map(t=>asset('v'+v,`openagent_${t}-${w}-py3-none-any.whl`))});
 
 test('independent component versions ignore publication order and unrelated/draft releases',()=>{
  const rows=[product('1.1.9-beta.35','1.1.9b35'),app('1.1.0-beta.9'),app('1.1.0-beta.39'),{...app('99.0.0'),tag_name:'channel-bridges-v99.0.0'},{...app('100.0.0'),draft:true}];
@@ -16,8 +16,11 @@ test('downloads prefer stable versions and order prereleases numerically when no
  assert.equal(latestMatch([app('1.1.0-beta.100'),app('1.1.0')],'desktop').release.tag_name,'app-v1.1.0');
  assert.equal(latestMatch([app('1.1.0'),app('1.2.0-beta.1')],'desktop').release.tag_name,'app-v1.1.0');
  const productReleases=[product('1.1.8','1.1.8'),product('1.1.9-beta.122','1.1.9b122')];
- assert.equal(latestMatch(productReleases,'server').release.tag_name,'v1.1.9-beta.122');
- assert.equal(latestMatch(productReleases,'cli').release.tag_name,'v1.1.9-beta.122');
+ assert.equal(latestMatch(productReleases,'server').release.tag_name,'v1.1.8');
+ assert.equal(latestMatch(productReleases,'cli').release.tag_name,'v1.1.8');
+ for (const target of ['server','cli']) {
+   assert.equal(latestMatch([...productReleases,product('1.1.9','1.1.9')],target).release.tag_name,'v1.1.9');
+ }
 });
 test('all platform architectures/formats have distinct labels',()=>{
  const files=['macos-arm64.dmg','macos-x64.zip','windows-arm64.exe','windows-x64.msi','linux-x86_64.AppImage','linux-arm64.deb','linux-amd64.tar.gz'];

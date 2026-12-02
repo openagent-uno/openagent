@@ -63,15 +63,14 @@ from urllib.request import Request, urlopen
 
 destination = Path(sys.argv[1])
 releases = (
-    ('openagent-uno/openagent', 'v1.1.9-beta.106', 'manifest.json', 'a1cb9a0b7d80203dfeacb2b4fcc6eb1ece68f1a244527c171887fa33d2be1a3d', 'all'),
-    ('openagent-uno/openagent', 'channel-bridges-v0.1.0-beta.28', 'manifest.json', '1d9e45e5536886227a97fa13e540f51f047702944818f827d2111f1da0d74faf', 'only:openagent_channel_bridges'),
-    ('openagent-uno/openagent-core', 'v1.1.0-beta.37', 'manifest.json', 'bbdc069507368b9b7c04ae5af780fcede035f01ed429ccfb8fd49f2ecdf15ead', 'only:openagent_module_attachments,openagent_module_budget,openagent_module_delegation,openagent_module_logs,openagent_module_models,openagent_module_ptc,openagent_module_skills'),
-    ('openagent-uno/openagent-core', 'v1.1.0-beta.100', 'manifest.json', '710f9457677480645e9fdd9af06fb1996b3123e5aa84ce421872ce68893d9066', 'only:openagent_module_events,openagent_module_mcp,openagent_module_scheduler,openagent_module_search,openagent_module_workflows'),
+    ('openagent-uno/openagent', 'v1.1.9', 'manifest.json', '53b7aaf0b01e1c344dda512222e6760d8b81356e5a3a42cfb1df4cea26034b31', 'all'),
+    ('openagent-uno/openagent', 'channel-bridges-v0.1.0-beta.35', 'manifest.json', '7f3cacbf550fdb751b4685bfff22c7bf5b4274dc36ffefc16cbde9cf20465498', 'only:openagent_channel_bridges'),
+    ('openagent-uno/openagent', 'host-tools-python-v1.0.0b21', 'manifest.json', 'fa38153d539c2dc166ce843f4b72ecc17f383c1d9227ea260429f26f97038300', 'only:openagent_host_tools'),
+    ('openagent-uno/openagent-core', 'v1.1.0', 'manifest.json', '1922eed43c057dcbe184e3cfc634f5bf05bfd9304309dc9f4593ab2a14158c0b', 'only:openagent_core,openagent_gateway,openagent_module_attachments,openagent_module_budget,openagent_module_delegation,openagent_module_events,openagent_module_logs,openagent_module_mcp,openagent_module_models,openagent_module_ptc,openagent_module_scheduler,openagent_module_search,openagent_module_sessions,openagent_module_skills,openagent_module_tool_discovery,openagent_module_vault,openagent_module_workflows,openagent_modules,openagent_modules_full,openagent_sdk,openagent_storage_sqlite'),
     ('openagent-uno/openagent-core', 'v1.1.0-beta.87', 'manifest.json', 'cdbc39faa10794df26d9d6fb0cbb4ff32e6ad0e3f662b19a3e99a93b2537978d', 'only:openagent_capability_host'),
-    ('openagent-uno/openagent-core', 'v1.1.0-beta.166', 'manifest.json', 'ed1962672b29ae5c7feaf03b992eacb4f1f57ce74c5f6faa95f4cd39dba0f741', 'only:openagent_core,openagent_gateway,openagent_module_sessions,openagent_module_tool_discovery,openagent_module_vault,openagent_modules,openagent_modules_full,openagent_sdk,openagent_storage_sqlite'),
-    ('openagent-uno/openagent-tools', 'device-tools-v1.0.0-beta.18', 'manifest.json', '34a56c6adaaf4c84ad5da82b5bedb034e7a5facdb22fc098c3b8c3db55f6b7ea', 'only:openagent_device_tools'),
-    ('openagent-uno/openagent-tools', 'v1.0.0-beta.7', 'manifest.json', 'c8ce5b9b7b8fafbd232cc802d82bcd0e601c2041df697432de832526afd43315', 'only:openagent_editor,openagent_execution,openagent_filesystem,openagent_shell,openagent_tool_protocol'),
-    ('openagent-uno/openagent', 'v1.0.0b18', 'manifest.json', 'b7fba7619d41ff6a522e36ca08c12438b1a5a94d45a7ba086c5ff0c3481d369b', 'only:openagent_host_tools'),
+    ('openagent-uno/openagent-tools', 'device-tools-v1.0.0-beta.21', 'manifest.json', 'e2ff680ab3281f05a1fc72bd9c1e4467f15c9388b81c8f56da464ee096b0ae0c', 'only:openagent_device_tools'),
+    ('openagent-uno/openagent-tools', 'v1.0.0-beta.9', 'manifest.json', '50134ff423e558908d4c211da09ff60c30009bb331e2f4c98cf7fef242357440', 'only:openagent_editor,openagent_execution,openagent_filesystem,openagent_shell,openagent_tool_protocol'),
+    ('openagent-uno/openagent', 'v1.0.0b21', 'manifest.json', '7a2efbd0156d4ca95dd95e36cb3bb523472daf363768a6947d43797f5d0e0079', 'installation-files'),
 )
 headers = {"Accept": "application/vnd.github+json", "User-Agent": "openagent-site-installer"}
 
@@ -112,7 +111,8 @@ for repository, tag, manifest_name, manifest_digest, selection in releases:
     if hashlib.sha256(manifest_bytes).hexdigest() != manifest_digest:
         raise SystemExit(f"{repository} {tag}: pinned manifest checksum mismatch")
     manifest = json.loads(manifest_bytes)
-    for local_name, receipt in manifest.get("installation_files", {}).items():
+    installation_files = manifest.get("installation_files", {}) if selection == "installation-files" else {}
+    for local_name, receipt in installation_files.items():
         if local_name not in {"acquire-host-tools.py", "host-tools.lock.json"}:
             raise SystemExit("Unsupported installation helper")
         asset = receipt.get("asset", local_name)
@@ -122,6 +122,11 @@ for repository, tag, manifest_name, manifest_digest, selection in releases:
         if hashlib.sha256(payload).hexdigest() != receipt["sha256"]:
             raise SystemExit(f"Installation helper checksum mismatch: {asset}")
         (destination / local_name).write_bytes(payload)
+    if selection == "installation-files":
+        expected_helpers = {"acquire-host-tools.py", "host-tools.lock.json"}
+        if set(manifest.get("installation_files", {})) != expected_helpers:
+            raise SystemExit("The native installation helpers do not match the pinned selection")
+        continue
     if "artifacts" in manifest:
         expected = {item.get("path", item.get("file")): item["sha256"] for item in manifest["artifacts"]}
     elif "wheels" in manifest:

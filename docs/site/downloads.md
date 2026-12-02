@@ -1,8 +1,8 @@
 # Download OpenAgent
 
 Download the App, server or CLI from the canonical OpenAgent releases.
-Desktop downloads prefer stable App releases and show a beta when no stable
-App is available. Server and CLI downloads follow their own version order.
+Each component shows its newest stable release when available. A beta appears
+when a component has yet to publish a stable release.
 New releases appear here without rebuilding this website. Returning to the page
 refreshes metadata older than one minute. Beta builds are labeled.
 
