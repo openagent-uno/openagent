@@ -11,10 +11,13 @@ test('independent component versions ignore publication order and unrelated/draf
  assert.equal(latestMatch(rows,'server').assets[0].name,'openagent_framework-1.1.9b35-py3-none-any.whl');
  assert.equal(latestMatch(rows,'cli').assets[0].name,'openagent_cli-1.1.9b35-py3-none-any.whl');
 });
-test('numeric prereleases and stable versions follow version precedence',()=>{
+test('downloads prefer stable versions and order prereleases numerically when no stable exists',()=>{
  assert.equal(latestMatch([app('1.1.0-beta.9'),app('1.1.0-beta.100')],'desktop').release.tag_name,'app-v1.1.0-beta.100');
  assert.equal(latestMatch([app('1.1.0-beta.100'),app('1.1.0')],'desktop').release.tag_name,'app-v1.1.0');
- assert.equal(latestMatch([app('1.1.0'),app('1.2.0-beta.1')],'desktop').release.tag_name,'app-v1.2.0-beta.1');
+ assert.equal(latestMatch([app('1.1.0'),app('1.2.0-beta.1')],'desktop').release.tag_name,'app-v1.1.0');
+ const productReleases=[product('1.1.8','1.1.8'),product('1.1.9-beta.122','1.1.9b122')];
+ assert.equal(latestMatch(productReleases,'server').release.tag_name,'v1.1.9-beta.122');
+ assert.equal(latestMatch(productReleases,'cli').release.tag_name,'v1.1.9-beta.122');
 });
 test('all platform architectures/formats have distinct labels',()=>{
  const files=['macos-arm64.dmg','macos-x64.zip','windows-arm64.exe','windows-x64.msi','linux-x86_64.AppImage','linux-arm64.deb','linux-amd64.tar.gz'];

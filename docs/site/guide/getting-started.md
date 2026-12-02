@@ -1,9 +1,9 @@
 # Getting Started
 
 OpenAgent is available as the standalone product or as independently versioned
-libraries. The sections below discover the latest published version of each
-component, including labeled betas. See [downloads](../downloads) for platform
-packages and release qualification.
+libraries. The desktop section shows the newest stable App when available.
+Server and CLI links follow each component's version order. See
+[downloads](../downloads) for platform packages and release qualification.
 
 ## Desktop app
 

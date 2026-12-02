@@ -78,7 +78,9 @@ jobs:
         working-directory: apps/app/desktop
         env:
           OPENAGENT_HOST_TOOLS_DIST: ${{ github.workspace }}/apps/app/.release-deps/host-tools-dist
-        run: npm run ${{ matrix.script }} -- ${{ matrix.arch }} --publish never --config.publish.channel beta
+        run: |
+          channel=$(node -p 'require("./package.json").version.includes("-beta.") ? "beta" : "latest"')
+          npm run ${{ matrix.script }} -- ${{ matrix.arch }} --publish never --config.publish.channel "$channel"
       - name: Verify packaged payloads and update metadata
         working-directory: apps/app/desktop
         env:

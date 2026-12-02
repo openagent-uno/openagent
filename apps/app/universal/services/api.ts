@@ -1195,8 +1195,10 @@ export async function getProviders(): Promise<ProviderConfig[]> {
   return (await getProviderList()).providers;
 }
 
-export async function getProviderList(): Promise<ManagementList<'providers', ProviderConfig>> {
-  const data = await get<ManagementList<'providers', ProviderConfig>>('/api/providers');
+type ProviderList = ManagementList<'providers', ProviderConfig> & { can_manage_connections?: boolean };
+
+export async function getProviderList(): Promise<ProviderList> {
+  const data = await get<ProviderList>('/api/providers');
   return { ...data, providers: (data.providers || []).map(normalizeProvider) };
 }
 

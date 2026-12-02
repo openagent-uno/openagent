@@ -17,7 +17,7 @@ repository transfer was performed.
   release assets. macOS ARM64 and x64 are signed, notarized and stapled.
   It inherits the six public Host Tools B15 bundles and preserves the native
   helper's existing signed application identity. Windows Authenticode is not claimed.
-- The mutable [App feed](https://github.com/openagent-uno/openagent/releases/tag/app-update-feed)
+- At the November 2 migration, the mutable [App feed](https://github.com/openagent-uno/openagent/releases/tag/app-update-feed)
   contains only four beta channel YAML files. Their absolute URLs reference
   immutable App tag assets, with the original SHA-512 and size. Update metadata
   is generated only after all six platform payloads pass verification.
@@ -75,9 +75,11 @@ GitHub's default integration token can reject release creation for reviewed refs
 that include workflow history. A maintainer publication authorization can be
 provided through `CANONICAL_RELEASE_PUBLISH_TOKEN`; it is scoped to publication
 steps, never dependency installation. If Actions cannot create the release, a maintainer can
-create an empty prerelease draft for the verified tag and pass its ID via
-`existing_draft_release_id`. The publisher checks the draft and source, uploads
-the same qualified assets and verifies their hashes before promotion. Temporary publication/retirement tokens
+create an empty draft for the verified tag with its matching prerelease flag
+and pass its ID via `existing_draft_release_id`. Use a stable draft for App 1.1.0.
+The publisher checks the draft and source, uploads the same qualified assets
+and verifies their hashes before promotion. To retry the feed for an already
+public App, use the same build and source SHA and leave the draft input empty. Temporary publication/retirement tokens
 were removed after their jobs. Signing settings remain in the repository's
 Actions secrets, not in source, logs or this documentation.
 

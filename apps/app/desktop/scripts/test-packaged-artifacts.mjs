@@ -259,6 +259,7 @@ try {
       assert.equal(plistVersion, version, `${zip} Info.plist version mismatch`);
       if (process.env.REQUIRE_SIGNED === 'true') {
         run('codesign', ['--verify', '--deep', '--strict', '--verbose=2', appBundle]);
+        run('xcrun', ['stapler', 'validate', appBundle]);
       }
       if (path.basename(zip).includes(`-${process.arch}.zip`)) {
         launchCandidates.push(macLaunchExecutable(appBundle, zip));
@@ -281,6 +282,7 @@ try {
         assert.equal(plistVersion, version, `${dmg} Info.plist version mismatch`);
         if (process.env.REQUIRE_SIGNED === 'true') {
           run('codesign', ['--verify', '--deep', '--strict', '--verbose=2', apps[0]]);
+          run('xcrun', ['stapler', 'validate', apps[0]]);
         }
         if (path.basename(dmg).includes(`-${process.arch}.dmg`)) {
           const installed = path.join(extractionRoot, `installed-${process.arch}.app`);

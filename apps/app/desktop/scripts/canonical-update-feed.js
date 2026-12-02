@@ -61,7 +61,14 @@ function main() {
   });
   // Write nothing until all metadata/payload checks pass.
   fs.mkdirSync(output, {recursive: true});
-  for (const [name, feed] of results) fs.writeFileSync(path.join(output, name), yaml.dump(feed, {lineWidth: -1, noRefs: true}));
+  for (const [name, feed] of results) {
+    const content = yaml.dump(feed, {lineWidth: -1, noRefs: true});
+    fs.writeFileSync(path.join(output, name), content);
+    if (channel === 'latest') {
+      // Existing beta builds still read the beta filenames until they install stable.
+      fs.writeFileSync(path.join(output, name.replace(/^latest/, 'beta')), content);
+    }
+  }
   console.log(`Verified complete ${tag} channel metadata and immutable payload checksums`);
 }
 

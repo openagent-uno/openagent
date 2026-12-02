@@ -16,8 +16,10 @@ function version(tag: string, target: Target) {
 
 function compareTags(left: Release, right: Release, target: Target): number {
   const a = version(left.tag_name, target)!, b = version(right.tag_name, target)!;
+  const channelOrder = Number(!a.pre.length) - Number(!b.pre.length);
+  if (target === "desktop" && channelOrder) return channelOrder;
   for (let i = 0; i < 3; i++) if (a.numbers[i] !== b.numbers[i]) return a.numbers[i] - b.numbers[i];
-  if (!a.pre.length || !b.pre.length) return Number(!a.pre.length) - Number(!b.pre.length);
+  if (channelOrder) return channelOrder;
   for (let i = 0; i < Math.max(a.pre.length, b.pre.length); i++) {
     if (a.pre[i] === undefined) return -1;
     if (b.pre[i] === undefined) return 1;

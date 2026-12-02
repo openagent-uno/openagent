@@ -86,13 +86,21 @@ Do not uninstall or erase a profile as part of manual migration.
 
 ## Current canonical publication
 
-The current manual-upgrade cohort is product 1.1.9 beta 10 and App beta26. Use the reviewed
-native build and canonical publisher workflows described in
-[the current migration/publication procedure](release-consolidation.md).
-Python Host Tools B15 and its six signed/qualified native bundles have distinct
-qualification scopes; the App preserves the original signed computer helper. The six-platform App and all four feed files are public;
-old distribution repositories are retired. Historical recipes below retain
-original attribution and are not current release destinations.
+The canonical desktop workflows build and verify six macOS, Windows and Linux
+targets. Stable App builds emit the four `latest*.yml` metadata files. The
+publisher also advances the four `beta*.yml` files for existing canonical beta
+clients when their version can advance to the same stable build. Both channels
+reference the same immutable installers. The beta alias is preserved when it
+already points to a newer version.
+
+Use the verified build and publisher described in
+[the migration and publication procedure](release-consolidation.md). Once an App
+is public, a retry with the same build and source SHA verifies the existing
+assets before resuming feed publication. Leave the draft input empty for this
+retry. On macOS the packaged verifier checks the signatures and notarization
+tickets of the applications inside the ZIP and DMG.
+The application ID, update feed URL and native helper signing identity are shared
+across the transition. See [App 1.1.0](releases/app-v1.1.0.md).
 
 ## Local iOS device build
 

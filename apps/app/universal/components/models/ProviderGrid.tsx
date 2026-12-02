@@ -52,6 +52,7 @@ export default function ProviderGrid({ onNavigate }: { onNavigate?: () => void }
   const [connectionContract, setConnectionContract] = useState<boolean | null>(null);
   const [accountPolicy, setAccountPolicy] = useState(false);
   const [canRename, setCanRename] = useState(false);
+  const [canManageConnections, setCanManageConnections] = useState(true);
   const [connectionName, setConnectionName] = useState('');
   const [catalog, setCatalog] = useState<ProviderConfig | null>(null);
   const [editing, setEditing] = useState<ModelEntry | null>(null);
@@ -75,7 +76,11 @@ export default function ProviderGrid({ onNavigate }: { onNavigate?: () => void }
     void getDailyUsage(30).then((value) => { if (current()) setUsage(value); }, () => { if (current()) setUsage(null); });
     const [p, m] = await catalog;
     if (!current()) return;
-    if (p.status === 'fulfilled') { setProviders(p.value.providers); setSummaries(p.value.summaries ?? null); }
+    if (p.status === 'fulfilled') {
+      setProviders(p.value.providers);
+      setSummaries(p.value.summaries ?? null);
+      setCanManageConnections(p.value.can_manage_connections !== false);
+    }
     if (m.status === 'fulfilled') setModels(m.value.filter((row) => row.id > 0));
     setError(p.status === 'rejected' ? errorMessage(p.reason) : m.status === 'rejected' ? errorMessage(m.reason) : null);
     setLoading(false);
@@ -138,7 +143,7 @@ export default function ProviderGrid({ onNavigate }: { onNavigate?: () => void }
       <View style={styles.header}>
         <ProviderMark vendor={active.vendor} access={active.access} />
         <View style={{ flex: 1 }}><Text style={styles.title}>{active.label}</Text><Text style={styles.subtitle}>{vendorLabel(active.vendor)} · {ACCESS_LABELS[active.access]}</Text></View>
-        <ThemedSwitch value={active.provider.enabled && active.account?.enabled !== false} disabled={busy} onValueChange={() => { void toggle(active); }} accessibilityLabel="Enable connection" />
+        <ThemedSwitch value={active.provider.enabled && active.account?.enabled !== false} disabled={busy || (!canManageConnections && !!active.account)} onValueChange={() => { void toggle(active); }} accessibilityLabel="Enable connection" />
       </View>
       <View style={styles.row}>
         <Chip label="Models" active={tab === 'models'} onPress={() => selectTab('models')} />
@@ -172,7 +177,7 @@ export default function ProviderGrid({ onNavigate }: { onNavigate?: () => void }
         }} />
         {!canRename && <Text style={styles.subtitle}>Update the server to rename connections.</Text>}
         {active.access === 'subscription' && <Text selectable style={styles.subtitle}>Linked account · {active.accountIdentity || 'Not signed in'}</Text>}
-        {active.access === 'subscription' ? <>
+        {canManageConnections && <>{active.access === 'subscription' ? <>
           <Text style={styles.section}>{active.label}</Text>
           <Text style={styles.subtitle}>{active.account ? 'Account connected. Sign in again to renew access.' : 'Sign in to connect this account.'}</Text>
           <SubscriptionSignIn providerId={active.provider.id} label={active.account ? 'Sign in again' : 'Sign in'} onDone={load} />
@@ -193,13 +198,13 @@ export default function ProviderGrid({ onNavigate }: { onNavigate?: () => void }
         </View>}
         <View style={styles.row}><Button variant="secondary" label="Refresh capabilities" disabled={busy} onPress={() => { void run(async () => { const result = await refreshProviderCapabilities(active.provider.id); setNotice(result.reachable ? 'Model capabilities refreshed.' : 'Provider did not report a catalog. Saved capabilities were kept.'); }); }} />
           <Button variant="secondary" label="Test connection" disabled={busy} onPress={() => { void run(async () => { const result = await testProvider(active.provider.id); if (result.ok) setNotice('Connection works.'); else throw new Error('Connection test failed.'); }); }} />
-          <Button variant="danger" label="Remove connection" disabled={busy} onPress={() => { void removeConnection(active); }} /></View>
+          <Button variant="danger" label="Remove connection" disabled={busy} onPress={() => { void removeConnection(active); }} /></View></>}
       </View>}
     </> : <>
-      <View style={styles.header}><View style={{ flex: 1 }}><Text style={styles.title}>Models & providers</Text><Text style={styles.subtitle}>Accounts and API connections work side by side. Open one to manage its models.</Text></View><Button label="Connect provider" icon="plus" disabled={connectionContract === null} onPress={() => setConnecting(true)} /></View>
+      <View style={styles.header}><View style={{ flex: 1 }}><Text style={styles.title}>Models & providers</Text><Text style={styles.subtitle}>Accounts and API connections work side by side. Open one to manage its models.</Text></View>{canManageConnections && <Button label="Connect provider" icon="plus" disabled={connectionContract === null} onPress={() => setConnecting(true)} />}</View>
       <Field label="Search connections" placeholder="Provider, account or connection" value={search} onChangeText={setSearch} />
       {loading && <Text style={styles.subtitle}>Loading connections…</Text>}
-      <Grid cols={cols}>{groups.flatMap(([vendor, group]) => group.map((card) => <ProviderTile key={card.key} card={card} budgets={budgets} usage={usage} busy={busy} onOpen={() => open(card)} onProviderBudget={() => setBudgetGroup(vendor)} onToggle={() => { void toggle(card); }} />))}</Grid>
+      <Grid cols={cols}>{groups.flatMap(([vendor, group]) => group.map((card) => <ProviderTile key={card.key} card={card} budgets={budgets} usage={usage} busy={busy || (!canManageConnections && !!card.account)} onOpen={() => open(card)} onProviderBudget={() => setBudgetGroup(vendor)} onToggle={() => { void toggle(card); }} />))}</Grid>
       {!loading && !providers.length && <EmptyState icon="cpu" title="Connect your first provider" message="Add an API key, a subscription account or a local server, then choose its models." />}
       {!loading && providers.length > 0 && !groups.length && <Text style={styles.subtitle}>No connections match your search.</Text>}
       <Text style={styles.subtitle}>Each card represents one connection or subscription account. Disabling it keeps its settings.</Text>

@@ -88,6 +88,7 @@ jobs:
           test "$(git show "$BUILD_SOURCE:apps/app/desktop/package.json" | python3 -c 'import json,sys;print(json.load(sys.stdin)["version"])')" = "$(node -p 'require("./apps/app/desktop/package.json").version')"
           echo "APP_TAG=app-v$(node -p 'require("./apps/app/desktop/package.json").version')" >> "$GITHUB_ENV"
           echo "APP_VERSION=$(node -p 'require("./apps/app/desktop/package.json").version')" >> "$GITHUB_ENV"
+          echo "APP_PRERELEASE=$(node -p 'require("./apps/app/desktop/package.json").version.includes("-beta.")')" >> "$GITHUB_ENV"
           echo "HOST_TOOLS_VERSION=$(node -p 'require("./apps/app/desktop/host-tools.lock.json").version')" >> "$GITHUB_ENV"
       - uses: actions/setup-node@v4
         with:
@@ -112,7 +113,7 @@ jobs:
           node apps/app/desktop/scripts/merge-update-metadata.js .canonical-publication/artifacts .canonical-publication/artifacts/release-metadata
           node apps/app/desktop/scripts/verify-release-set.mjs .canonical-publication/artifacts
           node apps/app/desktop/scripts/canonical-update-feed.js .canonical-publication/artifacts .canonical-publication/artifacts/release-metadata .canonical-publication/canonical-feed "$APP_TAG"
-      - name: Refuse to replace an immutable App release
+      - name: Bind an existing release or reserve the immutable App tag
         env:
           GH_TOKEN: ${{ secrets.CANONICAL_RELEASE_PUBLISH_TOKEN || github.token }}
         run: |
@@ -121,13 +122,18 @@ jobs:
           pages=json.loads(subprocess.check_output(['gh','api','--paginate','--slurp','repos/'+os.environ['GITHUB_REPOSITORY']+'/releases?per_page=100']))
           matches=[r for p in pages for r in p if r['tag_name']==os.environ['APP_TAG']]
           draft_id=os.environ['OWNED_DRAFT_ID']
+          prerelease=os.environ['APP_PRERELEASE']=='true'
           if draft_id:
               assert draft_id.isdigit() and len(matches)==1
               draft=matches[0]
-              assert draft['id']==int(draft_id) and draft['draft'] and draft['prerelease']
+              assert draft['id']==int(draft_id) and draft['draft'] and draft['prerelease']==prerelease
               assert not draft['assets'] and draft['target_commitish']==os.environ['BUILD_SOURCE']
-          else:
-              assert not matches, 'App release already exists; use a new version'
+          elif matches:
+              release,=matches
+              assert not release['draft'] and release['prerelease']==prerelease
+              assert release['target_commitish']==os.environ['BUILD_SOURCE']
+              with open(os.environ['GITHUB_ENV'],'a') as output:
+                  output.write('PUBLISHED_APP_ID='+str(release['id'])+'\n')
           endpoint='repos/'+os.environ['GITHUB_REPOSITORY']+'/git/'
           tag=os.environ['APP_TAG']
           existing=subprocess.run(['gh','api',endpoint+'ref/tags/'+tag],capture_output=True,text=True)
@@ -138,7 +144,7 @@ jobs:
           PY
       - name: Stage a private App release
         id: draft
-        if: inputs.existing_draft_release_id == ''
+        if: inputs.existing_draft_release_id == '' && env.PUBLISHED_APP_ID == ''
         uses: softprops/action-gh-release@v2.6.2
         with:
           token: ${{ secrets.CANONICAL_RELEASE_PUBLISH_TOKEN || github.token }}
@@ -154,7 +160,7 @@ jobs:
 
             Build source: ${{ inputs.source_sha }}; run ${{ inputs.build_run_id }}. Optional five-target baseline: ${{ env.BASELINE_SOURCE }}; run ${{ inputs.baseline_build_run_id }}. Reuse is permitted only when runtime, renderer, package, dependency lock and native bundle inputs are unchanged; the diff gate permits acceptance/publication helper changes only.
           draft: true
-          prerelease: true
+          prerelease: ${{ env.APP_PRERELEASE == 'true' }}
           make_latest: 'false'
           overwrite_files: false
           fail_on_unmatched_files: true
@@ -170,6 +176,8 @@ jobs:
             .canonical-publication/artifacts/**/release-manifest-*.json
       - name: Upload qualified assets to the owned draft
         if: inputs.existing_draft_release_id != ''
+        env:
+          GH_TOKEN: ${{ secrets.CANONICAL_RELEASE_PUBLISH_TOKEN || github.token }}
         run: |
           python3 - <<'PY'
           import hashlib,importlib.util,os
@@ -191,20 +199,22 @@ jobs:
           PY
       - name: Verify uploaded hashes before publication
         env:
-          RELEASE_ID: ${{ steps.draft.outputs.id || env.OWNED_DRAFT_ID }}
+          RELEASE_ID: ${{ steps.draft.outputs.id || env.OWNED_DRAFT_ID || env.PUBLISHED_APP_ID }}
           GH_TOKEN: ${{ secrets.CANONICAL_RELEASE_PUBLISH_TOKEN || github.token }}
         run: |
-          gh api "repos/$GITHUB_REPOSITORY/releases/$RELEASE_ID" > release-draft.json
-          node apps/app/desktop/scripts/verify-release-set.mjs .canonical-publication/artifacts --release-json release-draft.json --expect-draft true --expect-prerelease true
-          echo '{"draft":false,"prerelease":true,"make_latest":"false"}' > publish.json
-          gh api --method PATCH "repos/$GITHUB_REPOSITORY/releases/$RELEASE_ID" --input publish.json > release-published.json
-          node apps/app/desktop/scripts/verify-release-set.mjs .canonical-publication/artifacts --release-json release-published.json --expect-draft false --expect-prerelease true
+          gh api "repos/$GITHUB_REPOSITORY/releases/$RELEASE_ID" > release-verified.json
+          if [ -z "${PUBLISHED_APP_ID:-}" ]; then
+            node apps/app/desktop/scripts/verify-release-set.mjs .canonical-publication/artifacts --release-json release-verified.json --expect-draft true --expect-prerelease "$APP_PRERELEASE"
+            printf '{"draft":false,"prerelease":%s,"make_latest":"false"}\n' "$APP_PRERELEASE" > publish.json
+            gh api --method PATCH "repos/$GITHUB_REPOSITORY/releases/$RELEASE_ID" --input publish.json > release-verified.json
+          fi
+          node apps/app/desktop/scripts/verify-release-set.mjs .canonical-publication/artifacts --release-json release-verified.json --expect-draft false --expect-prerelease "$APP_PRERELEASE"
       - name: Publish verified channel metadata without changing immutable installers
         env:
           GH_TOKEN: ${{ secrets.CANONICAL_RELEASE_PUBLISH_TOKEN || github.token }}
         run: |
           python3 - <<'PY'
-          import importlib.util,json,os,hashlib,subprocess
+          import importlib.util,os,hashlib,re,subprocess,tempfile
           from pathlib import Path
           spec=importlib.util.spec_from_file_location('migration','scripts/migrate-release-assets.py')
           migration=importlib.util.module_from_spec(spec);spec.loader.exec_module(migration)
@@ -216,18 +226,42 @@ jobs:
                   client.api('repos/'+repo+'/git/refs','POST',{'ref':'refs/tags/app-update-feed','sha':os.environ['GITHUB_SHA']})
               feed=client.api('repos/'+repo+'/releases','POST',{'tag_name':'app-update-feed','target_commitish':os.environ['GITHUB_SHA'],'name':'App update channel metadata','body':'Mutable channel metadata only. Installers remain immutable under versioned App tags.','draft':True,'prerelease':True,'make_latest':'false'})
               client.release_ids['app-update-feed']=feed['id']
-          for path in sorted(Path('.canonical-publication/canonical-feed').glob('*.yml')):
-              expected=(path.stat().st_size,'sha256:'+hashlib.sha256(path.read_bytes()).hexdigest())
-              old=next((a for a in feed['assets'] if a['name']==path.name),None)
-              if old and (old['size'],old.get('digest'))==expected:continue
+          def version_key(path):
+              version,=re.findall(r'^version: ([^\s]+)$',path.read_text(),re.MULTILINE)
+              parts=re.fullmatch(r'(\d+)\.(\d+)\.(\d+)(?:-beta\.(\d+))?',version)
+              if parts is None:
+                  raise ValueError('Invalid channel metadata version')
+              major,minor,patch,beta=parts.groups()
+              return (int(major),int(minor),int(patch),beta is None,int(beta or 0))
+
+          paths=sorted(Path('.canonical-publication/canonical-feed').glob('*.yml'),
+                       key=lambda path:(not path.name.startswith('latest'),path.name))
+          planned=[]
+          with tempfile.TemporaryDirectory(prefix='openagent-feed-') as scratch:
+              for path in paths:
+                  expected=(path.stat().st_size,'sha256:'+hashlib.sha256(path.read_bytes()).hexdigest())
+                  old=next((a for a in feed['assets'] if a['name']==path.name),None)
+                  unchanged=old and (old['size'],old.get('digest'))==expected
+                  if old and not unchanged:
+                      previous=Path(scratch)/path.name
+                      client.download(old,previous)
+                      if (path.name.startswith('beta') and os.environ['APP_PRERELEASE']=='false'
+                              and version_key(previous)>version_key(path)):
+                          print('Preserving newer beta metadata for '+path.name)
+                          continue
+                      if version_key(previous)>=version_key(path):
+                          raise ValueError('Channel metadata must advance: '+path.name)
+                  planned.append((path,expected,old,unchanged))
+          for path,expected,old,unchanged in planned:
+              if unchanged:continue
               if old:client.api('repos/'+repo+'/releases/assets/'+str(old['id']),'DELETE')
               new=client.upload(feed,path)
               assert (new['size'],new['digest'])==expected
           feed=client.api('repos/'+repo+'/releases/'+str(feed['id']))
-          for path in Path('.canonical-publication/canonical-feed').glob('*.yml'):
+          for path,expected,_,_ in planned:
               asset=next(a for a in feed['assets'] if a['name']==path.name)
-              assert asset['digest']=='sha256:'+hashlib.sha256(path.read_bytes()).hexdigest()
+              assert (asset['size'],asset['digest'])==expected
           published=client.finish(feed,{'draft':False,'prerelease':True})
           assert published['tag_name']=='app-update-feed' and not published['draft']
-          print('Canonical App release and all four channel metadata assets verified and published')
+          print('Canonical App release and channel metadata verified and published')
           PY
