@@ -38,11 +38,15 @@ class UsageGateway extends DeterministicGateway {
         : json({ error: 'Quota temporarily unavailable' }, this.usageStatus);
     }
     if (path === '/api/models') {
-      return json({ models: nativeConnections.map((provider, index) => ({
+      const models = nativeConnections.map((provider, index) => ({
         id: index + 1, provider_id: provider.provider_id, provider_name: provider.provider,
         framework: 'api-based', kind: 'llm', model: 'text', runtime_id: `${provider.provider}:text`,
-        display_name: 'Text model', enabled: true, provider_enabled: true, is_classifier: index === 0, metadata: {},
-      })) });
+        display_name: 'Text model', enabled: true, provider_enabled: true, is_classifier: index === 0,
+        metadata: { vendor: index === 0 ? 'anthropic' : 'openai', reasoning_effort: 'low', service_tier: 'default' },
+      }));
+      models.push({ ...models[1], id: 3, model: 'text-high', runtime_id: 'second:text-high', metadata: { ...models[1].metadata, base_model: 'text', reasoning_effort: 'high' } });
+      models.push({ ...models[1], id: 4, model: 'text-priority', runtime_id: 'second:text-priority', metadata: { ...models[1].metadata, base_model: 'text', service_tier: 'priority' } });
+      return json({ models });
     }
     if (path === '/api/sessions/e2e-session/model') {
       if (request.method === 'PUT') {
@@ -111,6 +115,21 @@ test('shows context and quota, switches the session account, and stages a review
     await page.getByRole('button', { name: 'Refresh usage' }).click();
     await expect(page.getByText('Last reported usage. Refresh failed.')).toHaveCount(0);
 
+    await page.getByRole('button', { name: 'Close usage details' }).click();
+    await page.getByRole('button', { name: 'Choose model', exact: true }).click();
+    const picker = page.getByTestId('chat-model-picker');
+    await expect(picker.getByRole('heading', { name: 'Anthropic' })).toBeVisible();
+    await expect(picker.getByRole('heading', { name: 'OpenAI' })).toBeVisible();
+    await picker.getByRole('textbox', { name: 'Search models' }).fill('second account');
+    await expect(picker.getByRole('heading', { name: 'Anthropic' })).toHaveCount(0);
+    await picker.getByRole('button', { name: 'Speed Priority' }).click();
+    await expect.poll(() => atlas.pin).toBe('second:text-priority');
+    await picker.getByRole('button', { name: 'Speed Standard' }).click();
+    await expect.poll(() => atlas.pin).toBe('second:text');
+    await picker.getByRole('button', { name: 'Effort High' }).click();
+    await expect.poll(() => atlas.pin).toBe('second:text-high');
+    await picker.getByRole('button', { name: 'Close model picker' }).click();
+
     await composer.fill('Draft before moving');
     await page.getByRole('button', { name: 'Continue on another agent' }).click();
     const preview = page.getByRole('textbox', { name: 'Handoff draft' });
@@ -124,6 +143,14 @@ test('shows context and quota, switches the session account, and stages a review
     await expect(page.getByText('Original work on Atlas')).toHaveCount(0);
     expect(nova.chatFrames.some(frame => JSON.stringify(frame).includes('Reviewed continuation for Nova'))).toBe(false);
     expect(nova.pin).toBeNull();
+
+    await page.getByRole('button', { name: /^Choose session host/ }).click();
+    await expect(page.getByRole('heading', { name: 'Choose session host' })).toBeVisible();
+    await page.getByRole('radio', { name: 'Atlas', exact: true }).click();
+    await page.getByRole('button', { name: 'New session', exact: true }).last().click();
+    await expect(page.getByTestId('agent-rail-account-Atlas').getByTestId('selected-agent-marker')).toBeVisible();
+    await expect(composer).toHaveValue('');
+    await expect(page.getByText('Original work on Atlas')).toHaveCount(0);
   } finally {
     await app?.close();
     await Promise.all([atlas.close(), nova.close()]);
