@@ -109,6 +109,7 @@ accounts, provider-reported windows, resets and cooldowns. Usage refreshes
 while the chat is focused. A failed refresh keeps the last reported values for
 that agent and marks them as stale. An upstream that withholds quota has no
 percentage, and a login without access sees an unavailable state.
+Closed quota windows and accounts that require sign-in do not show quota meters.
 
 **Use account** selects the same model on a reachable connection that reports
 one available account. It uses the existing per-session model pin, so the
@@ -135,6 +136,10 @@ account. New models can be selected in a chat as soon as the provider advertises
 them. The provider supplies the descriptions, supported effort levels and
 service tiers. Global provider settings stay in model administration.
 
+On desktop and web, close **Context**, **Usage**, or the model picker with
+its close button, Escape, or a click outside. Dismissing an open **Speed** or
+account menu keeps the model picker open.
+
 The chat header includes a host selector when there is more than one saved
 agent. Choose the agent that should run a fresh session on its own host. Tools
 shared by a connected device use their device consent and do not run the
@@ -145,6 +150,8 @@ The desktop composer starts taller and grows to fit several more lines.
 recent loaded chat text and the current draft. After that agent authenticates,
 OpenAgent opens a new unsent draft there. Tool bodies, attachments and
 unconfirmed sends are excluded. Review the draft and send it separately.
+The host and handoff dialogs have a close button and also dismiss with
+Escape or a click outside before connecting.
 
 ## Model settings and budgets
 
