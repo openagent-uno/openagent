@@ -13,9 +13,9 @@ test('presets keep connection, base model, and the other setting fixed', () => {
   assert.equal(options[0].vendor, 'codex');
   assert.equal(options[1].model, 'gpt-sol');
   assert.notEqual(options[3].model, 'gpt-sol');
-  assert.deepEqual(modelAxisPresets(options[0], options, 'effort').map(([key]) => key), ['default','high']);
+  assert.deepEqual(modelAxisPresets(options[0], options, 'effort').map(([key]) => key), ['high']);
   assert.equal(modelAxisPresets(options[0], options, 'speed').find(([key]) => key === 'priority')[1].id, priority.runtime_id);
-  assert.deepEqual(modelAxisPresets(options[1], options, 'speed').map(([key]) => key), ['default']);
+  assert.deepEqual(modelAxisPresets(options[1], options, 'speed'), []);
 });
 
 

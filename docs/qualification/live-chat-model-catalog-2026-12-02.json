@@ -1,0 +1,11 @@
+{
+  "date": "2026-12-02",
+  "status": "renderer-and-source-qualified",
+  "verification": {
+    "shared_tests": 315,
+    "desktop_tests": 157,
+    "typescript_and_renderer_export": "passed",
+    "electron_tests": 2,
+    "electron_model_catalog": "A model that appears after the picker is reopened shows the reported description and six effort levels. Ultra and Ultrafast pin the exact runtime. Clearing speed preserves Ultra. Undeclared presets stay absent."
+  }
+}

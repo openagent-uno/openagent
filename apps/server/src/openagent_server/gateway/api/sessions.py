@@ -716,7 +716,13 @@ async def handle_pin(request):
     # shape (``provider_enabled`` included) as the listing, so the checks
     # below are unchanged. Reading one row beats materialising the whole
     # catalogue and scanning it in Python on every pin.
-    model = await db.get_model_by_runtime_id(runtime_id)
+    from openagent_core.session_control import SessionControl
+    control = SessionControl(request.app["gateway"].agent)
+    lookup = getattr(control, "model_row", db.get_model_by_runtime_id)
+    try:
+        model = await lookup(runtime_id)
+    except ValueError as e:
+        return web.json_response({"error": str(e)}, status=400)
     if model is None:
         return web.json_response(
             {"error": f"model {runtime_id!r} is not registered"},
@@ -738,9 +744,8 @@ async def handle_pin(request):
             {"error": f"provider {model.get('provider_name')!r} is disabled — enable it before pinning"},
             status=400,
         )
-    from openagent_core.session_control import SessionControl
     try:
-        await SessionControl(request.app["gateway"].agent).pin_model(session_id, runtime_id)
+        await control.pin_model(session_id, runtime_id)
     except ValueError as e:
         # Cross-framework pin attempt (surfaces a human-readable message).
         return web.json_response({"error": str(e)}, status=409)

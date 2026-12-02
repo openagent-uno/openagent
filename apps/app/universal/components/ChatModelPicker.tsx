@@ -1,10 +1,10 @@
 import { useEffect, useMemo, useState } from 'react';
 import { Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, View, useWindowDimensions } from 'react-native';
 import Feather from '@expo/vector-icons/Feather';
-import { modelAxisPresets, modelConnectionOptions, pickerModelSections, vendorLabel, type ChatModelOption, type ModelAxis } from '../../common/chat-model-options';
+import { modelAxisPresets, modelConnectionOptions, modelVariants, pickerModelSections, vendorLabel, type ChatModelOption, type ModelAxis } from '../../common/chat-model-options';
 import { colors, radius } from '../theme';
 import ProviderMark from './models/ProviderMark';
-import PopupMenu from './PopupMenu';
+import PopupMenu, { type PopupMenuItem } from './PopupMenu';
 
 const hover = Platform.OS === 'web' ? { className: 'oa-side-row' } as any : {};
 const presetLabel = (value: string) => {
@@ -40,20 +40,27 @@ export default function ChatModelPicker({ options, activeId, disabled, onSelect,
   }, [onClose]);
 
   const renderAxis = (axis: ModelAxis) => {
-    const presets = visibleModel ? modelAxisPresets(visibleModel, options, axis) : [];
+    if (!visibleModel) return null;
+    const presets = modelAxisPresets(visibleModel, options, axis);
+    if (!presets.length) return null;
     const label = axis === 'effort' ? 'Effort' : 'Speed';
-    const current = presetLabel(visibleModel?.[axis] ?? 'default');
+    const value = visibleModel[axis];
+    const current = axis === 'speed' && visibleModel.speedLabel
+      ? visibleModel.speedLabel : value === undefined ? undefined : presetLabel(value);
+    const clearSpeed = axis === 'speed' && visibleModel.advertised && visibleModel.speed !== undefined
+      ? modelVariants(visibleModel, options).find(row => row.effort === visibleModel.effort && row.speed === undefined)
+      : undefined;
     return (
       <View style={styles.axisRow}>
         <Text style={styles.axisLabel}>{label}</Text>
-        {!visibleModel ? (
-          <Text style={styles.hint}>—</Text>
-        ) : axis === 'speed' ? (
-          <PopupMenu triggerIcon="chevron-down" triggerSize={13} triggerText={current} triggerStyle={[styles.dropdown, styles.speedDropdown]}
-            accessibilityLabel={`Speed ${current}, menu`} disabled={disabled}
-            items={presets.map(([value, row]) => ({ label: `Speed ${presetLabel(value)}`,
+        {axis === 'speed' ? (
+          <PopupMenu triggerIcon="chevron-down" triggerSize={13} triggerText={current ?? 'Choose speed'} triggerStyle={[styles.dropdown, styles.speedDropdown]}
+            accessibilityLabel={current ? `Speed ${current}, menu` : 'Choose speed'} disabled={disabled}
+            items={[...presets.map<PopupMenuItem>(([value, row]) => ({ label: `Speed ${row.speedLabel ?? presetLabel(value)}`,
               icon: row.id === visibleModel.id ? 'check' : undefined,
-              onPress: () => { if (row.id !== activeId) onSelect(row.id); } }))} />
+              onPress: () => { if (row.id !== activeId) onSelect(row.id); } })),
+              ...(clearSpeed ? [{ label: 'Clear speed', onPress: () => onSelect(clearSpeed.id) }] : []),
+            ]} />
         ) : (
           <View style={styles.presetList}>
             {presets.map(([value, row]) => {
@@ -99,7 +106,7 @@ export default function ChatModelPicker({ options, activeId, disabled, onSelect,
         {!query.trim() && <Pressable {...hover} disabled={disabled} accessibilityRole="button" accessibilityState={{ selected: !activeId }}
           style={[styles.row, !activeId && styles.activeRow]} onPress={() => onSelect(undefined)}>
           <Feather name="zap" size={14} color={colors.accent} />
-          <Text style={styles.rowTitle}>Auto (router)</Text>
+          <Text style={[styles.rowTitle, styles.autoTitle]}>Auto (router)</Text>
           {!activeId && <Feather name="check" size={15} color={colors.accent} />}
         </Pressable>}
         {sections.map(section => (
@@ -110,7 +117,10 @@ export default function ChatModelPicker({ options, activeId, disabled, onSelect,
               return <Pressable key={option.model} {...hover} disabled={disabled} accessibilityRole="button"
                 accessibilityState={{ selected }} accessibilityLabel={`${option.label}, ${option.connectionLabel}`}
                 style={[styles.row, selected && styles.activeRow]} onPress={() => onSelect(option.id)}>
-                <Text style={styles.rowTitle} numberOfLines={1}>{option.label}</Text>
+                <View style={styles.rowCopy}>
+                  <Text style={styles.rowTitle} numberOfLines={1}>{option.label}</Text>
+                  {!!option.description && <Text style={styles.hint} numberOfLines={2}>{option.description}</Text>}
+                </View>
                 {selected && <Feather name="check" size={15} color={colors.accent} />}
               </Pressable>;
             })}
@@ -156,7 +166,9 @@ const styles = StyleSheet.create({
   limited: { color: colors.warning },
   row: { flexDirection: 'row', alignItems: 'center', marginHorizontal: 6, paddingHorizontal: 10, gap: 8, minHeight: 34, borderRadius: radius.sm },
   activeRow: { backgroundColor: colors.hover },
-  rowTitle: { flex: 1, color: colors.text, fontSize: 13, fontWeight: '600' },
+  rowCopy: { flex: 1, minWidth: 0, gap: 2, paddingVertical: 6 },
+  rowTitle: { color: colors.text, fontSize: 13, fontWeight: '600' },
+  autoTitle: { flex: 1 },
   empty: { padding: 14, color: colors.textSecondary, fontSize: 13 },
   selection: { flexDirection: 'row', alignItems: 'center', gap: 8, paddingTop: 8 },
   selectionText: { flex: 1, minWidth: 0 },

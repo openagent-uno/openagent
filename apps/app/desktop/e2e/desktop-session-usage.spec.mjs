@@ -16,6 +16,7 @@ const nativeConnections = ['first', 'second'].map((name, index) => ({
 class UsageGateway extends DeterministicGateway {
   pin = null;
   usageStatus = 200;
+  showNewest = false;
 
   handleChatSocket(socket) {
     socket.on('message', raw => {
@@ -26,7 +27,8 @@ class UsageGateway extends DeterministicGateway {
   }
 
   async handleHttp(request, response) {
-    const path = new URL(request.url, 'http://fixture').pathname;
+    const url = new URL(request.url, 'http://fixture');
+    const path = url.pathname;
     function json(body, status = 200) {
       response.writeHead(status, { 'Content-Type': 'application/json', 'Access-Control-Allow-Origin': '*' }).end(JSON.stringify(body));
     }
@@ -49,6 +51,18 @@ class UsageGateway extends DeterministicGateway {
       for (const [index, id] of ['claude-opus-4-8', 'claude-opus-5', 'claude-sonnet-5'].entries()) {
         models.push({ ...models[0], id: 8 + index, model: id, runtime_id: `first:${id}`,
           display_name: '', metadata: { vendor: 'anthropic' }, is_classifier: false });
+      }
+      if (this.showNewest && url.searchParams.get('chat_options') === '1') {
+        const efforts = ['low', 'medium', 'high', 'xhigh', 'max', 'ultra'];
+        const variants = efforts.flatMap(effort => [null, 'priority', 'ultrafast'].map(speed => ({
+          runtime_id: `@model-options/second%3Afixture-2-sol/${effort}/${speed ?? ''}`,
+          effort,
+          speed,
+          speed_label: speed === 'ultrafast' ? 'Ultrafast' : speed === 'priority' ? 'Fast' : null,
+        })));
+        models.push({ ...models[1], id: -2, model: 'fixture-2-sol',
+          runtime_id: '@model-options/second%3Afixture-2-sol//', display_name: 'Fixture Sol 2',
+          description: 'Current provider release', chat_options: { effort: 'low', speed: null, variants } });
       }
       return json({ models });
     }
@@ -113,8 +127,8 @@ test('shows context and quota, switches the session account, and stages a review
     const openaiTab = picker.getByRole('tab', { name: 'OpenAI' });
     await modelButton.click();
     await expect(controls.getByText('Preview · Claude Opus 5', { exact: true })).toBeVisible();
-    await expect(controls.getByRole('button', { name: 'Effort Default', exact: true })).toBeVisible();
-    await expect(controls.getByRole('button', { name: 'Speed Default, menu' })).toBeVisible();
+    await expect(controls.getByText('Effort', { exact: true })).toHaveCount(0);
+    await expect(controls.getByText('Speed', { exact: true })).toHaveCount(0);
     await openaiTab.click();
     await expect(controls.getByText('Preview · Text model', { exact: true })).toBeVisible();
     expect(atlas.pin).toBeNull();
@@ -161,6 +175,22 @@ test('shows context and quota, switches the session account, and stages a review
     await expect.poll(() => atlas.pin).toBe('second:text');
     await picker.getByRole('button', { name: 'Effort High' }).click();
     await expect.poll(() => atlas.pin).toBe('second:text-high');
+    await picker.getByRole('button', { name: 'Close model picker' }).click();
+
+    atlas.showNewest = true;
+    await modelButton.click();
+    await picker.getByRole('button', { name: 'Fixture Sol 2, second account' }).click();
+    await expect(picker.getByText('Current provider release', { exact: true })).toBeVisible();
+    await expect(controls.getByRole('button', { name: /^Effort (Low|Medium|High|XHigh|Max|Ultra)$/ })).toHaveCount(6);
+    await controls.getByRole('button', { name: 'Effort Ultra', exact: true }).click();
+    await expect.poll(() => atlas.pin).toBe('@model-options/second%3Afixture-2-sol/ultra/');
+    await controls.getByRole('button', { name: 'Choose speed' }).click();
+    await expect(page.getByRole('button', { name: 'Speed Default', exact: true })).toHaveCount(0);
+    await page.getByRole('button', { name: 'Speed Ultrafast', exact: true }).click();
+    await expect.poll(() => atlas.pin).toBe('@model-options/second%3Afixture-2-sol/ultra/ultrafast');
+    await controls.getByRole('button', { name: 'Speed Ultrafast, menu', exact: true }).click();
+    await page.getByRole('button', { name: 'Clear speed', exact: true }).click();
+    await expect.poll(() => atlas.pin).toBe('@model-options/second%3Afixture-2-sol/ultra/');
     await picker.getByRole('button', { name: 'Close model picker' }).click();
 
     await composer.fill('Draft before moving');

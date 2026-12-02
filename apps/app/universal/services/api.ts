@@ -1502,12 +1502,14 @@ export async function listDbModels(opts?: {
   framework?: 'api-based';
   enabledOnly?: boolean;
   kind?: 'llm' | 'tts' | 'stt' | 'image';
+  chatOptions?: boolean;
 }): Promise<ModelEntry[]> {
   const params = new URLSearchParams();
   if (opts?.providerId) params.set('provider_id', String(opts.providerId));
   if (opts?.framework) params.set('framework', opts.framework);
   if (opts?.enabledOnly) params.set('enabled_only', '1');
   if (opts?.kind) params.set('kind', opts.kind);
+  if (opts?.chatOptions) params.set('chat_options', '1');
   const qs = params.toString();
   const data = await get<{ models: ModelEntry[] }>(`/api/models${qs ? `?${qs}` : ''}`);
   return (data.models || []).map(normalizeModel);

@@ -9,7 +9,7 @@ export function sessionContextPercent(context?: SessionContext): number | null {
 
 export function sessionEntryModel(models: ModelEntry[], pin?: string): ModelEntry | undefined {
   const enabled = models.filter(model => model.kind === 'llm' && model.enabled && model.provider_enabled !== false);
-  return pin ? enabled.find(model => model.runtime_id === pin)
+  return pin ? enabled.find(model => model.runtime_id === pin || model.chat_options?.variants.some(option => option.runtime_id === pin))
     : enabled.find(model => model.is_classifier) ?? enabled[0];
 }
 

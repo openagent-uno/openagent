@@ -67,7 +67,7 @@ import {
   getGatewayCommands, listServingAccounts, listSessionMessages, getToolInvocationDetail, forkConversation,
   createSessionLoop, deleteScheduledTask, describeLoopCron, getSessionLoops,
 } from '../../services/api';
-import { chatModelOption } from '../../../common/chat-model-options';
+import { chatModelChoices } from '../../../common/chat-model-options';
 import type { ModelEntry, GatewayCommandSpec, ProviderAccounts } from '../../../common/types';
 import { accountState, formatDuration, quotaWindows } from '../../components/accountQuota';
 
@@ -179,6 +179,8 @@ export default function ChatScreen() {
   }, [draftKey]);
   const [dragActive, setDragActive] = useState(false);
   const [llmModels, setLlmModels] = useState<ModelEntry[]>([]);
+  const modelCatalogRead = useRef(0);
+  const modelCatalogScope = useRef<number | undefined>(undefined);
   const modelPinMutation = useRef(0);
   const writingModel = useRef(false);
   const [modelSwitchPending, setModelSwitchPending] = useState(false);
@@ -245,10 +247,18 @@ export default function ChatScreen() {
   // or enabled in Settings was invisible in the picker until the whole app
   // was restarted, which reads as "the model didn't save".
   const loadLlmModels = useCallback(async () => {
+    const scope = currentAgentScope();
+    const read = ++modelCatalogRead.current;
+    const current = () => read === modelCatalogRead.current && scope === currentAgentScope();
     try {
-      const scope = currentAgentScope();
-      const models = await listDbModels({ enabledOnly: true, kind: 'llm' });
-      if (scope === currentAgentScope()) setLlmModels(models);
+      if (modelCatalogScope.current !== scope) {
+        const models = await listDbModels({ enabledOnly: true, kind: 'llm' });
+        if (!current()) return;
+        modelCatalogScope.current = scope;
+        setLlmModels(models);
+      }
+      const withOptions = await listDbModels({ enabledOnly: true, kind: 'llm', chatOptions: true });
+      if (current()) setLlmModels(withOptions);
     } catch (e) {
       console.error('[chat] failed to load LLM catalogue:', e);
     }
@@ -1630,10 +1640,12 @@ export default function ChatScreen() {
     return out;
   }, [accounts]);
 
-  const modelOptions = useMemo(() => llmModels.map(model => {
+  const modelOptions = useMemo(() => llmModels.flatMap(model => {
     const provider = accounts?.find(row => row.provider_id === model.provider_id || row.provider === model.provider_name);
     const hint = providerHints.get(model.provider_name);
-    return { ...chatModelOption(model, llmModels, provider?.accounts), accountHint: hint?.hint, accountTone: hint?.tone };
+    return chatModelChoices(model, llmModels, provider?.accounts).map(choice => ({
+      ...choice, accountHint: hint?.hint, accountTone: hint?.tone,
+    }));
   }), [accounts, llmModels, providerHints]);
 
   const hasUnconfirmedTurn = pending?.some(message =>
@@ -1923,6 +1935,7 @@ export default function ChatScreen() {
               modelOptions={modelOptions}
               activeModelId={activeSession?.llmPin}
               onSelectModel={handleSelectModel}
+              onOpenModelPicker={loadLlmModels}
               pendingFiles={pendingFiles}
               onRetryFile={(idx) => {
                 const target = pendingFiles[idx];
