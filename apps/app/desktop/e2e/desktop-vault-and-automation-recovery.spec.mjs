@@ -39,11 +39,8 @@ test('a failed schedule read is recoverable and a vault-sized graph keeps naviga
     accountId, networkId: 'fixture-network', deviceId: 'fixture-device', agentNodeId: 'fixture-agent' }).start();
   let app;
   try {
-    const packaged = process.env.OPENAGENT_E2E_PACKAGED_APP;
     app = await electron.launch({ cwd: root,
-      executablePath: packaged ? join(packaged, 'Contents', 'MacOS', 'OpenAgent') : undefined,
-      args: packaged ? ['--use-mock-keychain', '--local-e2e', `--e2e-user-data-dir=${profile}`]
-        : [root, `--user-data-dir=${profile}`, '--use-mock-keychain'],
+      args: [root, `--user-data-dir=${profile}`, '--use-mock-keychain'],
       env: { ...process.env, NODE_ENV: 'test', OPENAGENT_DESKTOP_E2E: '1',
         HOME: profile, USERPROFILE: profile, XDG_CONFIG_HOME: join(profile, '.config'),
         OPENAGENT_DESKTOP_E2E_RENDERER_URL: `${gateway.baseUrl}/`,
