@@ -22,19 +22,22 @@ export default function ChatModelPicker({ options, activeId, disabled, onSelect,
   const [query, setQuery] = useState('');
   const { width, height } = useWindowDimensions();
   const active = options.find(item => item.id === activeId);
-  const groups = useMemo(() => {
-    const sections = new Map<string, Map<string, Map<string, ChatModelOption>>>();
+  const vendors = useMemo(() => [...new Set(options.map(option => option.vendor))], [options]);
+  const [pickedVendor, setPickedVendor] = useState(active?.vendor ?? vendors[0]);
+  const vendor = vendors.includes(pickedVendor) ? pickedVendor : active?.vendor ?? vendors[0];
+  const visibleModel = active?.vendor === vendor ? active : undefined;
+  const connections = useMemo(() => {
+    const groups = new Map<string, Map<string, ChatModelOption>>();
     const search = query.trim().toLowerCase();
     for (const row of options) {
+      if (row.vendor !== vendor) continue;
       if (search && ![row.label, row.model, row.id, vendorLabel(row.vendor), row.connectionLabel].join(' ').toLowerCase().includes(search)) continue;
-      if (!sections.has(row.vendor)) sections.set(row.vendor, new Map());
-      const connections = sections.get(row.vendor)!;
-      if (!connections.has(row.connection)) connections.set(row.connection, new Map());
-      const variants = connections.get(row.connection)!;
+      const variants = groups.get(row.connection) ?? new Map<string, ChatModelOption>();
       if (!variants.has(row.model) || row.id === activeId) variants.set(row.model, row);
+      groups.set(row.connection, variants);
     }
-    return sections;
-  }, [options, query, activeId]);
+    return groups;
+  }, [options, query, vendor, activeId]);
 
   useEffect(() => {
     if (Platform.OS !== 'web') return;
@@ -46,16 +49,16 @@ export default function ChatModelPicker({ options, activeId, disabled, onSelect,
   }, [onClose]);
 
   const renderAxis = (axis: ModelAxis) => {
-    if (!active) return null;
-    const presets = modelAxisPresets(active, options, axis);
-    if (presets.length < 2 && !active[axis]) return null;
+    if (!visibleModel) return null;
+    const presets = modelAxisPresets(visibleModel, options, axis);
+    if (presets.length < 2 && !visibleModel[axis]) return null;
     const label = axis === 'effort' ? 'Effort' : 'Speed';
     return (
       <View style={styles.axisRow}>
         <Text style={styles.axisLabel}>{label}</Text>
         <View style={styles.presetList}>
           {presets.map(([value, row]) => {
-            const selected = row.id === active.id;
+            const selected = row.id === visibleModel.id;
             return <Pressable key={value} {...hover} disabled={disabled || selected || presets.length < 2}
               accessibilityRole="button" accessibilityState={{ selected }}
               accessibilityLabel={`${label} ${labelFor(axis, value)}`} onPress={() => onSelect(row.id)}
@@ -70,6 +73,20 @@ export default function ChatModelPicker({ options, activeId, disabled, onSelect,
 
   return (
     <View testID="chat-model-picker" style={[styles.menu, { width: Math.min(470, width - 58), maxHeight: Math.min(510, height * 0.63) }]}>
+      <View style={styles.providerTabs} accessibilityRole="tablist" accessibilityLabel="Model providers">
+        {vendors.map(item => {
+          const selected = item === vendor;
+          return (
+            <Pressable key={item} {...hover} accessibilityRole="tab" accessibilityLabel={vendorLabel(item)}
+              accessibilityState={{ selected }} aria-selected={selected}
+              onPress={() => { setPickedVendor(item); setQuery(''); }}
+              style={[styles.providerTab, selected && styles.activeProviderTab]}>
+              <ProviderMark vendor={item === 'codex' ? 'openai' : item} access="api" size={19} />
+              <Text numberOfLines={1} style={[styles.providerTabText, selected && styles.activeText]}>{vendorLabel(item)}</Text>
+            </Pressable>
+          );
+        })}
+      </View>
       <View style={styles.searchRow}>
         <Feather name="search" size={15} color={colors.textMuted} />
         <TextInput autoFocus accessibilityLabel="Search models" placeholder="Search models" placeholderTextColor={colors.textMuted}
@@ -78,53 +95,49 @@ export default function ChatModelPicker({ options, activeId, disabled, onSelect,
           <Feather name="x" size={16} color={colors.textSecondary} />
         </Pressable>
       </View>
-      <ScrollView style={styles.scroll} keyboardShouldPersistTaps="handled">
+      <ScrollView key={vendor} style={styles.scroll} keyboardShouldPersistTaps="handled">
         {!query.trim() && <Pressable {...hover} disabled={disabled} accessibilityRole="button" accessibilityState={{ selected: !activeId }}
           style={[styles.row, !activeId && styles.activeRow]} onPress={() => onSelect(undefined)}>
           <Feather name="zap" size={14} color={colors.accent} />
           <Text style={styles.rowTitle}>Auto (router)</Text>
           {!activeId && <Feather name="check" size={15} color={colors.accent} />}
         </Pressable>}
-        {[...groups].map(([vendor, connections]) => <View key={vendor} style={styles.section}>
-          <View style={styles.vendor}>
-            <ProviderMark vendor={vendor === 'codex' ? 'openai' : vendor} access="api" size={23} />
-            <Text accessibilityRole="header" style={styles.vendorName}>{vendorLabel(vendor)}</Text>
-          </View>
-          {[...connections].map(([connection, variants]) => {
-            const rows = [...variants.values()];
-            return <View key={connection}>
-              <View style={styles.accountRow}>
-                <Text numberOfLines={1} style={styles.account}>{rows[0].connectionLabel}</Text>
-                {rows[0].accountHint && <Text style={[styles.hint, rows[0].accountTone === 'bad' && styles.limited]}>{rows[0].accountHint}</Text>}
-              </View>
-              {rows.map(option => {
-                const selected = option.id === activeId;
-                return <Pressable key={option.id} {...hover} disabled={disabled} accessibilityRole="button"
-                  accessibilityState={{ selected }} accessibilityLabel={`${option.label}, ${option.connectionLabel}`}
-                  style={[styles.row, selected && styles.activeRow]} onPress={() => onSelect(option.id)}>
-                  <Text style={styles.rowTitle} numberOfLines={1}>{option.label}</Text>
-                  {selected && <Feather name="check" size={15} color={colors.accent} />}
-                </Pressable>;
-              })}
-            </View>;
-          })}
-        </View>)}
-        {!groups.size && !!query.trim() && <Text style={styles.empty}>No matching models</Text>}
+        {[...connections].map(([connection, variants]) => {
+          const rows = [...variants.values()];
+          return <View key={connection} style={styles.section}>
+            <View style={styles.accountRow}>
+              <Text numberOfLines={1} style={styles.account}>{rows[0].connectionLabel}</Text>
+              {rows[0].accountHint && <Text style={[styles.hint, rows[0].accountTone === 'bad' && styles.limited]}>{rows[0].accountHint}</Text>}
+            </View>
+            {rows.map(option => {
+              const selected = option.id === activeId;
+              return <Pressable key={option.id} {...hover} disabled={disabled} accessibilityRole="button"
+                accessibilityState={{ selected }} accessibilityLabel={`${option.label}, ${option.connectionLabel}`}
+                style={[styles.row, selected && styles.activeRow]} onPress={() => onSelect(option.id)}>
+                <Text style={styles.rowTitle} numberOfLines={1}>{option.label}</Text>
+                {selected && <Feather name="check" size={15} color={colors.accent} />}
+              </Pressable>;
+            })}
+          </View>;
+        })}
+        {!connections.size && !!query.trim() && <Text style={styles.empty}>No matching models</Text>}
       </ScrollView>
-      {active && <View style={styles.controls}>{renderAxis('effort')}{renderAxis('speed')}</View>}
+      {visibleModel && <View style={styles.controls}>{renderAxis('effort')}{renderAxis('speed')}</View>}
     </View>
   );
 }
 
 const styles = StyleSheet.create({
   menu: { position: 'absolute', bottom: 36, left: 0, borderRadius: radius.lg, borderWidth: 1, borderColor: colors.borderStrong, backgroundColor: colors.panelBgSolid, shadowColor: colors.shadowColor, shadowOffset: { width: 0, height: 6 }, shadowOpacity: 0.9, shadowRadius: 16, zIndex: 50, elevation: 8 },
+  providerTabs: { flexDirection: 'row', flexWrap: 'wrap', padding: 8, gap: 5, borderBottomWidth: 1, borderBottomColor: colors.border },
+  providerTab: { minHeight: 34, flexDirection: 'row', alignItems: 'center', gap: 6, paddingHorizontal: 8, borderRadius: radius.sm, borderWidth: 1, borderColor: 'transparent' },
+  activeProviderTab: { backgroundColor: colors.hover, borderColor: colors.borderStrong },
+  providerTabText: { color: colors.textSecondary, fontSize: 12, fontWeight: '600' },
   searchRow: { flexDirection: 'row', alignItems: 'center', paddingHorizontal: 12, gap: 8, minHeight: 44, borderBottomWidth: 1, borderBottomColor: colors.border },
   search: { flex: 1, color: colors.text, fontSize: 13, minHeight: 36, minWidth: 0 },
   close: { width: 30, height: 30, alignItems: 'center', justifyContent: 'center', borderRadius: radius.sm },
   scroll: { flexGrow: 0, minHeight: 0, marginVertical: 5 },
   section: { paddingVertical: 4, borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: colors.borderLight },
-  vendor: { minHeight: 32, flexDirection: 'row', alignItems: 'center', paddingHorizontal: 12, gap: 8 },
-  vendorName: { color: colors.text, fontSize: 13, fontWeight: '700' },
   accountRow: { paddingVertical: 4, flexDirection: 'row', gap: 6, paddingHorizontal: 15 },
   account: { color: colors.textSecondary, flex: 1, fontSize: 11 },
   hint: { color: colors.textSecondary, fontSize: 11 },
