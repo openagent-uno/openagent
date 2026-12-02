@@ -80,7 +80,7 @@ On first run, `openagent serve` prints an invite ticket (`oa1...`). Paste this i
 Download packaged desktop builds from [GitHub Releases](https://github.com/openagent-uno/openagent/releases) or from the [OpenAgent downloads page](https://openagent.uno/downloads). To build locally:
 
 ```bash
-cd app
+cd apps/app
 ./setup.sh
 ./start.sh macos
 ```
@@ -100,13 +100,14 @@ The canonical documentation now lives on the website:
 ## Repository Layout
 
 ```text
-OpenAgent/
-├── openagent/          # Python framework runtime
-├── app/                # Universal app + Electron wrapper
-├── cli/                # Terminal client package
-├── docs/               # VitePress website and documentation source
-├── scripts/            # Build and release scripts
-└── assets/             # Shared branding assets
+openagent/
+├── apps/
+│   ├── server/         # Standalone server
+│   ├── cli/            # Terminal client
+│   └── app/            # Universal client and Electron wrapper
+├── packages/           # Shared standalone product packages
+├── docs/               # Product documentation and website
+└── scripts/            # Build and release scripts
 ```
 
 Gateway integration: [shared sessions, steering, replay and presence](docs/collaboration.md).
