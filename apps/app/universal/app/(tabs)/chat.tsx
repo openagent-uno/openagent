@@ -19,6 +19,7 @@ import {
 } from 'react-native';
 
 import type { Attachment } from '../../../common/types';
+import { sessionHandoffDraft } from '../../../common/session-usage';
 import { hasUnloadedTail } from '../../../common/transcript-window';
 import { runRoutePath, type RunLaunchTarget, type MemoryTarget } from '../../../common/types';
 import { mergeOutboundTranscript, unconfirmedMessages } from '../../../common/shared-transcript';
@@ -32,6 +33,8 @@ import { sessionReadGuard } from '../../stores/sessionReadAccess';
 import { useEvents } from '../../stores/events';
 import { useSearch } from '../../stores/search';
 import { fetchChildSessions, fetchSessions } from '../../services/api';
+import ChatUsageBar from '../../components/ChatUsageBar';
+import { useSessionHandoff } from '../../components/SessionHandoff';
 import MessageComposer, { type PendingFile, type SlashCommand } from '../../components/MessageComposer';
 import { attachmentDraftKey, newPendingFileId, updateDraftFiles, useDraftFiles } from '../../stores/attachmentDrafts';
 import { SessionGoalBar } from '../../components/SessionGoal';
@@ -109,6 +112,9 @@ const log = (event: string, data?: Record<string, unknown>) => {
 export default function ChatScreen() {
   const headerInset = useWorkspaceHeaderInset();
   const ws = useConnection((s) => s.ws);
+  const connected = useConnection((state) => state.isConnected && !state.isReconnecting);
+  const hasOtherAgents = useConnection(state => state.accounts.some(account => account.id !== state.activeAccountId));
+  const openHandoff = useSessionHandoff();
   const currentUserHandle = useConnection((s) => s.config?.handle);
   const router = useRouter();
   const routeParams = useLocalSearchParams<{
@@ -172,6 +178,9 @@ export default function ChatScreen() {
   }, [draftKey]);
   const [dragActive, setDragActive] = useState(false);
   const [llmModels, setLlmModels] = useState<ModelEntry[]>([]);
+  const modelPinMutation = useRef(0);
+  const writingModel = useRef(false);
+  const [modelSwitchPending, setModelSwitchPending] = useState(false);
   // Set when the server refuses a model pin, so the composer can say why
   // the chip snapped back instead of leaving the rejection invisible.
   const [modelPinError, setModelPinError] = useState<string | null>(null);
@@ -181,28 +190,38 @@ export default function ChatScreen() {
   // The gateway's command registry. `null` until it loads (or if it fails),
   // in which case the composer falls back to the local handlers alone.
   const [gatewayCommands, setGatewayCommands] = useState<GatewayCommandSpec[] | null>(null);
-  // Which subscription account serves each provider, and how much of its
-  // window is left. Shown beside each model so "which model can I still
-  // use" is answerable without leaving the composer.
-  const [accounts, setAccounts] = useState<ProviderAccounts[] | null>(null);
-  useEffect(() => {
-    if (!ws) return;
-    let cancelled = false;
+  // Keep the last snapshot for this account on reconnect. A failed quota probe
+  // never holds up chat, and a response from an old agent cannot update the bar.
+  const [usageSnapshot, setUsageSnapshot] = useState<{ accountId: string; providers: ProviderAccounts[] } | null>(null);
+  const [usageFailed, setUsageFailed] = useState<string | null>(null);
+  const [usageRefresh, setUsageRefresh] = useState(0);
+  const accounts = usageSnapshot?.accountId === draftAccountId ? usageSnapshot.providers : null;
+  const refreshUsage = useCallback(() => setUsageRefresh(generation => generation + 1), []);
+  useFocusEffect(useCallback(() => {
+    if (!ws || !connected || !draftAccountId) return;
+    const scope = currentAgentScope();
+    let focused = true;
+    let checking = false;
+    const current = () => focused && scope === currentAgentScope() && useConnection.getState().ws === ws;
     const load = async () => {
+      if (!current() || checking) return;
+      checking = true;
       try {
-        const rows = await listServingAccounts();
-        if (!cancelled) setAccounts(rows);
-      } catch (e) {
-        // An older gateway has no /api/accounts. The picker simply shows no
-        // hints — it must never lose the model list over this.
-        console.debug('[chat] serving accounts unavailable:', e);
+        const providers = await listServingAccounts();
+        if (current()) {
+          setUsageSnapshot({ accountId: draftAccountId, providers });
+          setUsageFailed(null);
+        }
+      } catch {
+        if (current()) setUsageFailed(draftAccountId);
+      } finally {
+        checking = false;
       }
     };
     void load();
-    // Quota windows tick down in hours; a limit lifts on a timer.
-    const t = setInterval(() => { void load(); }, 60_000);
-    return () => { cancelled = true; clearInterval(t); };
-  }, [ws]);
+    const timer = setInterval(() => { void load(); }, 60_000);
+    return () => { focused = false; clearInterval(timer); };
+  }, [ws, connected, draftAccountId, usageRefresh]));
   useEffect(() => {
     if (!ws) return;
     let cancelled = false;
@@ -226,7 +245,9 @@ export default function ChatScreen() {
   // was restarted, which reads as "the model didn't save".
   const loadLlmModels = useCallback(async () => {
     try {
-      setLlmModels(await listDbModels({ enabledOnly: true, kind: 'llm' }));
+      const scope = currentAgentScope();
+      const models = await listDbModels({ enabledOnly: true, kind: 'llm' });
+      if (scope === currentAgentScope()) setLlmModels(models);
     } catch (e) {
       console.error('[chat] failed to load LLM catalogue:', e);
     }
@@ -953,47 +974,50 @@ export default function ChatScreen() {
   // instantly, and rolls back if the server refuses (unregistered or
   // disabled model) so the chip never claims a model that is not in use.
   const handleSelectModel = useCallback((modelId: string | undefined) => {
-    // With no session yet this used to return silently: the user picked a
-    // model, the menu closed, the chip stayed on "Auto" and nothing said
-    // why. Picking a model IS an intent to start a conversation, so create
-    // the session and pin it — the same gesture the user thought they made.
+    if (!ws || !connected || writingModel.current || activeSessionRef.current?.isProcessing) return;
     const sessionId = activeSessionId ?? startNewSession();
-    if (!sessionId) return;
-    const previous = sessions.find((s) => s.id === sessionId)?.llmPin;
+    const previous = useChat.getState().sessions.find(session => session.id === sessionId)?.llmPin;
+    if (previous === modelId) return;
+    const scope = currentAgentScope();
+    const current = () => scope === currentAgentScope() && useConnection.getState().ws === ws;
+    modelPinMutation.current += 1;
+    writingModel.current = true;
+    setModelSwitchPending(true);
     setLlmPin(sessionId, modelId);
     setModelPinError(null);
-    if (ws && !ws.collaboration) ws.sendSessionClose(sessionId);
-    (async () => {
+    if (!ws.collaboration) ws.sendSessionClose(sessionId);
+    void (async () => {
       try {
-        if (ws?.collaboration) await ws.sendSharedCommand(sessionId, '/model ' + (modelId || 'auto'));
+        if (ws.collaboration) await ws.sendSharedCommand(sessionId, '/model ' + (modelId || 'auto'));
         else if (modelId) await pinSessionModel(sessionId, modelId);
         else await unpinSessionModel(sessionId);
       } catch (e) {
-        // A pin that never reached the agent is not a model problem, and
-        // "Failed to fetch" is not something a user can act on. Name the
-        // actual condition — the connection — so the next move is obvious.
-        const msg = isAgentUnreachable(e)
+        if (!current()) return;
+        const message = isAgentUnreachable(e)
           ? 'your agent is offline. Reconnect, then pick the model again.'
           : e instanceof Error ? e.message : String(e);
-        console.error('[chat] failed to persist model pin:', msg);
         setLlmPin(sessionId, previous);
-        setModelPinError(msg);
-        if (ws && !ws.collaboration) ws.sendSessionClose(sessionId);
+        if (useChat.getState().activeSessionId === sessionId) setModelPinError(message);
+        if (!ws.collaboration) ws.sendSessionClose(sessionId);
+      } finally {
+        writingModel.current = false;
+        setModelSwitchPending(false);
       }
     })();
-  }, [ws, activeSessionId, sessions, setLlmPin, startNewSession]);
+  }, [ws, connected, activeSessionId, setLlmPin, startNewSession]);
 
   // Reconcile the chip with the server's pin whenever a session becomes
   // active: it may have been pinned from another client, or by a `/model`
   // command in a channel, and the chip must show what will actually run.
   useEffect(() => {
-    if (!activeSessionId) return;
+    if (!activeSessionId || !connected || writingModel.current) return;
     const sessionId = activeSessionId;
+    const mutation = modelPinMutation.current;
     let cancelled = false;
     (async () => {
       try {
         const pin = await getSessionModelPin(sessionId);
-        if (cancelled) return;
+        if (cancelled || mutation !== modelPinMutation.current) return;
         setLlmPin(sessionId, pin.runtime_id ?? undefined);
       } catch (e) {
         // A session the server has never seen 404s here — that is not an
@@ -1002,7 +1026,7 @@ export default function ChatScreen() {
       }
     })();
     return () => { cancelled = true; };
-  }, [activeSessionId, setLlmPin]);
+  }, [activeSessionId, connected, setLlmPin]);
 
   // Serialize a session's transcript to a Markdown document and
   // trigger a browser download. Skips tool rows (they're noisy and
@@ -1188,7 +1212,7 @@ export default function ChatScreen() {
 
   const handleSend = () => {
     recallIdxRef.current = null;
-    if (!ws || !activeSessionId) return;
+    if (!ws || !activeSessionId || writingModel.current) return;
     if (pendingFiles.some(file => file.error || file.uploading || (!file.attachment && !file.remotePath))) return;
     const text = input.trim();
     const sendableFiles = pendingFiles;
@@ -1615,6 +1639,19 @@ export default function ChatScreen() {
     [llmModels, providerHints],
   );
 
+  const hasUnconfirmedTurn = pending?.some(message =>
+    message.delivery === 'pending' || message.delivery === 'checking' || message.delivery === 'unconfirmed');
+  const canHandoff = openHandoff && draftAccountId && activeSession && hasOtherAgents && connected
+    && !activeSession.isProcessing && !activeSession.accessRevoked && !hasUnconfirmedTurn && !modelSwitchPending
+    && (displayMessages.some(message => (message.role === 'user' || message.role === 'assistant') && !!message.text) || !!input.trim());
+  const handleHandoff = useCallback(() => {
+    const session = activeSessionRef.current;
+    if (!session || !draftAccountId || !openHandoff || !sessionReadGuard(session.id)()) return;
+    const unresolved = unconfirmedMessages(session.outbound, session.messages);
+    const text = sessionHandoffDraft(mergeOutboundTranscript(session.messages, unresolved), inputValueRef.current);
+    if (text) openHandoff({ accountId: draftAccountId, sessionId: session.id, text });
+  }, [draftAccountId, openHandoff]);
+
   return (
     <SessionDetailsDrawerShell header={<WorkspaceHeader title="Chat" left={headerLeft} right={headerRight} />}>
       <View style={[styles.chatArea, { paddingTop: headerInset }]}>
@@ -1869,6 +1906,9 @@ export default function ChatScreen() {
             <McpAppDraftReview scope={{accountId:draftAccountId??undefined,sessionId:activeSessionId??undefined}} scopeKey={`${draftAccountId}:${activeSessionId}`} onInsert={text=>setInput(current=>`${current}${current?'\n\n':''}${text}`)} />
             <MessageComposer
               inputRef={composerInputRef}
+              inputMinHeight={isDesktop ? 68 : undefined}
+              inputMaxHeight={isDesktop ? 192 : undefined}
+              disabled={modelSwitchPending}
               topAccessory={activeSession && !activeSession.localDraft
                 ? <SessionGoalBar key={activeSession.id} sessionId={activeSession.id} isProcessing={activeSession.isProcessing} />
                 : undefined}
@@ -1908,6 +1948,18 @@ export default function ChatScreen() {
                 Platform.OS === 'web' ? voiceConfig.chatAlwaysListen : undefined
               }
               onToggleAlwaysListen={toggleAlwaysListen}
+            />
+            <ChatUsageBar
+              key={`${draftAccountId}:${activeSession.id}`}
+              context={activeSession.contextUsage}
+              providers={accounts}
+              models={llmModels}
+              pin={activeSession.llmPin}
+              canSwitch={connected && !activeSession.isProcessing && !modelSwitchPending && !hasUnconfirmedTurn}
+              usageError={usageFailed === draftAccountId || !connected}
+              onRefresh={refreshUsage}
+              onSelectModel={handleSelectModel}
+              onHandoff={canHandoff ? handleHandoff : undefined}
             />
           </>
         ) : !sessionsHydrated ? (

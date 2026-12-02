@@ -71,14 +71,14 @@ export function quotaWindows(a: ServingAccount): QuotaWindow[] {
   const q = a.quota;
   if (!q) return [];
   const out: QuotaWindow[] = [];
-  if (typeof q.primary_used_percent === 'number') {
+  if (typeof q.primary_used_percent === 'number' && Number.isFinite(q.primary_used_percent)) {
     out.push({
       label: windowLabel(q.primary_window_minutes) ?? 'Current window',
       usedPercent: q.primary_used_percent,
       resetAfterS: q.primary_reset_after_s ?? null,
     });
   }
-  if (typeof q.secondary_used_percent === 'number') {
+  if (typeof q.secondary_used_percent === 'number' && Number.isFinite(q.secondary_used_percent)) {
     out.push({
       label: windowLabel(q.secondary_window_minutes) ?? 'Second window',
       usedPercent: q.secondary_used_percent,

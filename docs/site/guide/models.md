@@ -94,6 +94,27 @@ event without a numeric status counts as 400 and does not by itself switch
 accounts.
 [Core account failover](https://github.com/openagent-uno/openagent-core/blob/v1.1.0-beta.184/docs/subscriptions.md#declared-account-failover).
 
+## Usage below the chat composer
+
+The chat shows the last reported context-window saturation separately from
+provider quota. Open **Context** for the session breakdown and **Usage** for
+accounts, provider-reported windows, resets and cooldowns. Usage refreshes
+while the chat is focused. A failed refresh keeps the last reported values for
+that agent and marks them as stale. An upstream that withholds quota has no
+percentage, and a login without access sees an unavailable state.
+
+**Use account** selects the same model on a reachable connection that reports
+one available account. It uses the existing per-session model pin, so the
+choice applies to that conversation. The provider still applies its declared
+routing and fallback policy. Multi-account pools display their reported quota
+and continue to route internally. **Use automatic routing** clears the pin.
+
+The desktop composer starts taller and grows to fit several more lines.
+**Handoff** lets a user pick another saved agent and edit a bounded excerpt of
+recent loaded chat text and the current draft. After that agent authenticates,
+OpenAgent opens a new unsent draft there. Tool bodies, attachments and
+unconfirmed sends are excluded. Review the draft and send it separately.
+
 ## Model settings and budgets
 
 After a section save, the App invalidates older in-flight configuration reads

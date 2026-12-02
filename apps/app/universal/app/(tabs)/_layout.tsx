@@ -21,6 +21,7 @@ import { useNavigation, usePathname, useRouter, withLayoutContext } from 'expo-r
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { ActivityIndicator, Platform, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { SessionHandoffProvider } from '../../components/SessionHandoff';
 import AgentSwitcher, { AGENT_RAIL_WIDTH } from '../../components/AgentSwitcher';
 import Sidebar from '../../components/Sidebar';
 import DrawerResizeHandle from '../../components/DrawerResizeHandle';
@@ -224,6 +225,7 @@ export default function AppDrawerLayout() {
   }, [accountCount, isLoading, router]);
 
   return (
+    <SessionHandoffProvider>
     <View style={{ flex: 1, flexDirection: 'row' }}>
       {hasRail && permanent && <AgentSwitcher onSelect={openChat} />}
       <View style={{ flex: 1, minWidth: 0 }}>
@@ -345,5 +347,6 @@ export default function AppDrawerLayout() {
       {connected && <GlobalSearchOverlay onOpenTarget={handleOpenTarget} />}
       </View>
     </View>
+    </SessionHandoffProvider>
   );
 }
