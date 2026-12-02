@@ -1,13 +1,14 @@
 import { useEffect, useMemo, useState } from 'react';
 import { Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, View, useWindowDimensions } from 'react-native';
 import Feather from '@expo/vector-icons/Feather';
-import { modelAxisPresets, vendorLabel, type ChatModelOption, type ModelAxis } from '../../common/chat-model-options';
+import { modelAxisPresets, modelConnectionOptions, pickerModelSections, vendorLabel, type ChatModelOption, type ModelAxis } from '../../common/chat-model-options';
 import { colors, radius } from '../theme';
 import ProviderMark from './models/ProviderMark';
+import PopupMenu from './PopupMenu';
 
 const hover = Platform.OS === 'web' ? { className: 'oa-side-row' } as any : {};
 const labelFor = (axis: ModelAxis, value: string) => {
-  if (axis === 'speed' && (value === 'default' || value === 'standard')) return 'Standard';
+  if (axis === 'speed' && value === 'standard') return 'Standard';
   if (value === 'xhigh') return 'XHigh';
   return value.charAt(0).toUpperCase() + value.slice(1);
 };
@@ -26,18 +27,8 @@ export default function ChatModelPicker({ options, activeId, disabled, onSelect,
   const [pickedVendor, setPickedVendor] = useState(active?.vendor ?? vendors[0]);
   const vendor = vendors.includes(pickedVendor) ? pickedVendor : active?.vendor ?? vendors[0];
   const visibleModel = active?.vendor === vendor ? active : undefined;
-  const connections = useMemo(() => {
-    const groups = new Map<string, Map<string, ChatModelOption>>();
-    const search = query.trim().toLowerCase();
-    for (const row of options) {
-      if (row.vendor !== vendor) continue;
-      if (search && ![row.label, row.model, row.id, vendorLabel(row.vendor), row.connectionLabel].join(' ').toLowerCase().includes(search)) continue;
-      const variants = groups.get(row.connection) ?? new Map<string, ChatModelOption>();
-      if (!variants.has(row.model) || row.id === activeId) variants.set(row.model, row);
-      groups.set(row.connection, variants);
-    }
-    return groups;
-  }, [options, query, vendor, activeId]);
+  const sections = useMemo(() => pickerModelSections(options, vendor, query, activeId), [options, vendor, query, activeId]);
+  const accounts = visibleModel ? modelConnectionOptions(visibleModel, options) : [];
 
   useEffect(() => {
     if (Platform.OS !== 'web') return;
@@ -51,22 +42,31 @@ export default function ChatModelPicker({ options, activeId, disabled, onSelect,
   const renderAxis = (axis: ModelAxis) => {
     if (!visibleModel) return null;
     const presets = modelAxisPresets(visibleModel, options, axis);
-    if (presets.length < 2 && !visibleModel[axis]) return null;
     const label = axis === 'effort' ? 'Effort' : 'Speed';
+    const current = labelFor(axis, visibleModel[axis] ?? 'default');
     return (
       <View style={styles.axisRow}>
         <Text style={styles.axisLabel}>{label}</Text>
-        <View style={styles.presetList}>
-          {presets.map(([value, row]) => {
-            const selected = row.id === visibleModel.id;
-            return <Pressable key={value} {...hover} disabled={disabled || selected || presets.length < 2}
-              accessibilityRole="button" accessibilityState={{ selected }}
-              accessibilityLabel={`${label} ${labelFor(axis, value)}`} onPress={() => onSelect(row.id)}
-              style={[styles.preset, selected && styles.activePreset]}>
-              <Text style={[styles.presetText, selected && styles.activeText]}>{labelFor(axis, value)}</Text>
-            </Pressable>;
-          })}
-        </View>
+        {presets.length < 2 ? (
+          <Text style={styles.defaultValue}>{current}</Text>
+        ) : axis === 'speed' ? (
+          <PopupMenu triggerIcon="chevron-down" triggerSize={13} triggerText={current} triggerStyle={styles.dropdown}
+            accessibilityLabel={`Speed ${current}, menu`} disabled={disabled}
+            items={presets.map(([value, row]) => ({ label: `Speed ${labelFor(axis, value)}`,
+              icon: row.id === visibleModel.id ? 'check' : undefined, onPress: () => onSelect(row.id) }))} />
+        ) : (
+          <View style={styles.presetList}>
+            {presets.map(([value, row]) => {
+              const selected = row.id === visibleModel.id;
+              return <Pressable key={value} {...hover} disabled={disabled || selected}
+                accessibilityRole="button" accessibilityState={{ selected }}
+                accessibilityLabel={`${label} ${labelFor(axis, value)}`} onPress={() => onSelect(row.id)}
+                style={[styles.preset, selected && styles.activePreset]}>
+                <Text style={[styles.presetText, selected && styles.activeText]}>{labelFor(axis, value)}</Text>
+              </Pressable>;
+            })}
+          </View>
+        )}
       </View>
     );
   };
@@ -102,27 +102,38 @@ export default function ChatModelPicker({ options, activeId, disabled, onSelect,
           <Text style={styles.rowTitle}>Auto (router)</Text>
           {!activeId && <Feather name="check" size={15} color={colors.accent} />}
         </Pressable>}
-        {[...connections].map(([connection, variants]) => {
-          const rows = [...variants.values()];
-          return <View key={connection} style={styles.section}>
-            <View style={styles.accountRow}>
-              <Text numberOfLines={1} style={styles.account}>{rows[0].connectionLabel}</Text>
-              {rows[0].accountHint && <Text style={[styles.hint, rows[0].accountTone === 'bad' && styles.limited]}>{rows[0].accountHint}</Text>}
-            </View>
-            {rows.map(option => {
+        {sections.map(section => (
+          <View key={section.label} style={styles.section}>
+            {section.label !== 'Models' && <Text accessibilityRole="header" style={styles.classLabel}>{section.label}</Text>}
+            {section.rows.map(option => {
               const selected = option.id === activeId;
-              return <Pressable key={option.id} {...hover} disabled={disabled} accessibilityRole="button"
+              return <Pressable key={option.model} {...hover} disabled={disabled} accessibilityRole="button"
                 accessibilityState={{ selected }} accessibilityLabel={`${option.label}, ${option.connectionLabel}`}
                 style={[styles.row, selected && styles.activeRow]} onPress={() => onSelect(option.id)}>
                 <Text style={styles.rowTitle} numberOfLines={1}>{option.label}</Text>
                 {selected && <Feather name="check" size={15} color={colors.accent} />}
               </Pressable>;
             })}
-          </View>;
-        })}
-        {!connections.size && !!query.trim() && <Text style={styles.empty}>No matching models</Text>}
+          </View>
+        ))}
+        {!sections.length && !!query.trim() && <Text style={styles.empty}>No matching models</Text>}
       </ScrollView>
-      {visibleModel && <View style={styles.controls}>{renderAxis('effort')}{renderAxis('speed')}</View>}
+      {visibleModel && <View style={styles.controls}>
+        <View style={styles.selection}>
+          <View style={styles.selectionText}>
+            <Text style={styles.selectionName} numberOfLines={1}>{visibleModel.label}</Text>
+            {accounts.length < 2 && <Text style={styles.hint} numberOfLines={1}>{visibleModel.connectionLabel}</Text>}
+          </View>
+          {accounts.length > 1 && <PopupMenu triggerIcon="chevron-down" triggerSize={13}
+            triggerText={visibleModel.connectionLabel} triggerStyle={styles.dropdown}
+            accessibilityLabel="Choose model account" disabled={disabled}
+            items={accounts.map(option => ({ label: option.connectionLabel,
+              icon: option.id === visibleModel.id ? 'check' : undefined, onPress: () => onSelect(option.id) }))} />}
+          {visibleModel.accountHint && <Text style={[styles.hint, visibleModel.accountTone === 'bad' && styles.limited]}>{visibleModel.accountHint}</Text>}
+        </View>
+        {renderAxis('effort')}
+        {renderAxis('speed')}
+      </View>}
     </View>
   );
 }
@@ -138,14 +149,18 @@ const styles = StyleSheet.create({
   close: { width: 30, height: 30, alignItems: 'center', justifyContent: 'center', borderRadius: radius.sm },
   scroll: { flexGrow: 0, minHeight: 0, marginVertical: 5 },
   section: { paddingVertical: 4, borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: colors.borderLight },
-  accountRow: { paddingVertical: 4, flexDirection: 'row', gap: 6, paddingHorizontal: 15 },
-  account: { color: colors.textSecondary, flex: 1, fontSize: 11 },
+  classLabel: { color: colors.textSecondary, fontSize: 11, fontWeight: '700', paddingHorizontal: 16, paddingTop: 6, paddingBottom: 3 },
   hint: { color: colors.textSecondary, fontSize: 11 },
   limited: { color: colors.warning },
   row: { flexDirection: 'row', alignItems: 'center', marginHorizontal: 6, paddingHorizontal: 10, gap: 8, minHeight: 34, borderRadius: radius.sm },
   activeRow: { backgroundColor: colors.hover },
   rowTitle: { flex: 1, color: colors.text, fontSize: 13, fontWeight: '600' },
   empty: { padding: 14, color: colors.textSecondary, fontSize: 13 },
+  selection: { flexDirection: 'row', alignItems: 'center', gap: 8, paddingTop: 8 },
+  selectionText: { flex: 1, minWidth: 0 },
+  selectionName: { color: colors.text, fontSize: 12, fontWeight: '700' },
+  defaultValue: { color: colors.textSecondary, fontSize: 12 },
+  dropdown: { maxWidth: '60%', minHeight: 30, paddingHorizontal: 9, borderRadius: radius.sm, borderWidth: 1, borderColor: colors.border },
   controls: { borderTopWidth: 1, borderTopColor: colors.border, paddingHorizontal: 10 },
   axisRow: { flexDirection: 'row', alignItems: 'center', gap: 10, minHeight: 42, paddingVertical: 4 },
   axisLabel: { color: colors.textSecondary, fontSize: 12, minWidth: 44 },
