@@ -1,13 +1,16 @@
 """Certificate-authorized standalone adapter for public model administration."""
 
+import os
+
 from aiohttp import web
 from openagent_core.administration import ManagementContext, ProviderModelAdmin
 from openagent_core.contracts import PrincipalRef
 
 
 class NativeAdminAuthorizer:
-    def __init__(self, service, request, principal):
+    def __init__(self, service, request, principal, *, usage_only=False):
         self.service, self.request, self.principal = service, request, principal
+        self.usage_only = usage_only
 
     async def authorize(self, context, action, resource, *, audience=()):
         if (
@@ -28,13 +31,19 @@ class NativeAdminAuthorizer:
             return False
         if action == "model.read":
             return True
-        return (
-            self.principal.kind == "user"
-            and self.principal.subject_id == await self.service.directory.owner_handle()
-        )
+        if self.principal.kind != "user":
+            return False
+        if self.principal.subject_id == await self.service.directory.owner_handle():
+            return True
+        if not (self.usage_only and action == "provider.read"
+                and self.request.method == "GET" and self.request.path == "/api/accounts"):
+            return False
+        environment = getattr(self.service.agent, "product_environment", os.environ)
+        readers = {handle.strip() for handle in environment.get("OPENAGENT_ACCOUNT_USAGE_READERS", "").split(",")}
+        return self.principal.subject_id in readers
 
 
-async def for_request(request):
+async def for_request(request, *, usage_only=False):
     service = getattr(request.app["gateway"], "runtime_service", None)
     if service is None:
         raise web.HTTPServiceUnavailable(text="Model administration is not ready")
@@ -48,7 +57,7 @@ async def for_request(request):
     context = ManagementContext(principal, service.agent.name)
     admin = ProviderModelAdmin(
         service.agent.memory_db,
-        NativeAdminAuthorizer(service, request, principal),
+        NativeAdminAuthorizer(service, request, principal, usage_only=usage_only),
         reload_catalog=service.agent.load_model_catalog,
         runtime=service.runtime,
     )

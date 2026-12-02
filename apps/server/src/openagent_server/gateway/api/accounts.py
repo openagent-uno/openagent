@@ -437,7 +437,9 @@ async def handle_list(request):
 
     if native:
         from openagent_server.provider_management import for_request
-        admin, context = await for_request(request)
+        # This grant is confined to the account snapshot. Other management
+        # endpoints still use the owner-only authorizer.
+        admin, context = await for_request(request, usage_only=True)
         import time
         import httpx
         slots = asyncio.Semaphore(4)

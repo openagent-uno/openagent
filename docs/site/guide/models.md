@@ -62,7 +62,12 @@ registered with (`detected_input_modalities`).
 (a subscription service or OpenAgent's own credential pool). Each account and
 each provider carries a `status`: `ok`, `rate_limited`, `auth_expired` (the
 sign-in no longer works and must be renewed on the service) or `unreachable`.
-Quota appears only when the upstream reports it.
+Quota appears only when the upstream reports it. The owner can read native
+subscription usage. An operator can add specific active network handles to
+`OPENAGENT_ACCOUNT_USAGE_READERS` in this agent service's environment, using
+commas between handles. The grant applies only to the account usage snapshot
+and requires the user's verified device certificate. Provider configuration,
+sign-in and account changes still require their existing permissions.
 
 The app probes `GET /api/providers/contract` before creating native connection
 aliases. Servers without that contract keep the existing provider/model
@@ -108,6 +113,18 @@ one available account. It uses the existing per-session model pin, so the
 choice applies to that conversation. The provider still applies its declared
 routing and fallback policy. Multi-account pools display their reported quota
 and continue to route internally. **Use automatic routing** clears the pin.
+
+The model picker searches the enabled catalog by model, provider or
+account. Sections carry the product's provider marks and group multiple
+connections independently. **Effort** and **Speed** select registered presets on
+the same connection and preserve the other setting when a matching preset
+exists. The session pin identifies the exact registered preset, and global
+provider settings stay in model administration.
+
+The chat header includes a host selector when there is more than one saved
+agent. Choose the agent that should run a fresh session on its own host. Tools
+shared by a connected device use their device consent and do not run the
+agent there.
 
 The desktop composer starts taller and grows to fit several more lines.
 **Handoff** lets a user pick another saved agent and edit a bounded excerpt of

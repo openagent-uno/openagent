@@ -9,12 +9,13 @@ import { useConnection } from '../stores/connection';
 import { colors, radius } from '../theme';
 import Button from './Button';
 
-type Handoff = { accountId: string; sessionId: string; text: string };
-const HandoffContext = createContext<((handoff: Handoff) => void) | null>(null);
+type SessionDestination = { accountId: string; sessionId: string; text: string }
+  | { accountId: string; sessionId?: never; text?: never };
+const HandoffContext = createContext<((destination: SessionDestination) => void) | null>(null);
 
 export const useSessionHandoff = () => useContext(HandoffContext);
 
-async function selectHandoffAgent(id: string) {
+async function selectSessionAgent(id: string) {
   const connection = useConnection.getState();
   if (!connection.accounts.some(account => account.id === id)) throw new Error('This agent is no longer saved.');
   const selecting = connection.selectAccount(id);
@@ -42,18 +43,18 @@ async function selectHandoffAgent(id: string) {
 export function SessionHandoffProvider({ children }: { children: ReactNode }) {
   const router = useRouter();
   const accounts = useConnection(state => state.accounts);
-  const [handoff, setHandoff] = useState<Handoff | null>(null);
+  const [handoff, setHandoff] = useState<SessionDestination | null>(null);
   const [target, setTarget] = useState<string | null>(null);
   const [text, setText] = useState('');
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const submitting = useRef(false);
   const attemptedTarget = useRef<string | null>(null);
-  const open = useCallback((next: Handoff) => {
+  const open = useCallback((next: SessionDestination) => {
     if (submitting.current) return;
     setHandoff(next);
-    setText(next.text);
-    setTarget(null);
+    setText(next.text ?? '');
+    setTarget(next.sessionId ? null : next.accountId);
     setError(null);
     attemptedTarget.current = null;
   }, []);
@@ -63,15 +64,15 @@ export function SessionHandoffProvider({ children }: { children: ReactNode }) {
     setText('');
   };
   const openDraft = async () => {
-    if (!handoff || !target || !text.trim() || submitting.current) return;
+    if (!handoff || !target || (handoff.sessionId && !text.trim()) || submitting.current) return;
     const active = useConnection.getState().activeAccountId;
     const chat = useChat.getState();
     const source = chat.sessions.find(session => session.id === handoff.sessionId);
     // On the first attempt, verify the reviewed source is still the active chat.
     // After an unsuccessful connection, allow retry of that exact destination.
     if (attemptedTarget.current === null
-      ? active !== handoff.accountId || chat.activeSessionId !== handoff.sessionId
-          || !source || source.accessRevoked || source.isProcessing
+      ? active !== handoff.accountId || (handoff.sessionId !== undefined && (
+          chat.activeSessionId !== handoff.sessionId || !source || source.accessRevoked || source.isProcessing))
       : active !== attemptedTarget.current || target !== attemptedTarget.current) {
       setError('The source or destination changed. Open the handoff again from the source chat.');
       return;
@@ -81,14 +82,14 @@ export function SessionHandoffProvider({ children }: { children: ReactNode }) {
     setBusy(true);
     setError(null);
     try {
-      await selectHandoffAgent(target);
+      await selectSessionAgent(target);
       const connection = useConnection.getState();
       if (connection.activeAccountId !== target || !connection.isConnected || connection.isReconnecting) {
         throw new Error('The destination agent is no longer ready.');
       }
       const targetChat = useChat.getState();
       const id = targetChat.createSession();
-      targetChat.setDraftInput(id, text);
+      if (handoff.sessionId) targetChat.setDraftInput(id, text);
       targetChat.requestChatDestination(id);
       router.replace(chatSessionIntent(id) as any);
       setHandoff(null);
@@ -101,17 +102,20 @@ export function SessionHandoffProvider({ children }: { children: ReactNode }) {
     }
   };
 
-  const destinations = accounts.filter(account => account.id !== handoff?.accountId);
-  const dialogTitle = 'Continue on another agent';
+  const isHandoff = !!handoff?.sessionId;
+  const destinations = isHandoff ? accounts.filter(account => account.id !== handoff.accountId) : accounts;
+  const dialogTitle = isHandoff ? 'Continue on another agent' : 'Choose session host';
   return (
     <HandoffContext.Provider value={open}>
       {children}
       <Modal visible={handoff !== null} transparent animationType="fade" onRequestClose={close}>
         <View style={styles.overlay}>
-          <Pressable style={StyleSheet.absoluteFill} onPress={close} accessibilityLabel="Close handoff" />
+          <Pressable style={StyleSheet.absoluteFill} onPress={close} accessibilityLabel={isHandoff ? 'Close handoff' : 'Close session hosts'} />
           <View style={styles.dialog} accessibilityViewIsModal>
             <Text style={styles.title} accessibilityRole="header">{dialogTitle}</Text>
-            <Text style={styles.copy}>Review the recent excerpts and choose a destination. They open as an unsent draft.</Text>
+            <Text style={styles.copy}>{isHandoff
+              ? 'Review the recent excerpts and choose a destination. They open as an unsent draft.'
+              : 'The selected agent runs the new session on its host.'}</Text>
             <ScrollView accessibilityRole="radiogroup" style={styles.destinations} keyboardShouldPersistTaps="handled">
               {destinations.map(account => {
                 const { primary, alias } = accountAgentPresentation(account);
@@ -132,12 +136,12 @@ export function SessionHandoffProvider({ children }: { children: ReactNode }) {
                 );
               })}
             </ScrollView>
-            <TextInput value={text} onChangeText={setText} accessibilityLabel="Handoff draft" multiline
-              editable={!busy} style={styles.preview} />
+            {isHandoff && <TextInput value={text} onChangeText={setText} accessibilityLabel="Handoff draft" multiline
+              editable={!busy} style={styles.preview} />}
             {error && <Text accessibilityRole="alert" style={styles.error}>{error}</Text>}
             <View style={styles.actions}>
               <Button label="Cancel" variant="secondary" disabled={busy} onPress={close} />
-              <Button label={busy ? 'Connecting…' : 'Open draft'} disabled={busy || !target || !text.trim()} onPress={() => void openDraft()} />
+              <Button label={busy ? 'Connecting…' : isHandoff ? 'Open draft' : 'New session'} disabled={busy || !target || (isHandoff && !text.trim())} onPress={() => void openDraft()} />
             </View>
           </View>
         </View>

@@ -26,7 +26,7 @@ import { mergeOutboundTranscript, unconfirmedMessages } from '../../../common/sh
 import { useCollaboration } from '../../stores/collaboration';
 import { chatSessionIntent, resolveChatAnchor } from '../../../common/search-navigation';
 import { resolveChatRouteSession } from '../../../common/chat-route-session';
-import { useConnection } from '../../stores/connection';
+import { activeAgentName, useConnection } from '../../stores/connection';
 import { retryTypedChat, sendTypedChat, useChat } from '../../stores/chat';
 import { forgetInterrupted } from '../../stores/interruptedSends';
 import { sessionReadGuard } from '../../stores/sessionReadAccess';
@@ -67,7 +67,7 @@ import {
   getGatewayCommands, listServingAccounts, listSessionMessages, getToolInvocationDetail, forkConversation,
   createSessionLoop, deleteScheduledTask, describeLoopCron, getSessionLoops,
 } from '../../services/api';
-import { modelEffort, modelFamily } from '../../../common/types';
+import { chatModelOption } from '../../../common/chat-model-options';
 import type { ModelEntry, GatewayCommandSpec, ProviderAccounts } from '../../../common/types';
 import { formatDuration } from '../../components/AccountsPanel';
 
@@ -115,6 +115,7 @@ export default function ChatScreen() {
   const connected = useConnection((state) => state.isConnected && !state.isReconnecting);
   const hasOtherAgents = useConnection(state => state.accounts.some(account => account.id !== state.activeAccountId));
   const openHandoff = useSessionHandoff();
+  const executionHost = useConnection(activeAgentName);
   const currentUserHandle = useConnection((s) => s.config?.handle);
   const router = useRouter();
   const routeParams = useLocalSearchParams<{
@@ -615,9 +616,18 @@ export default function ChatScreen() {
     />
   ) : <HeaderMenu />;
 
-  const headerRight = activeSession ? (
+  const headerRight = activeSession || (connected && hasOtherAgents) ? (
     <HeaderRight>
-      {!isChildSession ? (
+      {connected && hasOtherAgents && draftAccountId && openHandoff && (
+        <TouchableOpacity style={[styles.hostButton, NO_DRAG]}
+          accessibilityRole="button" accessibilityLabel={`Choose session host. Current host ${executionHost}`}
+          onPress={() => openHandoff({ accountId: draftAccountId })}>
+          <Feather name="server" size={13} color={colors.textSecondary} />
+          <Text style={styles.hostLabel} numberOfLines={1}>{executionHost || 'Host'}</Text>
+          <Feather name="chevron-down" size={12} color={colors.textMuted} />
+        </TouchableOpacity>
+      )}
+      {activeSession && !isChildSession ? (
         <PopupMenu
           triggerIcon="more-vertical"
           triggerSize={18}
@@ -633,7 +643,7 @@ export default function ChatScreen() {
           ]}
         />
       ) : null}
-      <HeaderSessionDetails />
+      {activeSession && <HeaderSessionDetails />}
     </HeaderRight>
   ) : null;
 
@@ -1621,23 +1631,11 @@ export default function ChatScreen() {
     return out;
   }, [accounts]);
 
-  const modelOptions = useMemo(
-    () => llmModels.map((m) => {
-      const h = providerHints.get(m.provider_name);
-      return {
-        id: m.runtime_id,
-        label: m.display_name || m.model || m.runtime_id,
-        provider: m.provider_name,
-        // Which subscription pays, and how hard it thinks — the two
-        // questions the flat list used to ask the reader to untangle.
-        family: modelFamily(m),
-        effort: modelEffort(m),
-        accountHint: h?.hint,
-        accountTone: h?.tone,
-      };
-    }),
-    [llmModels, providerHints],
-  );
+  const modelOptions = useMemo(() => llmModels.map(model => {
+    const provider = accounts?.find(row => row.provider_id === model.provider_id || row.provider === model.provider_name);
+    const hint = providerHints.get(model.provider_name);
+    return { ...chatModelOption(model, llmModels, provider?.accounts), accountHint: hint?.hint, accountTone: hint?.tone };
+  }), [accounts, llmModels, providerHints]);
 
   const hasUnconfirmedTurn = pending?.some(message =>
     message.delivery === 'pending' || message.delivery === 'checking' || message.delivery === 'unconfirmed');
@@ -1999,6 +1997,8 @@ export default function ChatScreen() {
 }
 
 const styles = StyleSheet.create({
+  hostButton: { flexDirection: 'row', alignItems: 'center', gap: 5, maxWidth: 150, minHeight: 28, paddingHorizontal: 7 },
+  hostLabel: { color: colors.textSecondary, flexShrink: 1, fontSize: 11 },
   headerMenuBtn: {
     width: 34, height: 34,
     alignItems: 'center', justifyContent: 'center',
