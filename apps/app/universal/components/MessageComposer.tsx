@@ -99,6 +99,7 @@ export interface MessageComposerProps {
    *  router leads the turn. */
   activeModelId?: string;
   onSelectModel?: (id: string | undefined) => void;
+  onOpenModelPicker?: () => void;
   recording?: boolean;                 // omit → no mic button
   onStartRecord?: () => void;
   onStopRecord?: () => void;
@@ -145,6 +146,7 @@ export default function MessageComposer({
   modelOptions,
   activeModelId,
   onSelectModel,
+  onOpenModelPicker,
   recording,
   onStartRecord,
   onStopRecord,
@@ -462,7 +464,10 @@ export default function MessageComposer({
               <View>
                 <TouchableOpacity
                   style={styles.modelChip}
-                  onPress={() => setModelMenuOpen((v) => !v)}
+                  onPress={() => {
+                    if (!modelMenuOpen) onOpenModelPicker?.();
+                    setModelMenuOpen(!modelMenuOpen);
+                  }}
                   accessibilityRole="button"
                   accessibilityState={{ expanded: modelMenuOpen }}
                   accessibilityLabel="Choose model"

@@ -1417,6 +1417,11 @@ export interface MCPEntry {
 //                   (provider_name, model, framework).
 export interface ModelEntry {
   settings_schema?: ModelSetting[];
+  chat_options?: {
+    effort: string | null;
+    speed: string | null;
+    variants: { runtime_id: string; effort: string | null; speed: string | null; speed_label: string | null }[];
+  };
   id: number;
   provider_id: number;
   provider_name: string;
@@ -1426,6 +1431,7 @@ export interface ModelEntry {
   // rows power the image generation tool. Only ``llm`` enters the router.
   kind: ModelKind;
   runtime_id: string;
+  description?: string;
   model: string;
   display_name?: string | null;
   input_cost_per_million?: number | null;

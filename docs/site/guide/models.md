@@ -126,9 +126,14 @@ visible beneath the scrolling model list. When browsing from Auto or on a
 different provider tab, the panel previews the first displayed model.
 Choosing a preset from the preview pins that model and preset to the chat.
 Moving between tabs or searching leaves the current session pin in place.
-The controls select registered presets on the same connection and preserve
-the other setting when a matching preset exists. Global provider settings
-stay in model administration.
+The controls select options on the same connection and preserve the other
+setting when a matching combination exists. A control appears when at
+least one value is available for the model. An unspecified setting has no
+selected value. When the connected server supports live subscription catalogs,
+reopening the picker refreshes the available models and settings for that
+account. New models can be selected in a chat as soon as the provider advertises
+them. The provider supplies the descriptions, supported effort levels and
+service tiers. Global provider settings stay in model administration.
 
 The chat header includes a host selector when there is more than one saved
 agent. Choose the agent that should run a fresh session on its own host. Tools

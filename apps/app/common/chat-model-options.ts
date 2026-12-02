@@ -5,6 +5,7 @@ export type ModelAxis = 'effort' | 'speed';
 export interface ChatModelOption {
   id: string;
   label: string;
+  description?: string;
   model: string;
   connection: string;
   connectionLabel: string;
@@ -13,8 +14,10 @@ export interface ChatModelOption {
   generation: number[];
   releasedAt?: number;
   isPreset?: boolean;
+  advertised?: boolean;
   effort?: string;
   speed?: string;
+  speedLabel?: string;
   accountHint?: string;
   accountTone?: 'ok' | 'warn' | 'bad';
 }
@@ -109,6 +112,7 @@ export function chatModelOption(model: ModelEntry, catalogue: ModelEntry[], acco
   const modelId = display.model || rawModel;
   return {
     id: model.runtime_id, label: modelLabel(display, modelId),
+    description: model.description ?? display.description,
     model: modelId,
     ...modelIdentity(display, modelId),
     isPreset: !!entry && entry.runtime_id !== model.runtime_id,
@@ -124,13 +128,36 @@ export function modelVariants(option: ChatModelOption, options: ChatModelOption[
   return options.filter(candidate => candidate.vendor === option.vendor && candidate.connection === option.connection && candidate.model === option.model);
 }
 
+export function chatModelChoices(model: ModelEntry, catalogue: ModelEntry[], accounts?: ServingAccount[]): ChatModelOption[] {
+  const option = chatModelOption(model, catalogue, accounts);
+  const capabilities = model.chat_options;
+  if (!capabilities) return [option];
+  return [
+    { ...option, effort: capabilities.effort ?? undefined, speed: capabilities.speed ?? undefined },
+    ...capabilities.variants.map(variant => ({
+      ...option,
+      id: variant.runtime_id,
+      isPreset: true,
+      advertised: true,
+      effort: variant.effort ?? undefined,
+      speed: variant.speed ?? undefined,
+      speedLabel: variant.speed_label ?? undefined,
+    })),
+  ];
+}
+
 export function modelAxisPresets(option: ChatModelOption, options: ChatModelOption[], axis: ModelAxis) {
   const other = axis === 'effort' ? 'speed' : 'effort';
   const values = new Map<string, ChatModelOption>();
   for (const candidate of modelVariants(option, options)) {
     if (candidate[other] !== option[other]) continue;
-    const value = candidate[axis] ?? 'default';
-    if (!values.has(value) || candidate.id === option.id) values.set(value, candidate);
+    const value = candidate[axis];
+    if (value === undefined) continue;
+    const existing = values.get(value);
+    if (!existing || candidate.id === option.id
+      || (candidate.advertised && !existing.advertised && existing.id !== option.id)) {
+      values.set(value, candidate);
+    }
   }
   const rank = (value: string) => {
     const index = EFFORTS.indexOf(value);
