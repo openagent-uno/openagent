@@ -1,0 +1,14 @@
+{
+  "date": "2026-12-02",
+  "components": ["app"],
+  "status": "source-and-local-desktop-qualified",
+  "checks": {
+    "common_tests_passed": 315,
+    "desktop_tests_passed": 157,
+    "universal_typecheck": "passed",
+    "expo_web_export": "passed",
+    "electron_session_usage": "passed: close controls, outside pointer and Escape, nested Speed menu, reported quota windows, and reviewed handoff draft",
+    "local_desktop": "Signed macOS arm64 renderer and packaged smoke passed on shell 1.1.0-beta.77. A signed-in agent verified dismissal in Usage, Context, the model picker, Speed, and the session host chooser."
+  },
+  "release_scope": "Local renderer update."
+}
