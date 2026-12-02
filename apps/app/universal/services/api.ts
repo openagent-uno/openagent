@@ -63,10 +63,11 @@ export function clearBaseUrl() {
 /** Reject reads that finished after their originating agent was left. */
 async function fetchAgent(input: string, init?: RequestInit): Promise<Response> {
   const scope = agentScope;
-  if (!baseUrl) throw new Error('Agent is not connected');
+  const origin = baseUrl;
+  if (!origin) throw new Error('Agent is not connected');
   const response = await fetch(input, init);
   const assertCurrent = () => {
-    if (scope !== agentScope) throw new Error('Agent selection changed');
+    if (scope !== agentScope || origin !== baseUrl) throw new Error('Agent selection changed');
   };
   assertCurrent();
   for (const method of ['json', 'text', 'blob', 'arrayBuffer'] as const) {
@@ -81,8 +82,10 @@ async function fetchAgent(input: string, init?: RequestInit): Promise<Response> 
 }
 
 export function setBaseUrl(host: string, port: number) {
+  const next = `http://${host}:${port}`;
+  if (baseUrl === next) return;
   pendingReads.clear();
-  baseUrl = `http://${host}:${port}`;
+  baseUrl = next;
 }
 
 /** Current REST origin, used only for gateway-owned media links. Keeping it
@@ -220,10 +223,24 @@ function get<T>(path: string, signal?: AbortSignal): Promise<T> {
 
 async function read<T>(path: string, signal?: AbortSignal): Promise<T> {
   const init = withTimeout({ signal }, `GET ${path}`);
-  try {
-    const res = await fetchAgent(`${baseUrl}${path}`, init);
+  const scope = agentScope;
+  const origin = baseUrl;
+  const readOnce = async () => {
+    const res = await fetchAgent(`${origin}${path}`, init);
     if (!res.ok) throw await responseError(res);
-    return await res.json();
+    return await res.json() as T;
+  };
+  try {
+    try {
+      return await readOnce();
+    } catch (error) {
+      // Only a read can be replayed automatically. Share the original timeout
+      // and quit if the selected account or loopback changes while it waits.
+      if (!isAgentUnreachable(error) || init.signal?.aborted || scope !== agentScope || origin !== baseUrl) throw error;
+      await new Promise(resolve => setTimeout(resolve, 200));
+      if (init.signal?.aborted || scope !== agentScope || origin !== baseUrl) throw error;
+      return await readOnce();
+    }
   } finally {
     clearTimer(init);
   }

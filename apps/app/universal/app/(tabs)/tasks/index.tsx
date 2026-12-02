@@ -20,15 +20,14 @@
  */
 
 import Feather from '@expo/vector-icons/Feather';
-import { useRouter, useNavigation, useFocusEffect } from 'expo-router';
-import { useCallback, useEffect, useLayoutEffect } from 'react';
+import { useRouter, useNavigation } from 'expo-router';
+import { useCallback, useLayoutEffect } from 'react';
 import { View, Text, StyleSheet } from 'react-native';
 import { colors, radius } from '../../../theme';
 import { TileGridScreen, CONTENT_MAX_WIDTH } from '../../../components/TileGrid';
-import { useConnection } from '../../../stores/connection';
-import { useEvents } from '../../../stores/events';
 import { useTasks } from '../../../stores/tasks';
-import { currentAgentScope, setBaseUrl } from '../../../services/api';
+import { currentAgentScope } from '../../../services/api';
+import { useAgentResourceRefresh } from '../../../hooks/useAgentResourceRefresh';
 import { openDetached } from '../../../services/windows';
 import { useConfirm } from '../../../components/ConfirmDialog';
 import EmptyState from '../../../components/EmptyState';
@@ -42,15 +41,15 @@ export default function TasksScreen() {
   const router = useRouter();
   const navigation = useNavigation();
   const headerInset = useHeaderInset();
-  const connConfig = useConnection((s) => s.config);
   const { tasks: storedItems, loaded: listLoaded, error: listError, listScope, listCanManage, summaries, loadTasks, deleteTask, toggleTask, runTask, stopTask } = useTasks();
+  const connected = useAgentResourceRefresh('scheduled_task', loadTasks);
   const current = listScope === currentAgentScope();
   // A loop is a task bound to a conversation: it lives in that conversation's
   // Loops panel, not among the standalone scheduled tasks.
   const tasks = current ? storedItems.filter((task) => !task.target_session_id) : [];
   const loaded = current && listLoaded;
-  const error = current ? listError : null;
-  const canManage = current && listCanManage;
+  const error = connected ? (current ? listError : null) : 'Connection interrupted. The list will refresh when the agent reconnects.';
+  const canManage = connected && current && listCanManage;
   const confirm = useConfirm();
 
   const handleAdd = useCallback(() => {
@@ -67,30 +66,6 @@ export default function TasksScreen() {
     });
   }, [navigation, handleAdd, canManage]);
 
-  useEffect(() => {
-    if (connConfig) {
-      if (connConfig.sidecarPort) setBaseUrl('127.0.0.1', connConfig.sidecarPort);
-      loadTasks();
-    }
-  }, [connConfig]);
-
-  // Refetch on every screen focus so re-opening the tab always shows
-  // fresh data (same as Connectors). The store keeps the existing list
-  // visible while the refetch is in flight — ``loaded`` never resets —
-  // so no skeleton flashes after the first load.
-  useFocusEffect(
-    useCallback(() => {
-      void loadTasks();
-    }, [loadTasks]),
-  );
-
-  // Refetch on chat-driven creates, scheduler ticks, and saves from a
-  // detached editor window (all arrive as ``scheduled_task`` events).
-  useEffect(() => {
-    return useEvents.getState().subscribe('scheduled_task', () => {
-      void loadTasks();
-    });
-  }, [loadTasks]);
 
   const handleRemove = async (id: string) => {
     const t = tasks.find((x) => x.id === id);
@@ -109,7 +84,7 @@ export default function TasksScreen() {
   };
 
   if (current && summaries !== null) {
-    return <ManagementOverview items={summaries} title="No scheduled tasks yet" icon="clock" />;
+    return <ManagementOverview items={summaries} error={error} retry={connected ? loadTasks : undefined} title="No scheduled tasks yet" icon="clock" />;
   }
 
   return (
@@ -119,11 +94,12 @@ export default function TasksScreen() {
           <View style={styles.errorBanner}>
             <Feather name="alert-circle" size={13} color={colors.error} />
             <Text style={styles.errorText}>{error}</Text>
+            {connected && <Text accessibilityRole="button" style={{ color: colors.primary }} onPress={() => { void loadTasks(); }}>Retry</Text>}
           </View>
         </View>
       )}
 
-      {loaded && tasks.length === 0 ? (
+      {loaded && !error && tasks.length === 0 ? (
         <EmptyState
           icon="clock"
           title="No scheduled tasks yet"
@@ -132,7 +108,7 @@ export default function TasksScreen() {
         />
       ) : (
         <TileGridScreen headerInset={headerInset}>
-          {!loaded
+          {!loaded && !error
             ? Array.from({ length: 8 }).map((_, i) => <TaskTileSkeleton key={i} />)
             : tasks.map((task) => (
                 <TaskTile

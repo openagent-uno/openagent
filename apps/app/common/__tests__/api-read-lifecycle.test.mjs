@@ -20,7 +20,9 @@ async function fixture(fn) {
 test('concurrent reads share network work only until the complete body is consumed', () => fixture(async () => {
   let calls = 0; const body = deferred();
   globalThis.fetch = async () => { calls++; return { ...response(null), json: () => body.promise }; };
-  const a = api.getConfig(), b = api.getConfig();
+  const a = api.getConfig();
+  api.setBaseUrl('127.0.0.1', 1);
+  const b = api.getConfig();
   await Promise.resolve(); assert.equal(calls, 1);
   body.resolve({ name: 'fixture' });
   assert.deepEqual(await a, await b);
@@ -33,6 +35,36 @@ test('failed reads are evicted and retry performs a new request', () => fixture(
   const results = await Promise.allSettled([api.getConfig(), api.getConfig()]);
   assert.ok(results.every(r => r.status === 'rejected'));
   assert.equal((await api.getConfig()).name, 'recovered'); assert.equal(calls, 2);
+}));
+
+test('a transient connection error retries a shared GET once and surfaces a second failure', () => fixture(async () => {
+  let calls = 0;
+  globalThis.fetch = async () => {
+    calls++;
+    if (calls !== 2) throw new TypeError('Failed to fetch');
+    return response({ name: 'recovered' });
+  };
+  const [a, b] = await Promise.all([api.getConfig(), api.getConfig()]);
+  assert.equal(a.name, 'recovered');
+  assert.equal(b.name, 'recovered');
+  assert.equal(calls, 2);
+  await assert.rejects(api.getConfig(), /Failed to fetch/);
+  assert.equal(calls, 4);
+}));
+
+test('a transport retry stays on its original account and does not repeat HTTP errors', () => fixture(async () => {
+  const attempts = [];
+  globalThis.fetch = async (url) => {
+    attempts.push(url);
+    if (attempts.length === 1) throw new TypeError('Failed to fetch');
+    return { ...response(null), ok: false, status: 403, text: async () => 'Forbidden' };
+  };
+  const stale = assert.rejects(api.getConfig(), /Failed to fetch/);
+  api.clearBaseUrl(); api.setBaseUrl('127.0.0.1', 2);
+  await stale;
+  await assert.rejects(api.getConfig(), /API 403/);
+  assert.equal(attempts.length, 2);
+  assert.match(attempts[1], /^http:\/\/127\.0\.0\.1:2\//);
 }));
 
 test('provider reads preserve member summaries and legacy owner catalog normalization', () => fixture(async () => {
@@ -64,6 +96,16 @@ test('source switches reject old bodies and never join the previous request', ()
   const rejected = assert.rejects(stale, /Agent selection changed/);
   assert.equal((await api.getConfig()).name, 'other');
   old.resolve({ name: 'old' }); await rejected;
+}));
+
+test('a replaced loopback rejects late bodies even for the same selected account', () => fixture(async () => {
+  const body = deferred();
+  globalThis.fetch = async () => ({ ...response(null), json: () => body.promise });
+  const stale = assert.rejects(api.getConfig(), /Agent selection changed/);
+  await Promise.resolve();
+  api.setBaseUrl('127.0.0.1', 2);
+  body.resolve({ name: 'before reconnect' });
+  await stale;
 }));
 
 test('the request deadline remains active after headers until body completion', () => fixture(async () => {

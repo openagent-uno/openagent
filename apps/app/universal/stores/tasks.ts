@@ -13,6 +13,9 @@ import type {
   UpdateScheduledTaskInput,
 } from '../../common/types';
 import * as api from '../services/api';
+import { createLatestAttemptGate } from '../../common/latest-attempt';
+
+const listRequests = createLatestAttemptGate<number>();
 
 interface TasksState {
   tasks: ScheduledTask[];
@@ -52,17 +55,18 @@ export const useTasks = create<TasksState>((set, get) => ({
 
   loadTasks: async () => {
     const listScope = api.currentAgentScope();
+    const request = listRequests.begin(listScope);
     set({ loading: true, error: null, ...(get().listScope === listScope ? {} : {
       listScope, listCanManage: false, tasks: [], summaries: null, loaded: false,
     }) });
     try {
       const { tasks, summaries } = await api.getScheduledTaskList();
-      if (listScope === api.currentAgentScope()) {
+      if (request.isCurrent() && listScope === api.currentAgentScope()) {
         set({ tasks, summaries: summaries ?? null, listCanManage: summaries === undefined, loading: false, loaded: true });
       }
     } catch (e) {
-      if (listScope === api.currentAgentScope()) {
-        const restricted = e instanceof api.ApiError && e.status === 403;
+      if (request.isCurrent() && listScope === api.currentAgentScope()) {
+        const restricted = e instanceof api.ApiError && (e.status === 401 || e.status === 403);
         set({ ...(restricted ? { tasks: [], summaries: null, listCanManage: false } : {}),
           error: restricted ? 'Only the agent owner can view this page.' : String(e instanceof Error ? e.message : e),
           loading: false, loaded: true });

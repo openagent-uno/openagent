@@ -75,6 +75,25 @@ function node(x, y, i, pinned = false) {
   return { id: `n${i}`, label: `Node ${i}`, tags: [], x, y, vx: (i % 7) - 3, vy: (i % 5) - 2, radius: 3, degree: 0, pinned };
 }
 
+test('a vault-sized dense graph keeps pinned nodes and finite positions through settling and drag', () => {
+  const rng = random(0x6f70656e);
+  const nodes = Array.from({ length: 12587 }, (_, i) => node((rng() - 0.5) * 20, (rng() - 0.5) * 20, i, i === 1));
+  const edges = nodes.slice(1).map((_, i) => ({ source: i, target: i + 1 }));
+  const firstPosition = [nodes[0].x, nodes[0].y];
+  const pinned = { ...nodes[1] };
+  for (let step = 0; step < 12; step++) tick(nodes, edges, 0.94 ** step);
+  assert.notDeepEqual([nodes[0].x, nodes[0].y], firstPosition);
+  assert.deepEqual(nodes[1], pinned);
+  nodes[1].x = 900;
+  nodes[1].y = -900;
+  tick(nodes, edges, 0.3);
+  assert.deepEqual([nodes[1].x, nodes[1].y], [900, -900]);
+  for (const { x, y, vx, vy } of nodes) {
+    assert.ok([x, y, vx, vy].every(Number.isFinite));
+    assert.ok(Math.hypot(vx, vy) <= 22 + 1e-10);
+  }
+});
+
 function assertEquivalent(initial, edges = [], steps = 168) {
   const actual = structuredClone(initial);
   const expected = structuredClone(initial);

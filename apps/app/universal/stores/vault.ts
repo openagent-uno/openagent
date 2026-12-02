@@ -7,10 +7,14 @@ import type {
   VaultNote, GraphData, VaultWarning,
   InFileMatch, } from '../../common/types';
 import * as api from '../services/api';
+import { createLatestAttemptGate } from '../../common/latest-attempt';
 
 interface VaultState {
   notes: VaultNote[];
   graph: GraphData | null;
+  graphScope: number;
+  graphLoading: boolean;
+  graphError: string | null;
   selectedPath: string | null;
   editorContent: string;
   editorDirty: boolean;
@@ -52,9 +56,24 @@ interface VaultState {
   prevInFileMatch: () => void;
 }
 
+function sameGraph(previous: GraphData | null, next: GraphData): boolean {
+  if (!previous || previous.nodes.length !== next.nodes.length || previous.edges.length !== next.edges.length) return false;
+  return previous.nodes.every((node, i) => {
+    const other = next.nodes[i];
+    const tags = node.tags ?? [], otherTags = other.tags ?? [];
+    return node.id === other.id && node.label === other.label &&
+      tags.length === otherTags.length && tags.every((tag, index) => tag === otherTags[index]);
+  }) && previous.edges.every((edge, i) => edge.source === next.edges[i].source && edge.target === next.edges[i].target);
+}
+
+const graphRequests = createLatestAttemptGate<number>();
+
 export const useVault = create<VaultState>((set, get) => ({
   notes: [],
   graph: null,
+  graphScope: -1,
+  graphLoading: false,
+  graphError: null,
   selectedPath: null,
   editorContent: '',
   editorDirty: false,
@@ -83,11 +102,18 @@ export const useVault = create<VaultState>((set, get) => ({
   },
 
   loadGraph: async () => {
+    const graphScope = api.currentAgentScope();
+    const request = graphRequests.begin(graphScope);
+    set({ graphScope, graphLoading: true, graphError: null, ...(get().graphScope !== graphScope ? { graph: null } : {}) });
     try {
       const graph = await api.getGraph();
-      set({ graph });
-    } catch (e: any) {
-      set({ error: e.message });
+      if (!request.isCurrent() || graphScope !== api.currentAgentScope()) return;
+      set((state) => ({ graph: sameGraph(state.graph, graph) ? state.graph : graph, graphLoading: false }));
+    } catch (error) {
+      if (!request.isCurrent() || graphScope !== api.currentAgentScope()) return;
+      const restricted = error instanceof api.ApiError && (error.status === 401 || error.status === 403);
+      set({ graphLoading: false, graphError: error instanceof Error ? error.message : String(error),
+        ...(restricted ? { graph: null } : {}) });
     }
   },
 

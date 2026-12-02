@@ -15,14 +15,13 @@
  */
 
 import Feather from '@expo/vector-icons/Feather';
-import { useRouter, useNavigation, useFocusEffect } from 'expo-router';
-import { useCallback, useEffect, useLayoutEffect } from 'react';
+import { useRouter, useNavigation } from 'expo-router';
+import { useCallback, useLayoutEffect } from 'react';
 import { View, Text, StyleSheet } from 'react-native';
 import { colors, radius } from '../../../theme';
-import { useConnection } from '../../../stores/connection';
-import { useEvents } from '../../../stores/events';
 import { useEventDefs } from '../../../stores/eventDefs';
-import { currentAgentScope, setBaseUrl } from '../../../services/api';
+import { currentAgentScope } from '../../../services/api';
+import { useAgentResourceRefresh } from '../../../hooks/useAgentResourceRefresh';
 import { openDetached } from '../../../services/windows';
 import { useConfirm } from '../../../components/ConfirmDialog';
 import EmptyState from '../../../components/EmptyState';
@@ -37,13 +36,13 @@ export default function EventsScreen() {
   const router = useRouter();
   const navigation = useNavigation();
   const headerInset = useHeaderInset();
-  const connConfig = useConnection((s) => s.config);
   const { events: storedItems, loaded: listLoaded, error: listError, listScope, listCanManage, summaries, loadEvents, toggleEvent, deleteEvent, testEvent } = useEventDefs();
+  const connected = useAgentResourceRefresh('event', loadEvents);
   const current = listScope === currentAgentScope();
   const events = current ? storedItems : [];
   const loaded = current && listLoaded;
-  const error = current ? listError : null;
-  const canManage = current && listCanManage;
+  const error = connected ? (current ? listError : null) : 'Connection interrupted. The list will refresh when the agent reconnects.';
+  const canManage = connected && current && listCanManage;
   const confirm = useConfirm();
 
   const handleAdd = useCallback(() => {
@@ -58,20 +57,6 @@ export default function EventsScreen() {
     });
   }, [navigation, handleAdd, canManage]);
 
-  useEffect(() => {
-    if (connConfig) {
-      if (connConfig.sidecarPort) setBaseUrl('127.0.0.1', connConfig.sidecarPort);
-      void loadEvents();
-    }
-  }, [connConfig]);
-
-  useFocusEffect(useCallback(() => { void loadEvents(); }, [loadEvents]));
-
-  // Refetch on chat-driven creates + every delivery (received → done) so the
-  // list stays live.
-  useEffect(() => {
-    return useEvents.getState().subscribe('event', () => { void loadEvents(); });
-  }, [loadEvents]);
 
   const handleRemove = async (ev: AgentEvent) => {
     const ok = await confirm({
@@ -85,7 +70,7 @@ export default function EventsScreen() {
   };
 
   if (current && summaries !== null) {
-    return <ManagementOverview items={summaries} title="No events yet" icon="zap" />;
+    return <ManagementOverview items={summaries} error={error} retry={connected ? loadEvents : undefined} title="No events yet" icon="zap" />;
   }
 
   return (
@@ -95,11 +80,12 @@ export default function EventsScreen() {
           <View style={styles.errorBanner}>
             <Feather name="alert-circle" size={13} color={colors.error} />
             <Text style={styles.errorText}>{error}</Text>
+            {connected && <Text accessibilityRole="button" style={{ color: colors.primary }} onPress={() => { void loadEvents(); }}>Retry</Text>}
           </View>
         </View>
       )}
 
-      {loaded && events.length === 0 ? (
+      {loaded && !error && events.length === 0 ? (
         <EmptyState
           icon="zap"
           title="No events yet"
@@ -108,7 +94,7 @@ export default function EventsScreen() {
         />
       ) : (
         <TileGridScreen headerInset={headerInset}>
-          {!loaded
+          {!loaded && !error
             ? Array.from({ length: 8 }).map((_, i) => <EventTileSkeleton key={i} />)
             : events.map((ev) => (
                 <EventTile
