@@ -121,3 +121,22 @@ message response transferred about 2.08 MB, while deferred reads transferred
 about 22 KB plus an 8.9 KB anchor page. These field measurements qualify this
 history path. They do not establish that initial enrollment, settings, graph
 layout, every session or every client improved by at least 3×.
+
+## Large Memory graphs and reconnecting lists (2026-12-02)
+
+App beta 69 indexed exact repulsion pairs. Dense cells could still generate
+quadratic work, and the canvas redrew while the layout was idle. Graphs over
+4,096 nodes now use nearby cell centres for repulsion. Small graphs retain the
+exact layout. The canvas stops requesting frames after settling, skips nodes
+and edges outside the viewport, and resumes for interaction, focus or data
+changes. Identical refreshed graph data preserves the existing layout.
+
+On an Apple Silicon Mac, 12 ticks on a synthetic dense graph of 12,587 nodes
+and 25,174 edges took 3,295 ms with the beta 77 simulation and 58 ms with the
+new one. This measures layout CPU time. The Electron regression also opens a
+vault-sized graph and navigates back to Scheduled.
+
+Scheduled, Events, Workflows and Memory reload on reconnection while focused.
+Failed reads keep the current account snapshot and surface errors. Read-only
+requests may retry a transient transport error once within the original time
+limit. Changing the account or loopback discards late results.

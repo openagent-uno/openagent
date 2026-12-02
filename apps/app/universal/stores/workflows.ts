@@ -18,6 +18,9 @@ import type {
   WorkflowTask,
 } from '../../common/types';
 import * as api from '../services/api';
+import { createLatestAttemptGate } from '../../common/latest-attempt';
+
+const listRequests = createLatestAttemptGate<number>();
 
 interface WorkflowsState {
   workflows: WorkflowTask[];
@@ -95,17 +98,18 @@ export const useWorkflows = create<WorkflowsState>((set, get) => ({
 
   loadWorkflows: async () => {
     const listScope = api.currentAgentScope();
+    const request = listRequests.begin(listScope);
     set({ loading: true, error: null, ...(get().listScope === listScope ? {} : {
       listScope, listCanManage: false, workflows: [], summaries: null, loaded: false, runs: {}, stats: {}, runningId: null,
     }) });
     try {
       const { workflows, summaries } = await api.getWorkflowList();
-      if (listScope === api.currentAgentScope()) {
+      if (request.isCurrent() && listScope === api.currentAgentScope()) {
         set({ workflows, summaries: summaries ?? null, listCanManage: summaries === undefined, loading: false, loaded: true });
       }
     } catch (e) {
-      if (listScope === api.currentAgentScope()) {
-        const restricted = e instanceof api.ApiError && e.status === 403;
+      if (request.isCurrent() && listScope === api.currentAgentScope()) {
+        const restricted = e instanceof api.ApiError && (e.status === 401 || e.status === 403);
         set({ ...(restricted ? { workflows: [], summaries: null, listCanManage: false } : {}),
           error: restricted ? 'Only the agent owner can view this page.' : String(e instanceof Error ? e.message : e),
           loading: false, loaded: true });

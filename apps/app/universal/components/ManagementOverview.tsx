@@ -16,22 +16,30 @@ export function ManagementSummaryTile({ item }: { item: ManagementSummary }) {
   );
 }
 
-export default function ManagementOverview({ items, title, icon }: {
+export default function ManagementOverview({ items, title, icon, error, retry }: {
   items: ManagementSummary[];
   title: string;
   icon: ComponentProps<typeof Feather>['name'];
+  error?: string | null;
+  retry?: () => Promise<void>;
 }) {
   const headerInset = useHeaderInset();
-  const message = 'Only the agent owner can make changes.';
-  if (!items.length) return <EmptyState title={title} icon={icon} message={message} />;
+  const message = error || 'Only the agent owner can make changes.';
+  const retryAction = error && retry ? { label: 'Retry', icon: 'refresh-cw' as const, onPress: () => { void retry(); } } : undefined;
+  if (!items.length) return <EmptyState title={error ? 'Could not load the list' : title} icon={icon} message={message} action={retryAction} />;
   return (
-    <TileGridScreen headerInset={headerInset} header={<Text style={styles.hint}>{message}</Text>}>
+    <TileGridScreen headerInset={headerInset} header={<View style={styles.header}>
+      <Text style={styles.hint}>{message}</Text>
+      {retryAction && <Text accessibilityRole="button" style={styles.retry} onPress={retryAction.onPress}>Retry</Text>}
+    </View>}>
       {items.map(item => <ManagementSummaryTile key={item.id} item={item} />)}
     </TileGridScreen>
   );
 }
 
 const styles = StyleSheet.create({
+  header: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
+  retry: { fontSize: 13, color: colors.primary },
   tile: { padding: 16, gap: 6, borderWidth: 1, borderColor: colors.border, borderRadius: radius.lg, backgroundColor: colors.surface },
   name: { fontSize: 15, fontWeight: '600', color: colors.text },
   hint: { fontSize: 13, color: colors.textSecondary },

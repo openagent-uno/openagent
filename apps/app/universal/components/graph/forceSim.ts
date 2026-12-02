@@ -32,6 +32,60 @@ type RepulsionBuffers = {
   x: Float64Array; y: Float64Array; vx: Float64Array; vy: Float64Array; pinned: Uint8Array;
 };
 const repulsionBuffers = new WeakMap<SimNode[], RepulsionBuffers>();
+export const LARGE_GRAPH_SIZE = 4096;
+
+/** Use the centre of mass of each nearby cell for dense, large graphs.
+ * Exact neighbour enumeration can still visit every pair when the graph
+ * starts in a small area. This bounds the number of force terms per node. */
+function applyCellRepulsion(nodes: SimNode[], strength: number, range: number) {
+  type Cell = { x: number; y: number; count: number; neighbors: Cell[] };
+  const columns = new Map<number, Map<number, Cell>>();
+  const cellSize = range / 2;
+  const rangeSquared = range * range;
+  for (const node of nodes) {
+    const columnKey = Math.floor(node.x / cellSize);
+    const rowKey = Math.floor(node.y / cellSize);
+    let rows = columns.get(columnKey);
+    if (!rows) { rows = new Map(); columns.set(columnKey, rows); }
+    const cell = rows.get(rowKey);
+    if (cell) {
+      cell.count++;
+      cell.x += (node.x - cell.x) / cell.count;
+      cell.y += (node.y - cell.y) / cell.count;
+    } else rows.set(rowKey, { x: node.x, y: node.y, count: 1, neighbors: [] });
+  }
+  for (const [x, rows] of columns) {
+    for (const [y, cell] of rows) {
+      // At very large coordinates adjacent numeric keys can round together.
+      for (const column of new Set([x - 2, x - 1, x, x + 1, x + 2])) {
+        const nearbyRows = columns.get(column);
+        if (!nearbyRows) continue;
+        for (const row of new Set([y - 2, y - 1, y, y + 1, y + 2])) {
+          const neighbor = nearbyRows.get(row);
+          if (neighbor) cell.neighbors.push(neighbor);
+        }
+      }
+    }
+  }
+  for (const node of nodes) {
+    if (node.pinned) continue;
+    const columnKey = Math.floor(node.x / cellSize);
+    const rowKey = Math.floor(node.y / cellSize);
+    const ownCell = columns.get(columnKey)?.get(rowKey);
+    if (!ownCell) continue;
+    for (const cell of ownCell.neighbors) {
+      const count = cell.count - Number(cell === ownCell);
+      if (count === 0) continue;
+      const dx = (cell.x - node.x) * cell.count / count;
+      const dy = (cell.y - node.y) * cell.count / count;
+      const distanceSquared = dx * dx + dy * dy;
+      if (distanceSquared > rangeSquared) continue;
+      const force = strength * count / Math.max(distanceSquared, 100);
+      node.vx -= dx * force;
+      node.vy -= dy * force;
+    }
+  }
+}
 
 /** Palette must be passed in (not imported) because Canvas 2D can't
  *  resolve the `var(--oa-*)` references on the web `colors` proxy — we
@@ -66,10 +120,11 @@ export function buildSim(data: GraphData): { nodes: SimNode[]; edges: SimEdge[];
     degreeById.set(e.target, (degreeById.get(e.target) || 0) + 1);
   }
   let maxDegree = 0;
+  const initialScale = data.nodes.length > LARGE_GRAPH_SIZE ? Math.sqrt(data.nodes.length / 1024) : 1;
   const nodes: SimNode[] = data.nodes.map((n, i) => {
     idxMap.set(n.id, i);
     const angle = (i / data.nodes.length) * Math.PI * 2;
-    const r = 120 + Math.random() * 80;
+    const r = (120 + Math.random() * 80) * initialScale;
     const degree = degreeById.get(n.id) || 0;
     if (degree > maxDegree) maxDegree = degree;
     return {
@@ -111,7 +166,9 @@ export function tick(nodes: SimNode[], edges: SimEdge[], alpha: number) {
   const repelRange2 = repelRange * repelRange;
   // For small graphs the measured grid bookkeeping costs more than the
   // distance checks it avoids. Keep their allocation-free all-pairs path.
-  if (N <= 1024) {
+  if (N > LARGE_GRAPH_SIZE) {
+    applyCellRepulsion(nodes, repulse, repelRange);
+  } else if (N <= 1024) {
     for (let i = 0; i < N; i++) {
       const current = nodes[i];
       const x = current.x, y = current.y, pinned = current.pinned;

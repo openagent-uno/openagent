@@ -13,14 +13,13 @@
  */
 
 import Feather from '@expo/vector-icons/Feather';
-import { useRouter, useNavigation, useFocusEffect } from 'expo-router';
-import { useCallback, useEffect, useLayoutEffect, useState } from 'react';
+import { useRouter, useNavigation } from 'expo-router';
+import { useCallback, useLayoutEffect, useState } from 'react';
 import { Platform, StyleSheet, Text, TextInput, View } from 'react-native';
 import { colors, font, radius } from '../../../theme';
-import { useConnection } from '../../../stores/connection';
-import { useEvents } from '../../../stores/events';
 import { useWorkflows } from '../../../stores/workflows';
-import { currentAgentScope, setBaseUrl } from '../../../services/api';
+import { currentAgentScope } from '../../../services/api';
+import { useAgentResourceRefresh } from '../../../hooks/useAgentResourceRefresh';
 import { useConfirm } from '../../../components/ConfirmDialog';
 import Button from '../../../components/Button';
 import EmptyState from '../../../components/EmptyState';
@@ -51,7 +50,6 @@ export default function WorkflowsScreen() {
   const router = useRouter();
   const navigation = useNavigation();
   const headerInset = useHeaderInset();
-  const connConfig = useConnection((s) => s.config);
   const {
     workflows: storedItems, loaded: listLoaded, error: listError, listScope, listCanManage, summaries, runs, runningId,
     loadWorkflows, createWorkflow, deleteWorkflow, toggleWorkflow, runWorkflow, stopWorkflow, clearError,
@@ -63,11 +61,12 @@ export default function WorkflowsScreen() {
   // value (unlimited).
   const [maxConcurrentInput, setMaxConcurrentInput] = useState('');
   const [createError, setCreateError] = useState<string | null>(null);
+  const connected = useAgentResourceRefresh('workflow', loadWorkflows);
   const current = listScope === currentAgentScope();
   const workflows = current ? storedItems : [];
   const loaded = current && listLoaded;
-  const error = current ? listError : null;
-  const canManage = current && listCanManage;
+  const error = connected ? (current ? listError : null) : 'Connection interrupted. The list will refresh when the agent reconnects.';
+  const canManage = connected && current && listCanManage;
   const confirm = useConfirm();
 
   const openCreate = useCallback(() => {
@@ -85,21 +84,6 @@ export default function WorkflowsScreen() {
     });
   }, [navigation, openCreate, canManage]);
 
-  useEffect(() => {
-    if (connConfig) {
-      if (connConfig.sidecarPort) setBaseUrl('127.0.0.1', connConfig.sidecarPort);
-      void loadWorkflows();
-    }
-  }, [connConfig]);
-
-  useFocusEffect(useCallback(() => { void loadWorkflows(); }, [loadWorkflows]));
-
-  // Refetch on every gateway-side change: chat-driven create_workflow, run
-  // start/end, schedule tick. The store manages its own runningId, so a
-  // refetch never strands a spinner.
-  useEffect(() => {
-    return useEvents.getState().subscribe('workflow', () => { void loadWorkflows(); });
-  }, [loadWorkflows]);
 
   const handleCreate = async () => {
     setCreateError(null);
@@ -140,7 +124,7 @@ export default function WorkflowsScreen() {
     await deleteWorkflow(wf.id);
   };
 
-  const isEmpty = loaded && workflows.length === 0 && !creating;
+  const isEmpty = loaded && !error && workflows.length === 0 && !creating;
 
   const createForm = canManage && creating ? (
     <View style={styles.form}>
@@ -211,7 +195,7 @@ export default function WorkflowsScreen() {
   ) : null;
 
   if (current && summaries !== null) {
-    return <ManagementOverview items={summaries} title="No workflows yet" icon="git-merge" />;
+    return <ManagementOverview items={summaries} error={error} retry={connected ? loadWorkflows : undefined} title="No workflows yet" icon="git-merge" />;
   }
 
   return (
@@ -221,6 +205,7 @@ export default function WorkflowsScreen() {
           <View style={styles.errorBanner}>
             <Feather name="alert-circle" size={13} color={colors.error} />
             <Text style={styles.errorText}>{error}</Text>
+            {connected && <Text accessibilityRole="button" style={{ color: colors.primary }} onPress={() => { void loadWorkflows(); }}>Retry</Text>}
           </View>
         </View>
       )}
@@ -234,7 +219,7 @@ export default function WorkflowsScreen() {
         />
       ) : (
         <TileGridScreen headerInset={headerInset} header={createForm}>
-          {!loaded && workflows.length === 0
+          {!loaded && !error && workflows.length === 0
             ? Array.from({ length: 8 }).map((_, i) => <WorkflowTileSkeleton key={i} />)
             : workflows.map((wf) => (
                 <WorkflowTile

@@ -14,14 +14,14 @@
 
 import { useCallback, useEffect, useLayoutEffect, useState } from 'react';
 import { StyleSheet, Text, View } from 'react-native';
-import { useRouter, useNavigation, useFocusEffect } from 'expo-router';
+import { useRouter, useNavigation } from 'expo-router';
+import { useIsFocused } from '@react-navigation/native';
 import GraphView from '../../../components/GraphView';
 import { HeaderIconButton, HeaderRight, useHeaderInset } from '../../../components/screenHeader';
 import { MemorySearchBar, MemorySearchResults } from '../../../components/memory/MemorySearch';
-import { useConnection } from '../../../stores/connection';
-import { useEvents } from '../../../stores/events';
+import { useAgentResourceRefresh } from '../../../hooks/useAgentResourceRefresh';
 import { useVault } from '../../../stores/vault';
-import { setBaseUrl } from '../../../services/api';
+import { currentAgentScope } from '../../../services/api';
 import { colors } from '../../../theme';
 
 // ── Main screen ──
@@ -30,46 +30,25 @@ export default function MemoryGraphScreen() {
   const router = useRouter();
   const navigation = useNavigation();
   const headerInset = useHeaderInset();
-  const config = useConnection((s) => s.config);
+  const focused = useIsFocused();
+  const scope = currentAgentScope();
   const {
-    graph,
+    graph: storedGraph,
+    graphScope,
+    graphLoading,
+    graphError,
     highlightNodeIds,
-    loading,
     searchQuery,
     searchResults,
     search,
     clearSearch,
-    loadNotes,
     loadGraph,
   } = useVault();
+  const connected = useAgentResourceRefresh('vault', loadGraph);
   const [searchVisible, setSearchVisible] = useState(false);
+  const graph = graphScope === scope ? storedGraph : null;
 
-  useEffect(() => {
-    if (config) {
-      if (config.sidecarPort) setBaseUrl('127.0.0.1', config.sidecarPort);
-      loadNotes();
-      loadGraph();
-    }
-  }, [config]);
-
-  // Refetch on every screen focus so re-opening the tab always shows
-  // fresh data (same as Connectors). The store keeps the existing notes
-  // and graph visible while the refetch is in flight, so the graph never
-  // blanks out to a loading state after the first load.
-  useFocusEffect(
-    useCallback(() => {
-      void loadNotes();
-      void loadGraph();
-    }, [loadNotes, loadGraph]),
-  );
-
-  // Refetch when the agent (or another tab) writes/deletes a vault note.
-  useEffect(() => {
-    return useEvents.getState().subscribe('vault', () => {
-      void loadNotes();
-      void loadGraph();
-    });
-  }, [loadNotes, loadGraph]);
+  useEffect(() => { clearSearch(); }, [clearSearch, scope]);
 
   const openNote = (path: string) => {
     // Split on ``/`` so folder segments become individual route segments
@@ -113,14 +92,19 @@ export default function MemoryGraphScreen() {
       {graph && graph.nodes.length > 0 ? (
         <GraphView
           data={graph}
+          active={focused}
           highlightNodeIds={highlightNodeIds}
           onSelectNode={openNote}
         />
       ) : (
         <View style={styles.graphEmpty}>
           <Text style={styles.emptyText}>
-            {loading || graph == null ? 'Loading graph...' : 'No notes to visualize'}
+            {!connected ? 'Reconnecting to the agent…' : graphLoading || graphScope !== scope
+              ? 'Loading graph…' : graphError ? 'Could not load the memory graph.' : 'No notes to visualize'}
           </Text>
+          {connected && graphError && !graphLoading && (
+            <Text accessibilityRole="button" style={styles.retry} onPress={() => { void loadGraph(); }}>Retry</Text>
+          )}
         </View>
       )}
       <View style={[styles.searchOverlay, { top: headerInset + 10 }]}>
@@ -160,4 +144,5 @@ const styles = StyleSheet.create({
   },
   graphEmpty: { flex: 1, justifyContent: 'center', alignItems: 'center' },
   emptyText: { color: colors.textMuted, fontSize: 12, padding: 14 },
+  retry: { color: colors.primary, fontSize: 13, padding: 8 },
 });

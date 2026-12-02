@@ -18,6 +18,9 @@ import type {
   EventTypeSpec,
 } from '../../common/types';
 import * as api from '../services/api';
+import { createLatestAttemptGate } from '../../common/latest-attempt';
+
+const listRequests = createLatestAttemptGate<number>();
 
 interface EventDefsState {
   events: AgentEvent[];
@@ -57,17 +60,18 @@ export const useEventDefs = create<EventDefsState>((set, get) => ({
 
   loadEvents: async () => {
     const listScope = api.currentAgentScope();
+    const request = listRequests.begin(listScope);
     set({ loading: true, error: null, ...(get().listScope === listScope ? {} : {
       listScope, listCanManage: false, events: [], summaries: null, loaded: false,
     }) });
     try {
       const { events, summaries } = await api.getEventList();
-      if (listScope === api.currentAgentScope()) {
+      if (request.isCurrent() && listScope === api.currentAgentScope()) {
         set({ events, summaries: summaries ?? null, listCanManage: summaries === undefined, loading: false, loaded: true });
       }
     } catch (e) {
-      if (listScope === api.currentAgentScope()) {
-        const restricted = e instanceof api.ApiError && e.status === 403;
+      if (request.isCurrent() && listScope === api.currentAgentScope()) {
+        const restricted = e instanceof api.ApiError && (e.status === 401 || e.status === 403);
         set({ ...(restricted ? { events: [], summaries: null, listCanManage: false } : {}),
           error: restricted ? 'Only the agent owner can view this page.' : String(e instanceof Error ? e.message : e),
           loading: false, loaded: true });

@@ -14,11 +14,12 @@
 import { useRef, useEffect, useCallback, useState } from 'react';
 import { View, StyleSheet, Platform } from 'react-native';
 import type { GraphData } from '../../common/types';
-import { colors, font, getRawColors } from '../theme';
-import { buildSim, degreeColor, tick, type SimEdge, type SimNode } from './graph/forceSim';
+import { colors, font, getRawColors, subscribeTheme } from '../theme';
+import { buildSim, degreeColor, LARGE_GRAPH_SIZE, tick, type SimEdge, type SimNode } from './graph/forceSim';
 
 interface Props {
   data: GraphData;
+  active?: boolean;
   onSelectNode?: (id: string) => void;
   /** When set, matching node ids render at full opacity with a glow ring;
    *  non-matching nodes are dimmed to 0.2 alpha. Pass an empty/undefined
@@ -30,11 +31,11 @@ interface Props {
 
 // ── React component ──
 
-export default function GraphView({ data, onSelectNode, highlightNodeIds, width, height }: Props) {
+export default function GraphView({ data, active = true, onSelectNode, highlightNodeIds, width, height }: Props) {
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const simRef = useRef<{ nodes: SimNode[]; edges: SimEdge[]; maxDegree: number }>({ nodes: [], edges: [], maxDegree: 0 });
-  const frameRef = useRef<number>(0);
   const alphaRef = useRef(1);
+  const invalidate = useRef<() => void>(() => {});
   // Keep a ref so the rAF closure always reads the latest highlight set
   // (the render useEffect only re-runs on containerSize changes).
   const highlightRef = useRef<Set<string> | undefined>(highlightNodeIds);
@@ -66,7 +67,12 @@ export default function GraphView({ data, onSelectNode, highlightNodeIds, width,
   useEffect(() => {
     simRef.current = buildSim(data);
     alphaRef.current = 1;
+    dragRef.current.type = null;
+    hoverRef.current = -1;
+    invalidate.current();
   }, [data]);
+
+  useEffect(() => { invalidate.current(); }, [highlightNodeIds]);
 
   // Screen → world coordinates
   const screen2world = useCallback((sx: number, sy: number) => {
@@ -92,7 +98,7 @@ export default function GraphView({ data, onSelectNode, highlightNodeIds, width,
   // ── Canvas render loop ──
   useEffect(() => {
     const canvas = canvasRef.current;
-    if (!canvas || Platform.OS !== 'web') return;
+    if (!canvas || !active || Platform.OS !== 'web') return;
 
     const ctx = canvas.getContext('2d')!;
     const W = containerSize.w, H = containerSize.h;
@@ -104,21 +110,22 @@ export default function GraphView({ data, onSelectNode, highlightNodeIds, width,
     canvas.height = H * dpr;
     canvas.style.width = W + 'px';
     canvas.style.height = H + 'px';
-    let running = true;
+    let frame: number | null = null;
+    const requestDraw = () => {
+      if (frame === null && !document.hidden) frame = requestAnimationFrame(render);
+    };
 
     const render = () => {
-      if (!running) return;
-      // Cheap-out when the graph is off-screen: the drawer keeps the Memory
-      // screen mounted (inactive → display:none → offsetParent null) and the
-      // tab/window may be hidden. Skip all canvas work but keep the rAF alive
-      // so drawing resumes automatically on return — this stops the loop
-      // pegging a core in the background after Memory is opened once.
-      if ((typeof document !== 'undefined' && document.hidden) || canvas.offsetParent === null) {
-        frameRef.current = requestAnimationFrame(render);
-        return;
-      }
+      frame = null;
+      if (document.hidden || canvas.offsetParent === null) return;
       const { nodes, edges, maxDegree } = simRef.current;
       const cam = camRef.current;
+      const large = nodes.length > LARGE_GRAPH_SIZE;
+      const left = -W / (2 * cam.zoom) - cam.x - 24;
+      const right = W / (2 * cam.zoom) - cam.x + 24;
+      const top = -H / (2 * cam.zoom) - cam.y - 24;
+      const bottom = H / (2 * cam.zoom) - cam.y + 24;
+      const visible = (n: SimNode) => n.x >= left && n.x <= right && n.y >= top && n.y <= bottom;
       // Raw hex palette for canvas — resolved each frame so theme toggles
       // take effect without any extra subscription/invalidation.
       const palette = getRawColors();
@@ -127,7 +134,7 @@ export default function GraphView({ data, onSelectNode, highlightNodeIds, width,
       // Simulation tick (cool down over time)
       if (alphaRef.current > 0.001) {
         tick(nodes, edges, alphaRef.current);
-        alphaRef.current *= 0.995;
+        alphaRef.current *= large ? 0.94 : 0.985;
       }
 
       // Clear
@@ -150,6 +157,8 @@ export default function GraphView({ data, onSelectNode, highlightNodeIds, width,
       for (const e of edges) {
         const s = nodes[e.source], t = nodes[e.target];
         if (hasHl && !hl!.has(s.id) && !hl!.has(t.id)) continue;
+        if (Math.max(s.x, t.x) < left || Math.min(s.x, t.x) > right ||
+            Math.max(s.y, t.y) < top || Math.min(s.y, t.y) > bottom) continue;
         ctx.moveTo(s.x, s.y);
         ctx.lineTo(t.x, t.y);
       }
@@ -166,6 +175,7 @@ export default function GraphView({ data, onSelectNode, highlightNodeIds, width,
       const hasHl2 = hl2 && hl2.size > 0;
       for (let i = 0; i < nodes.length; i++) {
         const n = nodes[i];
+        if (!visible(n)) continue;
         const isHover = i === hoverRef.current;
         const isHighlighted = !hasHl2 || hl2!.has(n.id);
         const c = degreeColor(n.degree, maxDegree, palette);
@@ -203,7 +213,7 @@ export default function GraphView({ data, onSelectNode, highlightNodeIds, width,
       }
 
       // Labels (only when zoomed in enough or hovered)
-      const labelThreshold = 0.7;
+      const labelThreshold = large ? 2 : 0.7;
       if (cam.zoom > labelThreshold || hoverRef.current >= 0) {
         const hl3 = highlightRef.current;
         const hasHl3 = hl3 && hl3.size > 0;
@@ -212,6 +222,7 @@ export default function GraphView({ data, onSelectNode, highlightNodeIds, width,
         for (let i = 0; i < nodes.length; i++) {
           const n = nodes[i];
           if (cam.zoom <= labelThreshold && i !== hoverRef.current) continue;
+          if (!visible(n)) continue;
           const isHighlighted = !hasHl3 || hl3!.has(n.id);
           ctx.fillStyle = hasHl3 && !isHighlighted
             ? palette.graphLabel + '44'
@@ -222,15 +233,20 @@ export default function GraphView({ data, onSelectNode, highlightNodeIds, width,
 
       ctx.restore();
 
-      frameRef.current = requestAnimationFrame(render);
+      if (alphaRef.current > 0.001) requestDraw();
     };
 
-    frameRef.current = requestAnimationFrame(render);
+    invalidate.current = requestDraw;
+    const unsubscribe = subscribeTheme(requestDraw);
+    document.addEventListener('visibilitychange', requestDraw);
+    requestDraw();
     return () => {
-      running = false;
-      cancelAnimationFrame(frameRef.current);
+      invalidate.current = () => {};
+      unsubscribe();
+      document.removeEventListener('visibilitychange', requestDraw);
+      if (frame !== null) cancelAnimationFrame(frame);
     };
-  }, [containerSize]);
+  }, [containerSize, active]);
 
   // ── Mouse interaction ──
   const onMouseDown = useCallback((e: React.MouseEvent) => {
@@ -247,6 +263,7 @@ export default function GraphView({ data, onSelectNode, highlightNodeIds, width,
     } else {
       dragRef.current = { type: 'pan', nodeIdx: -1, startX: sx, startY: sy, camStartX: cam.x, camStartY: cam.y, moved: false };
     }
+    invalidate.current();
   }, [screen2world, hitTest]);
 
   const onMouseMove = useCallback((e: React.MouseEvent) => {
@@ -282,11 +299,14 @@ export default function GraphView({ data, onSelectNode, highlightNodeIds, width,
     } else {
       // Hover detection
       const w = screen2world(sx, sy);
-      hoverRef.current = hitTest(w.x, w.y);
+      const hovered = hitTest(w.x, w.y);
+      if (hovered === hoverRef.current) return;
+      hoverRef.current = hovered;
     }
+    invalidate.current();
   }, [screen2world, hitTest]);
 
-  const onMouseUp = useCallback(() => {
+  const finishInteraction = useCallback((select: boolean) => {
     const drag = dragRef.current;
     if (drag.type === 'node') {
       const n = simRef.current.nodes[drag.nodeIdx];
@@ -294,11 +314,13 @@ export default function GraphView({ data, onSelectNode, highlightNodeIds, width,
       // Only open the note when the user released on the same node they
       // clicked, without dragging past the click threshold. A drag must
       // not trigger navigation.
-      if (!drag.moved && onSelectNode) {
+      if (select && !drag.moved && onSelectNode) {
         onSelectNode(n.id);
       }
     }
+    if (!select) hoverRef.current = -1;
     dragRef.current = { type: null, nodeIdx: -1, startX: 0, startY: 0, camStartX: 0, camStartY: 0, moved: false };
+    invalidate.current();
   }, [onSelectNode]);
 
   const onWheel = useCallback((e: React.WheelEvent) => {
@@ -306,6 +328,7 @@ export default function GraphView({ data, onSelectNode, highlightNodeIds, width,
     const cam = camRef.current;
     const factor = e.deltaY > 0 ? 0.92 : 1.08;
     cam.zoom = Math.max(0.1, Math.min(5, cam.zoom * factor));
+    invalidate.current();
   }, []);
 
   return (
@@ -313,7 +336,7 @@ export default function GraphView({ data, onSelectNode, highlightNodeIds, width,
       style={styles.container}
       onLayout={(e) => {
         const { width: w, height: h } = e.nativeEvent.layout;
-        setContainerSize({ w, h });
+        setContainerSize((previous) => previous.w === w && previous.h === h ? previous : { w, h });
       }}
     >
       <canvas
@@ -321,8 +344,8 @@ export default function GraphView({ data, onSelectNode, highlightNodeIds, width,
         style={{ width: '100%', height: '100%', cursor: dragRef.current.type ? 'grabbing' : 'default' }}
         onMouseDown={onMouseDown as any}
         onMouseMove={onMouseMove as any}
-        onMouseUp={onMouseUp as any}
-        onMouseLeave={onMouseUp as any}
+        onMouseUp={() => finishInteraction(true)}
+        onMouseLeave={() => finishInteraction(false)}
         onWheel={onWheel as any}
       />
     </View>
