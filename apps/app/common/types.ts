@@ -2285,13 +2285,8 @@ export interface CreateSkillInput {
 // and how much of its window is left. A model row says WHICH model answers;
 // this says WHOSE account it runs on.
 //
-// `quota` is null whenever the upstream does not report one — and that is
-// the common case, not an edge case. A Codex proxy returns a real
-// used-percentage against a real window; a Claude proxy returns only
-// "limited / not limited", because Anthropic never tells it more: it learns
-// an account is spent by receiving a 429. The UI must render that absence as
-// "not reported" and never as 0% used, which is the number an operator would
-// plan around.
+// Each provider can report utilization for one or more windows. `quota` is
+// null when no usage was reported for the current windows.
 
 export interface AccountQuota {
   plan?: string;

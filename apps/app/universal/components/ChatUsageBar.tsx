@@ -29,6 +29,7 @@ function accountLabel(account: ServingAccount) {
   if (account.enabled === false) return 'Disabled';
   const state = accountState(account);
   if (state === 'auth_expired') return 'Sign-in expired';
+  if (account.expires_at_ms && account.expires_at_ms <= Date.now()) return 'Sign-in refresh needed';
   if (state === 'rate_limited') {
     const remaining = limitedRemainingS(account);
     return remaining !== null ? `Limited · ${formatDuration(remaining)}` : 'Limited';
