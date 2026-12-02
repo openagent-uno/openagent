@@ -63,7 +63,7 @@ export default function AgentAccessPanel() {
       <Text style={styles.title}>Agent access</Text>
       {access ? <>
         <Text style={styles.hint}>Primary owner: {access.owner_handle ? `@${access.owner_handle}` : 'Not assigned'}</Text>
-        <Text style={styles.hint}>Who can view Scheduled, Workflows, Events, Connectors and Agent Identity?</Text>
+        <Text style={styles.hint}>Who can access this agent’s shared settings?</Text>
         <View style={styles.row}>
           {([['members', 'All members'], ['owner', 'Owner only']] as const).map(([value, label]) => (
             <Button key={value} size="sm" label={label}
@@ -72,7 +72,7 @@ export default function AgentAccessPanel() {
               onPress={() => void save(() => updateAgentAccess(value))} />
           ))}
         </View>
-        <Text style={styles.hint}>Only the primary owner can change settings and manage these pages.</Text>
+        <Text style={styles.hint}>The primary owner sets this policy and manages membership, agent identity and connection credentials.</Text>
         {!access.owner_handle && <Text style={styles.hint}>A server operator must assign the first owner.</Text>}
         {access.can_manage && !access.can_transfer && <Text style={styles.hint}>Transfer ownership from the coordinator's Federated agents list.</Text>}
         {access.can_transfer && <View style={styles.row}>
