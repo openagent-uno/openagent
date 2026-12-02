@@ -104,6 +104,26 @@ test('shows context and quota, switches the session account, and stages a review
     await page.getByRole('button', { name: 'Context 78%', exact: true }).click();
     await expect(page.getByText('Session context', { exact: true })).toBeVisible();
     await expect(page.getByText('Messages', { exact: true }).last()).toBeVisible();
+
+    const modelButton = page.getByRole('button', { name: 'Choose model', exact: true });
+    const picker = page.getByTestId('chat-model-picker');
+    const controls = picker.getByTestId('chat-model-controls');
+    const anthropicTab = picker.getByRole('tab', { name: 'Anthropic' });
+    const openaiTab = picker.getByRole('tab', { name: 'OpenAI' });
+    await modelButton.click();
+    await expect(controls.getByText('Preview · Claude Opus 5', { exact: true })).toBeVisible();
+    await expect(controls.getByRole('button', { name: 'Effort Default', exact: true })).toBeVisible();
+    await expect(controls.getByRole('button', { name: 'Speed Default, menu' })).toBeVisible();
+    await openaiTab.click();
+    await expect(controls.getByText('Preview · Text model', { exact: true })).toBeVisible();
+    expect(atlas.pin).toBeNull();
+    await controls.getByRole('button', { name: 'Effort High' }).click();
+    await expect.poll(() => atlas.pin).toBe('second:text-high');
+    await expect(controls.getByText('Preview · Text model', { exact: true })).toHaveCount(0);
+    await picker.getByRole('button', { name: /Auto \(router\)/ }).click();
+    await expect.poll(() => atlas.pin).toBeNull();
+    await picker.getByRole('button', { name: 'Close model picker' }).click();
+
     await page.getByRole('button', { name: /^Usage, Limited/ }).click();
     await expect(page.getByText(/Weekly · 36% used/).last()).toBeVisible();
     await expect(page.getByRole('button', { name: 'Use account first account' })).toHaveCount(0);
@@ -120,10 +140,7 @@ test('shows context and quota, switches the session account, and stages a review
     await expect(page.getByText('Last reported usage. Refresh failed.')).toHaveCount(0);
 
     await page.getByRole('button', { name: 'Close usage details' }).click();
-    await page.getByRole('button', { name: 'Choose model', exact: true }).click();
-    const picker = page.getByTestId('chat-model-picker');
-    const anthropicTab = picker.getByRole('tab', { name: 'Anthropic' });
-    const openaiTab = picker.getByRole('tab', { name: 'OpenAI' });
+    await modelButton.click();
     await expect(openaiTab).toHaveAttribute('aria-selected', 'true');
     await expect(picker.getByText('64% left', { exact: true })).toBeVisible();
     await anthropicTab.click();
