@@ -121,10 +121,14 @@ enabled catalog. Search within that provider by model or account. The tabs
 carry the product's provider marks. Within a provider, model classes show the
 newest versions first using release dates when available for the class and
 version numbers otherwise. A model registered on several accounts has one
-row and an account selector for that model. **Effort** and **Speed** select
-registered presets on the same connection and preserve the other setting
-when a matching preset exists. The session pin identifies the exact registered
-preset, and global provider settings stay in model administration.
+row and an account selector for that model. **Effort** and **Speed** stay
+visible beneath the scrolling model list. When browsing from Auto or on a
+different provider tab, the panel previews the first displayed model.
+Choosing a preset from the preview pins that model and preset to the chat.
+Moving between tabs or searching leaves the current session pin in place.
+The controls select registered presets on the same connection and preserve
+the other setting when a matching preset exists. Global provider settings
+stay in model administration.
 
 The chat header includes a host selector when there is more than one saved
 agent. Choose the agent that should run a fresh session on its own host. Tools
