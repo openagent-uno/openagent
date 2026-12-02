@@ -418,7 +418,7 @@ async def handle_deliveries_list(request):
     from openagent_server.automation_management import visible_automation_runs
 
     visible = await visible_automation_runs(
-        request, db, rows, "event_delivery", "event_definition", "event_id",
+        request, db, rows, "event",
     )
     return web.json_response({"deliveries": visible})
 

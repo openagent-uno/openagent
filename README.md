@@ -29,7 +29,7 @@ Acquire the pinned runner and wheel before provisioning the release environment 
 
 ```sh
 python3 apps/server/scripts/acquire-connectors.py --platform darwin-arm64 --output build/connectors --wheelhouse build/wheelhouse
-python3 -m pip install --find-links build/wheelhouse 'openagent-connectors==0.1.0'
+python3 -m pip install --find-links build/wheelhouse 'openagent-connectors==0.1.16'
 export OPENAGENT_CONNECTORS_BUNDLE="$PWD/build/connectors"
 ```
 

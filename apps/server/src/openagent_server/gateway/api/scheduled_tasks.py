@@ -233,7 +233,7 @@ async def handle_runs_list(request):
     from openagent_server.automation_management import visible_automation_runs
 
     visible = await visible_automation_runs(
-        request, db, runs, "scheduled_run", "scheduled_definition", "task_id",
+        request, db, runs, "scheduled_task",
     )
     return web.json_response({"runs": [_serialize_run(r) for r in visible]})
 
@@ -293,7 +293,7 @@ async def handle_run(request):
     from openagent_server.automation_management import visible_automation_runs
 
     if not await visible_automation_runs(
-        request, scheduler.db, (row,), "scheduled_run", "scheduled_definition", "task_id",
+        request, scheduler.db, (row,), "scheduled_task",
     ):
         raise web.HTTPNotFound()
     return web.json_response(_serialize_run(row))
@@ -348,7 +348,9 @@ async def handle_stop(request):
     gw = request.app["gateway"]
     if not await _can_access_task(request, scheduler.db, existing, permission="admin"):
         raise web.HTTPNotFound()
-    flagged = await scheduler.db.flag_task_runs_cancelling(task_id)
+    from openagent_server.automation_management import cancel_automation_runs
+
+    flagged = await cancel_automation_runs(request, scheduler, "scheduled_task", task_id)
     # Reflect the cancelling state on subscribed clients right away.
     await gw.broadcast_resource("scheduled_task", "updated", task_id)
 

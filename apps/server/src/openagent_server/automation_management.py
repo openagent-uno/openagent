@@ -1,6 +1,7 @@
 """One authorized definition-management path for standalone REST and MCP."""
 
 from __future__ import annotations
+import asyncio
 import time
 from uuid import uuid4
 from contextlib import nullcontext
@@ -77,7 +78,7 @@ class NativeAutomationManagement:
         cursor = await connection.execute(f"SELECT * FROM {_TABLE[kind]}")
         return {row["id"]: dict(row) for row in await cursor.fetchall()}
 
-    async def _check_definition_session(self, kind, definition, context, *, shared=False):
+    async def _check_definition_session(self, kind, definition, context, *, shared=False, action="session.admin"):
         if kind != "scheduled_task":
             return
         from openagent_core.core.builtin_tasks import BUILTIN_TASK_NAMES
@@ -86,8 +87,7 @@ class NativeAutomationManagement:
             raise LookupError("Automation not found")
         target = definition.get("target_session_id")
         if target and not await self.service.authorizer.authorize(
-            context, "session.admin",
-            ResourceRef("session", context.tenant_id, target),
+            context, action, ResourceRef("session", context.tenant_id, target),
         ):
             raise LookupError("Automation not found")
 
@@ -204,6 +204,7 @@ class NativeAutomationManagement:
                     definition = await self.service.automations.definition(
                         _KIND[kind], row["id"]
                     )
+                    await self._check_definition_session(kind, definition, context)
                     admitted = await self.service.automations.resolve(
                         _KIND[kind], definition, "manual-admission", context.session_id
                     )
@@ -215,12 +216,34 @@ class NativeAutomationManagement:
                         raise PermissionError(
                             "Automation target belongs to another principal boundary"
                         )
-                # Original enqueue/stop functions commit before waiting for a
-                # scheduler writer. They must not hold a write transaction
-                # while waiting for that same writer to acknowledge the work.
-                return await self.repository.call(
-                    kind, name, dict(arguments), context, atomic=False
-                )
+                    return await self._run_from_tool(kind, name, definition, arguments, admitted)
+                if name in {"stop_scheduled_task", "stop_workflow"}:
+                    return await self._stop_from_tool(kind, context, arguments)
+                result = await self.repository.call(kind, name, dict(arguments), context, atomic=False)
+                if kind == "scheduled_task":
+                    if name == "get_scheduled_task":
+                        await self._check_definition_session(kind, result, context, action="session.read")
+                    elif name == "list_scheduled_tasks":
+                        visible = []
+                        for row in result["results"]:
+                            try:
+                                await self._check_definition_session(kind, row, context, action="session.read")
+                            except LookupError:
+                                continue
+                            visible.append(row)
+                        result["results"] = visible
+                if name in {"list_workflow_runs", "get_workflow_run", "list_event_deliveries"}:
+                    rows = result["results"] if isinstance(result, dict) and "results" in result else (
+                        result if isinstance(result, list) else [result]
+                    )
+                    visible = await self._tool_visible_runs(kind, rows, context)
+                    if isinstance(result, list):
+                        return visible
+                    if "results" in result:
+                        return {**result, "results": visible}
+                    if not visible:
+                        raise LookupError("Automation run not found")
+                return result
             async with self.repository.transaction() as connection:
                 before = await self._definitions(connection, kind)
                 result = await self.repository.call(
@@ -228,6 +251,95 @@ class NativeAutomationManagement:
                 )
                 await self._capture_changes(connection, kind, before, context)
                 return result
+
+    async def _run_from_tool(self, kind, name, definition, arguments, admitted):
+        from openagent_server.gateway.api.scheduled_tasks import _serialize_run
+        from openagent_server.gateway.api.workflow_tasks import _decorate_run
+
+        identifier = definition["id"]
+        db = self.service.agent.memory_db
+        async with self.repository.transaction() as conn:
+            store = self.repository.definition_store(conn)
+            if kind == "event":
+                payloads = arguments["payloads"] if name == "trigger_events" else [arguments.get("payload")]
+                run_ids = [
+                    await store.add_event_delivery(event_id=identifier, source="agent", payload=payload, claimed=False)
+                    for payload in payloads
+                ]
+            elif kind == "workflow":
+                run_ids = [await store.enqueue_workflow_run_request(
+                    workflow_id=identifier, trigger="ai", inputs=arguments.get("inputs"),
+                )]
+            else:
+                run_ids = [await store.enqueue_task_run_request(task_id=identifier, trigger="ai")]
+            for run_id in run_ids:
+                await self.service.automations.bind_run(
+                    conn, _KIND[kind], run_id, admitted.delegation_id, admitted.initiator,
+                )
+
+        if name == "trigger_events":
+            return {"delivery_ids": run_ids, "count": len(run_ids), **({"status": "received"} if run_ids else {})}
+        run_id, = run_ids
+        wait = arguments.get("wait", True)
+        timeout = arguments.get("timeout_s", 120 if kind == "event" else 300)
+        if kind == "event":
+            if not wait:
+                return {"delivery_id": run_id, "status": "received"}
+            return await _await_tool_run(db.get_event_delivery, run_id, timeout, wait=True)
+        getter, serialize = (
+            (db.get_task_run, _serialize_run) if kind == "scheduled_task" else (db.get_workflow_run, _decorate_run)
+        )
+        row = await _await_tool_run(getter, run_id, timeout, wait=wait)
+        if wait:
+            return serialize(row)
+        result = {"run_id": run_id, "status": "running"}
+        if kind == "scheduled_task":
+            result.update(task_id=identifier, name=definition["name"])
+        return result
+
+    async def _tool_visible_runs(self, kind, rows, context, *, permission="view", legacy_admin=False):
+        if not rows:
+            return []
+        from openagent_core.memory.operational.access import AccessContext
+
+        # These calls already carry a host-verified private execution identity.
+        principal = context.initiator
+        aliases = frozenset({principal.key, f"{principal.kind}:{principal.subject_id}"})
+        access = AccessContext(
+            principal.tenant_id, f"{principal.kind}:{principal.subject_id}", principal.kind,
+            principal.subject_id, "", aliases, frozenset((principal.kind, alias) for alias in aliases),
+        )
+        async with self.repository.session() as conn:
+            return await _visible_runs(
+                conn, access, rows, kind, permission=permission, legacy_admin=legacy_admin,
+            )
+
+    async def _stop_from_tool(self, kind, context, arguments):
+        from openagent_core.workflow.cancel import await_runs_terminal
+        from openagent_server.gateway.api.scheduled_tasks import _await_task_runs_terminal
+
+        task = kind == "scheduled_task"
+        getter, key = ("get_scheduled_task", "task_id") if task else ("get_workflow", "id_or_name")
+        definition = await self.repository.call(kind, getter, {key: arguments[key]}, context, atomic=False)
+        await self._check_definition_session(kind, definition, context)
+        db = self.service.agent.memory_db
+        candidates = await _cancellable_runs(db, kind, definition["id"], arguments.get("run_id"))
+        visible = await self._tool_visible_runs(kind, candidates, context, permission="admin", legacy_admin=True)
+        stopped = await self.service.automation_runtime.cancel_runs(
+            kind, definition["id"], [row["id"] for row in visible],
+        )
+        if arguments.get("wait", True):
+            timeout = arguments.get("timeout_s", 30)
+            if task:
+                runs = await _await_task_runs_terminal(db, stopped, timeout_s=timeout)
+            else:
+                runs = await await_runs_terminal(await db._ensure_connected(), stopped, timeout_s=timeout)
+        else:
+            runs = [{"id": run_id, "status": "cancelling"} for run_id in stopped]
+        return {
+            "task_id" if task else "workflow_id": definition["id"],
+            "name": definition["name"], "stopped": stopped, "count": len(stopped), "runs": runs,
+        }
 
     async def review_authorization(self, kind, identifier, context, *, shared=False):
         """Return one exact reviewable revision without granting it."""
@@ -486,9 +598,24 @@ async def bind_manual_request(request, kind, definition, run_id):
         raise web.HTTPConflict(text=str(error)) from None
 
 
-async def visible_automation_runs(request, db, rows, resource_type, parent_type, parent_key):
-    from openagent_core.memory.operational.access import resource_is_visible
-    from openagent_server.gateway.api.operational import _automation_acl_row, _visible_session_link
+_RUN_RESOURCES = {
+    "scheduled_task": ("scheduled_run", "scheduled_definition", "task_id"),
+    "workflow": ("workflow_run", "workflow_definition", "workflow_id"),
+    "event": ("event_delivery", "event_definition", "event_id"),
+}
+
+
+async def _await_tool_run(get_run, run_id, timeout, *, wait):
+    deadline = time.monotonic() + (timeout if wait else min(timeout, 60))
+    while time.monotonic() < deadline:
+        row = await get_run(run_id)
+        if row and (not wait or row["status"] not in {"received", "queued", "starting", "running", "cancelling"}):
+            return row
+        await asyncio.sleep(0.25)
+    raise TimeoutError(f"Automation {run_id!r} did not reach the requested state within {timeout}s")
+
+
+async def visible_automation_runs(request, db, rows, kind, *, permission="view"):
     from openagent_server.gateway.api.sessions import _authenticated_access
 
     if not rows:
@@ -496,18 +623,53 @@ async def visible_automation_runs(request, db, rows, resource_type, parent_type,
     conn, access, problem = await _authenticated_access(request, db)
     if problem is not None:
         return []
+    return await _visible_runs(
+        conn, access, rows, kind, permission=permission, legacy_admin=not request.get(MEMBER_AUTOMATION),
+    )
+
+
+async def _visible_runs(conn, access, rows, kind, *, permission, legacy_admin):
+    from openagent_core.memory.operational.access import resource_is_visible
+    from openagent_server.gateway.api.operational import _automation_acl_row, _session_acl_row
+
+    resource_type, parent_type, parent_key = _RUN_RESOURCES[kind]
     visible = []
     for row in rows:
         acl = await _automation_acl_row(
             conn, access, resource_type, row["id"], (parent_type, row[parent_key]),
         )
-        if not await resource_is_visible(conn, acl, access):
-            continue
-        if acl["provenance"] == "legacy_unattributed" and row.get("session_id"):
-            if not await _visible_session_link(conn, access, row["session_id"]):
+        if acl["provenance"] == "legacy_unattributed":
+            if row.get("session_id"):
+                session = await _session_acl_row(conn, row["session_id"])
+                if session is None or not await resource_is_visible(conn, session, access, permission=permission):
+                    continue
+            elif permission == "admin" and not legacy_admin:
                 continue
+        elif not await resource_is_visible(conn, acl, access, permission=permission):
+            continue
         visible.append(row)
     return visible
+
+
+async def _cancellable_runs(db, kind, definition_id, run_id):
+    if run_id is not None:
+        row = await db.get_workflow_run(run_id)
+        return [row] if row and row["workflow_id"] == definition_id else []
+
+    list_runs = db.list_task_runs if kind == "scheduled_task" else db.list_workflow_runs
+    rows = []
+    for status in ("queued", "starting", "running"):
+        rows.extend(await list_runs(definition_id, limit=-1, status=status))
+    return rows
+
+
+async def cancel_automation_runs(request, scheduler, kind, definition_id, *, run_id=None):
+    db = scheduler.db
+    rows = await _cancellable_runs(db, kind, definition_id, run_id)
+    visible = await visible_automation_runs(request, db, rows, kind, permission="admin")
+    return await request.app["gateway"].runtime_service.automation_runtime.cancel_runs(
+        kind, definition_id, [row["id"] for row in visible],
+    )
 
 
 async def mutate_request(request, kind, operation):

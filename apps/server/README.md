@@ -15,13 +15,13 @@
   ·
   <a href="https://openagent.uno/guide/">Documentation</a>
   ·
-  <a href="https://github.com/openagent-uno/openagent-server/releases">Releases</a>
+  <a href="https://github.com/openagent-uno/openagent/releases">Releases</a>
 </p>
 
 <p align="center">
   <a href="https://pypi.org/project/openagent-framework/"><img alt="PyPI" src="https://img.shields.io/pypi/v/openagent-framework?style=flat-square&color=ef4136" /></a>
-  <a href="https://github.com/openagent-uno/openagent-server/releases"><img alt="GitHub Release" src="https://img.shields.io/github/v/release/openagent-uno/openagent-server?style=flat-square&color=f26b3d" /></a>
-  <a href="https://github.com/openagent-uno/openagent-server/blob/main/LICENSE"><img alt="License" src="https://img.shields.io/github/license/openagent-uno/openagent-server?style=flat-square&color=fbb040" /></a>
+  <a href="https://github.com/openagent-uno/openagent/releases"><img alt="GitHub Release" src="https://img.shields.io/github/v/release/openagent-uno/openagent?style=flat-square&color=f26b3d" /></a>
+  <a href="https://github.com/openagent-uno/openagent/blob/main/LICENSE"><img alt="License" src="https://img.shields.io/github/license/openagent-uno/openagent?style=flat-square&color=fbb040" /></a>
 </p>
 
 ## Overview
@@ -39,7 +39,7 @@ OpenAgent turns an LLM into a persistent agent that can remember, act, and stay 
 
 ## Three Independent Apps
 
-- **Agent Server**: the persistent runtime in `openagent/`, available as a standalone executable or pip package (`openagent-framework`)
+- **Agent Server**: the persistent runtime shipped in the standalone wheel cohort (`openagent-framework`)
 - **CLI Client**: the terminal client, installed as `openagent-cli`
 - **Desktop App**: the Electron UI, distributed as platform-specific binaries
 
@@ -47,21 +47,17 @@ Tagged GitHub releases are the shared download point for all three.
 
 ## Quick Start
 
-### Option A: Standalone Executable (recommended)
+The [standalone installer](https://openagent.uno/install.sh) installs the
+versioned Python wheel cohort and the native dependencies it selects for the
+current platform. The [getting started guide](https://openagent.uno/guide/getting-started)
+covers installation and upgrades. Use the matching release installer from
+[GitHub Releases](https://github.com/openagent-uno/openagent/releases) to install
+an exact version. Preserve existing agent and application directories when
+upgrading.
 
-Download the latest executable for your platform from [GitHub Releases](https://github.com/openagent-uno/openagent-server/releases) and run:
-
-```bash
-./openagent serve ./my-agent
-```
-
-This creates a self-contained agent directory at `./my-agent` with default config, database, and memory vault. No Python required.
-
-### Option B: pip install
-
-```bash
-pip install openagent-framework[all]
-openagent serve
+```sh
+openagent init ./my-agent
+openagent serve ./my-agent
 ```
 
 ### Multi-Agent
@@ -69,8 +65,8 @@ openagent serve
 Run multiple independent agents in parallel, each with its own data directory:
 
 ```bash
-./openagent serve ./agent-work
-./openagent serve ./agent-home
+openagent serve ./agent-work
+openagent serve ./agent-home
 ```
 
 Each directory contains its own `openagent.yaml`, database, memories, and logs. Each agent gets its own Iroh identity and network configuration.
@@ -81,7 +77,7 @@ On first run, `openagent serve` prints an invite ticket (`oa1...`). Paste this i
 
 ## Desktop App
 
-Download packaged desktop builds from [GitHub Releases](https://github.com/openagent-uno/openagent-server/releases) or from the [OpenAgent downloads page](https://openagent.uno/downloads). To build locally:
+Download packaged desktop builds from [GitHub Releases](https://github.com/openagent-uno/openagent/releases) or from the [OpenAgent downloads page](https://openagent.uno/downloads). To build locally:
 
 ```bash
 cd app

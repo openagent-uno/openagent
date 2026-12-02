@@ -66,8 +66,10 @@ Quota appears only when the upstream reports it. The owner can read native
 subscription usage. An operator can add specific active network handles to
 `OPENAGENT_ACCOUNT_USAGE_READERS` in this agent service's environment, using
 commas between handles. The grant applies only to the account usage snapshot
-and requires the user's verified device certificate. Provider configuration,
-sign-in and account changes still require their existing permissions.
+and requires the user's verified device certificate. In **All members** mode,
+active members can manage model definitions and change provider labels and
+enablement. The primary owner manages connection endpoints, credentials,
+sign-in and linked accounts.
 
 The app probes `GET /api/providers/contract` before creating native connection
 aliases. Servers without that contract keep the existing provider/model

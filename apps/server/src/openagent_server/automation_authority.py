@@ -100,24 +100,24 @@ class NativeAutomationAuthority:
             )).fetchone()
             if grant is None:
                 raise PermissionError("Approve this automation with your own account before running it")
-            await conn.execute(
-                "INSERT OR IGNORE INTO standalone_manual_automation_grants VALUES (?, ?)",
-                (run_id, grant["id"]),
-            )
-            binding = await (await conn.execute(
-                "SELECT grant_id FROM standalone_manual_automation_grants WHERE run_id=?", (run_id,),
-            )).fetchone()
-            if binding["grant_id"] != grant["id"]:
-                raise PermissionError("The run request belongs to a previous approval")
+            await self.bind_run(conn, kind, run_id, grant["id"], context.initiator)
             await conn.commit()
+
+    async def bind_run(self, conn, kind, run_id, grant_id, principal):
+        """Bind the exact verified grant and result owner before publishing a queue item."""
+        await conn.execute(
+            "INSERT OR IGNORE INTO standalone_manual_automation_grants VALUES (?, ?)",
+            (run_id, grant_id),
+        )
+        binding = await (await conn.execute(
+            "SELECT grant_id FROM standalone_manual_automation_grants WHERE run_id=?", (run_id,),
+        )).fetchone()
+        if binding["grant_id"] != grant_id:
+            raise PermissionError("The run request belongs to a previous approval")
+        await self._claim_run_projection(conn, kind, run_id, principal)
 
     async def authorize_run_projection(self, kind, run_id, context):
         """Keep an occurrence with its original approval and result owner."""
-        from openagent_core.memory.operational.automation import claim_resource
-
-        resource_type = {"task": "scheduled_run", "workflow": "workflow_run", "event": "event_delivery"}[kind]
-        principal = context.initiator
-        owner = f"{principal.kind}:{principal.subject_id}"
         async with self._connection() as conn:
             await conn.execute("BEGIN IMMEDIATE")
             binding = await (await conn.execute(
@@ -125,19 +125,28 @@ class NativeAutomationAuthority:
             )).fetchone()
             if binding is not None and binding["grant_id"] != context.delegation_id:
                 raise PermissionError("Manual automation authorization changed")
-            previous = await (await conn.execute(
-                "SELECT owner_principal_id FROM operational_resource_owners "
-                "WHERE tenant_id=? AND resource_type=? AND resource_id=?",
-                (context.tenant_id, resource_type, run_id),
-            )).fetchone()
-            if previous is not None and previous["owner_principal_id"] != owner:
-                raise PermissionError("Automation result belongs to another principal")
-            if previous is None:
-                await claim_resource(
-                    conn, tenant_id=context.tenant_id, resource_type=resource_type,
-                    resource_id=run_id, owner_principal_id=owner,
-                )
+            await self._claim_run_projection(conn, kind, run_id, context.initiator)
             await conn.commit()
+
+    @staticmethod
+    async def _claim_run_projection(conn, kind, run_id, principal):
+        from openagent_core.memory.operational.automation import claim_resource
+
+        resource_type = {"task": "scheduled_run", "workflow": "workflow_run", "event": "event_delivery"}[kind]
+        owner = f"{principal.kind}:{principal.subject_id}"
+        previous = await (await conn.execute(
+            "SELECT owner_principal_id FROM operational_resource_owners "
+            "WHERE tenant_id=? AND resource_type=? AND resource_id=?",
+            (principal.tenant_id, resource_type, run_id),
+        )).fetchone()
+        if previous is not None:
+            if previous["owner_principal_id"] != owner:
+                raise PermissionError("Automation result belongs to another principal")
+            return
+        await claim_resource(
+            conn, tenant_id=principal.tenant_id, resource_type=resource_type,
+            resource_id=run_id, owner_principal_id=owner,
+        )
 
     @asynccontextmanager
     async def _connection(self, connection=None):

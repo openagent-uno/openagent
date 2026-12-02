@@ -433,17 +433,30 @@ class AutomationManagementTests(unittest.IsolatedAsyncioTestCase):
             'task',await self.authority.definition('task',task['id']),
             'task-occurrence','automation:task:occurrence',
         )
-        original=self.management.repository.call
+        async def claim():
+            async with asyncio.timeout(5):
+                while True:
+                    rows = await self.db.claim_pending_workflow_requests(
+                        definition_ids=(workflow["id"],), reserve_runs=True,
+                    )
+                    if rows:
+                        return rows[0]
+                    await asyncio.sleep(0.02)
 
-        async def call(kind,name,arguments,context,atomic=True):
-            if name=='run_workflow':
-                return {'run_id':'workflow-run','status':'running'}
-            return await original(kind,name,arguments,context,atomic=atomic)
-
-        self.management.repository.call=call
-        result=await self.management.call('workflow','run_workflow',
-            {'id_or_name':workflow['id'],'inputs':{},'wait':False,'timeout_s':300},delegated)
-        self.assertEqual(result['run_id'],'workflow-run')
+        result, queued = await asyncio.gather(
+            self.management.call(
+                "workflow", "run_workflow",
+                {"id_or_name": workflow["id"], "inputs": {}, "wait": False, "timeout_s": 5}, delegated,
+            ),
+            claim(),
+        )
+        self.assertEqual((queued["id"], queued["run_id"], queued["trigger"]),
+                         (result["run_id"], result["run_id"], "ai"))
+        owner = await (await self.db._conn.execute(
+            "SELECT owner_principal_id FROM operational_resource_owners WHERE resource_id=?",
+            (result["run_id"],),
+        )).fetchone()
+        self.assertEqual(owner[0], "user:alice")
 
     async def test_delegated_task_cannot_run_another_principals_workflow(self):
         workflow=await self.management.call('workflow','create_workflow',

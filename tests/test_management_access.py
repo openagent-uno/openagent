@@ -153,6 +153,27 @@ async def test_manual_request_stays_bound_to_the_requesting_members_approval(gat
         await service.automations.authorize_run_projection("task", "run-one", changed)
 
 
+async def test_member_can_stop_only_their_own_scheduled_run(gateway):
+    db = gateway.agent.memory_db
+    service = gateway.runtime_service
+    service.automation_runtime = SimpleNamespace(cancel_runs=db.flag_automation_runs_cancelling)
+    identifier = await db.add_task(name="Shared", prompt="Fixture task", cron_expression="0 9 * * *")
+    definition = await service.automations.definition("task", identifier)
+    for handle in ("alice", "bob"):
+        context = await service.context(Request(gateway, handle, "/api/scheduled-tasks"), "settings")
+        shared = handle == "bob"
+        await service.automations.capture("task", definition, context, shared=shared)
+        run_id = f"{handle}-firing"
+        await service.automations.bind_manual_run("task", definition, run_id, context, shared=shared)
+        await db.add_task_run(task_id=identifier, run_id=run_id)
+    request = Request(gateway, "bob", f"/api/scheduled-tasks/{identifier}/stop", "POST",
+                      body={"wait": False}, match_info={"id": identifier})
+    result = await bind_runtime_identity(request, scheduled_tasks.handle_stop)
+    assert json.loads(result.body)["stopped"] == ["bob-firing"]
+    assert (await db.get_task_run("alice-firing"))["status"] == "running"
+    assert (await db.get_task_run("bob-firing"))["status"] == "cancelling"
+
+
 async def test_members_manage_models_and_basic_provider_settings_without_connection_secrets(gateway):
     db = gateway.agent.memory_db
     identifier = await db.upsert_provider(name="connection", framework="api-based",

@@ -471,7 +471,7 @@ async def handle_run(request):
     from openagent_server.automation_management import visible_automation_runs
 
     if not await visible_automation_runs(
-        request, scheduler.db, (row,), "workflow_run", "workflow_definition", "workflow_id",
+        request, scheduler.db, (row,), "workflow",
     ):
         raise web.HTTPNotFound()
     return web.json_response(_decorate_run(row))
@@ -502,7 +502,8 @@ async def handle_stop(request):
     """
     from aiohttp import web
 
-    from openagent_core.workflow.cancel import await_runs_terminal, flag_workflow_runs_cancelling
+    from openagent_core.workflow.cancel import await_runs_terminal
+    from openagent_server.automation_management import cancel_automation_runs
 
     scheduler, err = _resolve_scheduler(request)
     if err is not None:
@@ -523,14 +524,8 @@ async def handle_stop(request):
     wait = body.get("wait", True)
     timeout_s = int(body.get("timeout_s", 30))
 
-    # The gateway shares a process with the scheduler, so it writes the flag
-    # straight to the DB (as the scheduled-task endpoint does) rather than
-    # going through the MCP's request queue. The raw connection is needed for
-    # the compare-and-set the public partial-update helper cannot express —
-    # see ``flag_workflow_runs_cancelling`` for why that guard is load-bearing.
-    conn = await scheduler.db._ensure_connected()
-    flagged = await flag_workflow_runs_cancelling(
-        conn, workflow_id=existing["id"], run_id=run_id,
+    flagged = await cancel_automation_runs(
+        request, scheduler, "workflow", existing["id"], run_id=run_id,
     )
     gw = request.app["gateway"]
     # Reflect the cancelling state on subscribed clients right away.
@@ -557,6 +552,7 @@ async def handle_stop(request):
 
     elog("workflow.stop", id=existing["id"], count=len(flagged))
     if wait:
+        conn = await scheduler.db._ensure_connected()
         runs = await await_runs_terminal(conn, flagged, timeout_s=timeout_s)
         # Re-broadcast so the screen drops its running/cancelling state.
         await gw.broadcast_resource("workflow", "updated", existing["id"])
@@ -594,7 +590,7 @@ async def handle_runs_list(request):
     from openagent_server.automation_management import visible_automation_runs
 
     visible = await visible_automation_runs(
-        request, db, runs, "workflow_run", "workflow_definition", "workflow_id",
+        request, db, runs, "workflow",
     )
     return web.json_response({"runs": [_decorate_run(r) for r in visible]})
 
