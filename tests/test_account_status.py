@@ -20,6 +20,26 @@ def test_the_error_text_is_used_only_to_classify():
     assert out["status"] == "auth_expired" and "last_error" not in out
 
 
+def test_native_claude_headers_report_the_actual_current_weekly_window():
+    out = _normalise_account({"id": "a", "quota": {
+        "util_7d": .16, "reset_7d": NOW / 1000 + 300,
+        "util_5h": .87, "reset_5h": NOW / 1000 - 20,
+    }}, NOW)
+    assert out["quota"] == {
+        "secondary_used_percent": 16.0,
+        "secondary_window_minutes": 10080,
+        "secondary_reset_after_s": 300,
+    }
+
+
+def test_standard_provider_fields_override_an_alternative_report():
+    out = _normalise_account({"id": "a", "status": "auth_expired", "quota": {
+        "primary_used_percent": 32, "primary_window_minutes": 300, "util_5h": .9,
+    }}, NOW)
+    assert out["status"] == "auth_expired"
+    assert out["quota"] == {"primary_used_percent": 32, "primary_window_minutes": 300}
+
+
 def test_provider_status_is_the_best_account_state():
     assert provider_status({"reachable": False, "accounts": []}) == "unreachable"
     assert provider_status({"reachable": True, "accounts": [{"status": "auth_expired"}, {"status": "ok"}]}) == "ok"
