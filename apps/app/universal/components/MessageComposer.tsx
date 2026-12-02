@@ -18,6 +18,7 @@ import Feather from '@expo/vector-icons/Feather';
 import { View, Text, TextInput, TouchableOpacity, StyleSheet, Platform, Image } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useKeyboardOverlap } from '../hooks/useKeyboardOverlap';
+import { usePopoverDismiss } from '../hooks/usePopoverDismiss';
 import type { Attachment } from '../../common/types';
 import { colors, font, radius } from '../theme';
 
@@ -205,6 +206,7 @@ export default function MessageComposer({
     // composer's built-in picker instead of dropping the user into a
     // free-text "/model " they'd have to complete by hand.
     if (cmd.argSource === 'models' && onSelectModel && modelOptions && modelOptions.length > 0) {
+      onOpenModelPicker?.();
       setModelMenuOpen(true);
       onInputChange('');
       return;
@@ -217,8 +219,9 @@ export default function MessageComposer({
     // Insert the canonical "/name " into the composer so the user can
     // keep typing the argument.
     onInputChange(`/${cmd.name} `);
-  }, [onInputChange, onSelectModel, modelOptions]);
+  }, [onInputChange, onSelectModel, modelOptions, onOpenModelPicker]);
   const closeModelMenu = useCallback(() => setModelMenuOpen(false), []);
+  const modelAnchor = usePopoverDismiss(modelMenuOpen, closeModelMenu);
   const activeModel = modelOptions?.find((m) => m.id === activeModelId);
   const files = pendingFiles ?? [];
   // Keep the draft together until every selected file has a reference.
@@ -461,7 +464,7 @@ export default function MessageComposer({
               </TouchableOpacity>
             )}
             {modelOptions && modelOptions.length > 0 && onSelectModel && (
-              <View>
+              <View ref={modelAnchor}>
                 <TouchableOpacity
                   style={styles.modelChip}
                   onPress={() => {

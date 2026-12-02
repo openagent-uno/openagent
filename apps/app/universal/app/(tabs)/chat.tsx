@@ -950,7 +950,7 @@ export default function ChatScreen() {
     if (typeof window === 'undefined') return;
 
     const onKey = (e: KeyboardEvent) => {
-      if (e.defaultPrevented) return;
+      if (e.defaultPrevented || e.isComposing || document.querySelector('[role="dialog"][aria-modal="true"]')) return;
       const mod = e.metaKey || e.ctrlKey;
 
       // Cmd/Ctrl+K — new chat session.

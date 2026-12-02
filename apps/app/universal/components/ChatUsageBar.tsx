@@ -1,8 +1,9 @@
-import { memo, useState } from 'react';
+import { memo, useCallback, useRef, useState } from 'react';
 import { Platform, Pressable, ScrollView, StyleSheet, Text, View, useWindowDimensions } from 'react-native';
 import Feather from '@expo/vector-icons/Feather';
 import type { ModelEntry, ProviderAccounts, ServingAccount, SessionContext } from '../../common/types';
 import { accountAtLimit, accountModel, isModelProvider, sessionContextPercent, sessionEntryModel } from '../../common/session-usage';
+import { usePopoverDismiss } from '../hooks/usePopoverDismiss';
 import { colors, radius } from '../theme';
 import { accountState, formatDuration, headroomColor, limitedRemainingS, quotaWindows } from './accountQuota';
 import Button from './Button';
@@ -47,6 +48,9 @@ function Meter({ value }: { value: number }) {
 export default memo(function ChatUsageBar({ context, providers, models, pin, canSwitch, usageError,
   onRefresh, onSelectModel, onHandoff }: Props) {
   const [panel, setPanel] = useState<'context' | 'usage' | null>(null);
+  const closePanel = useCallback(() => setPanel(null), []);
+  const trigger = useRef<View>(null);
+  const anchor = usePopoverDismiss(panel !== null, closePanel, trigger);
   const { height } = useWindowDimensions();
   const model = sessionEntryModel(models, pin);
   const activeProvider = model && providers?.find(provider => isModelProvider(model, provider));
@@ -64,12 +68,12 @@ export default memo(function ChatUsageBar({ context, providers, models, pin, can
   return (
     <View style={styles.root} testID="chat-usage-bar">
       {panel && (
-        <View style={[styles.panel, { maxHeight: Math.min(360, height * 0.47) }]}>
+        <View ref={anchor} style={[styles.panel, { maxHeight: Math.min(360, height * 0.47) }]}>
           <View style={styles.panelHead}>
             <Text style={styles.panelTitle}>{panel === 'context' ? 'Session context' : 'Provider usage'}</Text>
             {panel === 'usage' && <Button variant="ghost" size="xs" icon="refresh-cw" label="Refresh usage" onPress={onRefresh} />}
-            <Pressable onPress={() => setPanel(null)} style={styles.iconButton} {...hoverClass}
-              accessibilityRole="button" accessibilityLabel="Close usage details">
+            <Pressable onPress={closePanel} style={styles.iconButton} {...hoverClass}
+              accessibilityRole="button" accessibilityLabel={panel === 'context' ? 'Close context details' : 'Close usage details'}>
               <Feather name="x" size={15} color={colors.textSecondary} />
             </Pressable>
           </View>
@@ -130,12 +134,12 @@ export default memo(function ChatUsageBar({ context, providers, models, pin, can
         </View>
       )}
       <View style={styles.bar}>
-        <Pressable {...hoverClass} onPress={() => toggle('context')} style={styles.control}
+        <Pressable ref={panel === 'context' ? trigger : undefined} {...hoverClass} onPress={() => toggle('context')} style={styles.control}
           accessibilityRole="button" accessibilityState={{ expanded: panel === 'context' }} accessibilityLabel={contextLabel(contextPercent, context?.window_source === 'fallback')}>
           <Feather name="layers" color={contextPercent === null ? colors.textMuted : headroomColor(contextPercent)} size={13} />
           <Text style={styles.label} numberOfLines={1}>{contextLabel(contextPercent, context?.window_source === 'fallback')}</Text>
         </Pressable>
-        <Pressable {...hoverClass} onPress={() => toggle('usage')} style={[styles.control, styles.usageControl]}
+        <Pressable ref={panel === 'usage' ? trigger : undefined} {...hoverClass} onPress={() => toggle('usage')} style={[styles.control, styles.usageControl]}
           accessibilityRole="button" accessibilityState={{ expanded: panel === 'usage' }} accessibilityLabel={usageLabel ? `Usage, ${usageLabel}` : usageText}>
           <Feather name="activity" color={isLimited ? colors.warning : colors.textSecondary} size={13} />
           <Text style={[styles.label, isLimited && styles.warning]} numberOfLines={1}>

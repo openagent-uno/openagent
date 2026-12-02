@@ -69,16 +69,18 @@ export interface QuotaWindow {
 /** Only windows the upstream actually reported. */
 export function quotaWindows(a: ServingAccount): QuotaWindow[] {
   const q = a.quota;
-  if (!q) return [];
+  if (!q || (a.expires_at_ms && a.expires_at_ms <= Date.now())) return [];
   const out: QuotaWindow[] = [];
-  if (typeof q.primary_used_percent === 'number' && Number.isFinite(q.primary_used_percent)) {
+  if (typeof q.primary_used_percent === 'number' && Number.isFinite(q.primary_used_percent)
+    && q.primary_window_minutes !== 0 && q.primary_reset_after_s !== 0) {
     out.push({
       label: windowLabel(q.primary_window_minutes) ?? 'Current window',
       usedPercent: q.primary_used_percent,
       resetAfterS: q.primary_reset_after_s ?? null,
     });
   }
-  if (typeof q.secondary_used_percent === 'number' && Number.isFinite(q.secondary_used_percent)) {
+  if (typeof q.secondary_used_percent === 'number' && Number.isFinite(q.secondary_used_percent)
+    && q.secondary_window_minutes !== 0 && q.secondary_reset_after_s !== 0) {
     out.push({
       label: windowLabel(q.secondary_window_minutes) ?? 'Second window',
       usedPercent: q.secondary_used_percent,

@@ -10,7 +10,8 @@ const nativeConnections = ['first', 'second'].map((name, index) => ({
   provider: name, provider_id: index + 1, enabled: true, reachable: true, metrics: null,
   accounts: [{ id: `${name}-account`, name: `${name} account`, status: index === 0 ? 'rate_limited' : 'ok',
     quota: { primary_window_minutes: 300, primary_used_percent: index === 0 ? 100 : 20,
-      primary_reset_after_s: 7200, secondary_window_minutes: 10080, secondary_used_percent: 36 } }],
+      primary_reset_after_s: 7200, secondary_window_minutes: index === 0 ? 0 : 10080,
+      secondary_used_percent: index === 0 ? 0 : 36 } }],
 }));
 
 class UsageGateway extends DeterministicGateway {
@@ -103,6 +104,7 @@ test('shows context and quota, switches the session account, and stages a review
         OPENAGENT_DESKTOP_E2E_LOOPBACK: JSON.stringify([atlas, nova].map(gateway => gateway.loopbackConfig())) },
     });
     const page = await app.firstWindow();
+    page.setDefaultTimeout(10_000);
     await page.setViewportSize({ width: 1280, height: 820 });
     await page.evaluate(async ids => {
       await window.desktop.setItem('openagent:accounts', JSON.stringify(ids.map(id => ({
@@ -118,13 +120,30 @@ test('shows context and quota, switches the session account, and stages a review
     await page.getByRole('button', { name: 'Context 78%', exact: true }).click();
     await expect(page.getByText('Session context', { exact: true })).toBeVisible();
     await expect(page.getByText('Messages', { exact: true }).last()).toBeVisible();
-    await page.getByRole('button', { name: 'Close usage details' }).click();
+    await page.getByRole('button', { name: 'Close context details' }).click();
+    await expect(page.getByText('Session context', { exact: true })).toHaveCount(0);
 
     const modelButton = page.getByRole('button', { name: 'Choose model', exact: true });
     const picker = page.getByTestId('chat-model-picker');
     const controls = picker.getByTestId('chat-model-controls');
     const anthropicTab = picker.getByRole('tab', { name: 'Anthropic' });
     const openaiTab = picker.getByRole('tab', { name: 'OpenAI' });
+    await modelButton.click();
+    await page.getByRole('button', { name: 'Context 78%', exact: true }).click();
+    await expect(picker).toHaveCount(0);
+    await expect(page.getByText('Session context', { exact: true })).toBeVisible();
+    const composerBounds = await composer.boundingBox();
+    await composer.click({ position: { x: composerBounds.width - 16, y: 20 } });
+    await expect(page.getByText('Session context', { exact: true })).toHaveCount(0);
+    await expect(composer).toBeFocused();
+    await modelButton.click();
+    await composer.click({ position: { x: composerBounds.width - 16, y: 20 } });
+    await expect(picker).toHaveCount(0);
+    await expect(composer).toBeFocused();
+    await modelButton.click();
+    await expect(picker.getByRole('textbox', { name: 'Search models' })).toBeFocused();
+    await page.keyboard.press('Escape');
+    await expect(picker).toHaveCount(0);
     await modelButton.click();
     await expect(controls.getByText('Preview · Claude Opus 5', { exact: true })).toBeVisible();
     await expect(controls.getByText('Effort', { exact: true })).toHaveCount(0);
@@ -141,6 +160,7 @@ test('shows context and quota, switches the session account, and stages a review
 
     await page.getByRole('button', { name: /^Usage, Limited/ }).click();
     await expect(page.getByText(/Weekly · 36% used/).last()).toBeVisible();
+    await expect(page.getByText(/Second window · 0% used/)).toHaveCount(0);
     await expect(page.getByRole('button', { name: 'Use account first account' })).toHaveCount(0);
     await page.getByRole('button', { name: 'Use account second account' }).click();
     await expect.poll(() => atlas.pin).toBe('second:text');
@@ -154,7 +174,21 @@ test('shows context and quota, switches the session account, and stages a review
     await page.getByRole('button', { name: 'Refresh usage' }).click();
     await expect(page.getByText('Last reported usage. Refresh failed.')).toHaveCount(0);
 
+    const usageButton = page.getByRole('button', { name: 'Usage, 64% left', exact: true });
+    const usageTitle = page.getByText('Provider usage', { exact: true });
+    await composer.click({ position: { x: composerBounds.width - 16, y: 20 } });
+    await expect(usageTitle).toHaveCount(0);
+    await usageButton.click();
+    await expect(usageTitle).toBeVisible();
+    await usageButton.click();
+    await expect(usageTitle).toHaveCount(0);
+    await usageButton.click();
+    await expect(usageTitle).toBeVisible();
+    await page.keyboard.press('Escape');
+    await expect(usageTitle).toHaveCount(0);
+    await usageButton.click();
     await page.getByRole('button', { name: 'Close usage details' }).click();
+    await expect(usageTitle).toHaveCount(0);
     await modelButton.click();
     await expect(openaiTab).toHaveAttribute('aria-selected', 'true');
     await expect(picker.getByText('64% left', { exact: true })).toBeVisible();
@@ -167,6 +201,15 @@ test('shows context and quota, switches the session account, and stages a review
     await openaiTab.click();
     await picker.getByRole('textbox', { name: 'Search models' }).fill('second account');
     await expect(picker.getByRole('button', { name: 'Text model, second account' })).toBeVisible();
+    await picker.getByRole('button', { name: 'Speed Default, menu' }).click();
+    await expect(page.getByRole('button', { name: 'Speed Priority', exact: true })).toBeVisible();
+    await page.keyboard.press('Escape');
+    await expect(page.getByRole('button', { name: 'Speed Priority', exact: true })).toHaveCount(0);
+    await expect(picker).toBeVisible();
+    await picker.getByRole('button', { name: 'Speed Default, menu' }).click();
+    await page.getByLabel('Dismiss menu', { exact: true }).click({ position: { x: 8, y: 8 } });
+    await expect(page.getByRole('button', { name: 'Speed Priority', exact: true })).toHaveCount(0);
+    await expect(picker).toBeVisible();
     await picker.getByRole('button', { name: 'Speed Default, menu' }).click();
     await page.getByRole('button', { name: 'Speed Priority', exact: true }).click();
     await expect.poll(() => atlas.pin).toBe('second:text-priority');
@@ -194,8 +237,14 @@ test('shows context and quota, switches the session account, and stages a review
     await picker.getByRole('button', { name: 'Close model picker' }).click();
 
     await composer.fill('Draft before moving');
-    await page.getByRole('button', { name: 'Continue on another agent' }).click();
+    const handoffButton = page.getByRole('button', { name: 'Continue on another agent' });
+    await handoffButton.click();
     const preview = page.getByRole('textbox', { name: 'Handoff draft' });
+    await expect(preview).toBeVisible();
+    await page.getByRole('button', { name: 'Close handoff', exact: true }).click();
+    await expect(preview).toHaveCount(0);
+    await expect(composer).toHaveValue('Draft before moving');
+    await handoffButton.click();
     await expect(preview).toHaveValue(/Original work on Atlas[\s\S]*Draft before moving/);
     await page.getByRole('radio', { name: 'Nova', exact: true }).click();
     await preview.fill('Reviewed continuation for Nova');
@@ -207,8 +256,17 @@ test('shows context and quota, switches the session account, and stages a review
     expect(nova.chatFrames.some(frame => JSON.stringify(frame).includes('Reviewed continuation for Nova'))).toBe(false);
     expect(nova.pin).toBeNull();
 
-    await page.getByRole('button', { name: /^Choose session host/ }).click();
-    await expect(page.getByRole('heading', { name: 'Choose session host' })).toBeVisible();
+    const hostButton = page.getByRole('button', { name: /^Choose session host/ });
+    const hostTitle = page.getByRole('heading', { name: 'Choose session host' });
+    await hostButton.click();
+    await expect(hostTitle).toBeVisible();
+    await page.getByTestId('session-destination-backdrop').click({ position: { x: 8, y: 8 } });
+    await expect(hostTitle).toHaveCount(0);
+    await hostButton.click();
+    await expect(page.getByRole('dialog').getByRole('heading', { name: 'Choose session host' })).toBeVisible();
+    await page.keyboard.press('Escape');
+    await expect(hostTitle).toHaveCount(0);
+    await hostButton.click();
     await page.getByRole('radio', { name: 'Atlas', exact: true }).click();
     await page.getByRole('button', { name: 'New session', exact: true }).last().click();
     await expect(page.getByTestId('agent-rail-account-Atlas').getByTestId('selected-agent-marker')).toBeVisible();

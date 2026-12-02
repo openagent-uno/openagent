@@ -108,11 +108,19 @@ export function SessionHandoffProvider({ children }: { children: ReactNode }) {
   return (
     <HandoffContext.Provider value={open}>
       {children}
-      <Modal visible={handoff !== null} transparent animationType="fade" onRequestClose={close}>
+      <Modal visible={handoff !== null} transparent animationType={Platform.OS === 'web' ? 'none' : 'fade'} onRequestClose={close}>
         <View style={styles.overlay}>
-          <Pressable style={StyleSheet.absoluteFill} onPress={close} accessibilityLabel={isHandoff ? 'Close handoff' : 'Close session hosts'} />
+          <Pressable style={StyleSheet.absoluteFill} onPress={close} disabled={busy}
+            accessible={false} testID="session-destination-backdrop" />
           <View style={styles.dialog} accessibilityViewIsModal>
-            <Text style={styles.title} accessibilityRole="header">{dialogTitle}</Text>
+            <View style={styles.header}>
+              <Text style={styles.title} accessibilityRole="header">{dialogTitle}</Text>
+              <Pressable accessibilityRole="button" accessibilityLabel={isHandoff ? 'Close handoff' : 'Close session hosts'}
+                disabled={busy} onPress={close} style={[styles.close, busy && styles.closeDisabled]}
+                {...(Platform.OS === 'web' ? { className: 'oa-side-row' } as any : {})}>
+                <Feather name="x" size={16} color={colors.textSecondary} />
+              </Pressable>
+            </View>
             <Text style={styles.copy}>{isHandoff
               ? 'Review the recent excerpts and choose a destination. They open as an unsent draft.'
               : 'The selected agent runs the new session on its host.'}</Text>
@@ -153,7 +161,10 @@ export function SessionHandoffProvider({ children }: { children: ReactNode }) {
 const styles = StyleSheet.create({
   overlay: { flex: 1, justifyContent: 'center', alignItems: 'center', padding: 18, backgroundColor: 'rgba(2, 4, 10, 0.53)' },
   dialog: { width: 540, maxWidth: '100%', maxHeight: '94%', minHeight: 0, borderRadius: radius.xl, borderWidth: 1, borderColor: colors.border, padding: 20, gap: 12, backgroundColor: colors.bg },
-  title: { color: colors.text, fontSize: 17, fontWeight: '700' },
+  header: { flexDirection: 'row', alignItems: 'center', gap: 8 },
+  title: { flex: 1, color: colors.text, fontSize: 17, fontWeight: '700' },
+  close: { width: 32, height: 32, alignItems: 'center', justifyContent: 'center', borderRadius: radius.md },
+  closeDisabled: { opacity: 0.4 },
   copy: { color: colors.textSecondary, fontSize: 13, lineHeight: 18, flexShrink: 1 },
   destinations: { maxHeight: 132, flexGrow: 0 },
   destination: { flexDirection: 'row', alignItems: 'center', gap: 9, paddingHorizontal: 10, minHeight: 36, borderRadius: radius.sm },

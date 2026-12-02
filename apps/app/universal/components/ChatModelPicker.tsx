@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useMemo, useState } from 'react';
 import { Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, View, useWindowDimensions } from 'react-native';
 import Feather from '@expo/vector-icons/Feather';
 import { modelAxisPresets, modelConnectionOptions, modelVariants, pickerModelSections, vendorLabel, type ChatModelOption, type ModelAxis } from '../../common/chat-model-options';
@@ -29,15 +29,6 @@ export default function ChatModelPicker({ options, activeId, disabled, onSelect,
   const visibleModel = (active?.vendor === vendor ? active : undefined) ?? sections[0]?.rows[0];
   const isPreview = visibleModel !== undefined && visibleModel.id !== activeId;
   const accounts = visibleModel ? modelConnectionOptions(visibleModel, options) : [];
-
-  useEffect(() => {
-    if (Platform.OS !== 'web') return;
-    const stop = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') { event.preventDefault(); onClose(); }
-    };
-    window.addEventListener('keydown', stop);
-    return () => window.removeEventListener('keydown', stop);
-  }, [onClose]);
 
   const renderAxis = (axis: ModelAxis) => {
     if (!visibleModel) return null;
