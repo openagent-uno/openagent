@@ -61,6 +61,8 @@ const PopupMenu = forwardRef<PopupMenuHandle, {
    *  precedence over ``items``. */
   children?: (close: () => void) => ReactNode;
   triggerIcon?: IconName;
+  triggerText?: string;
+  disabled?: boolean;
   triggerSize?: number;
   triggerColor?: string;
   triggerStyle?: StyleProp<ViewStyle>;
@@ -79,6 +81,8 @@ const PopupMenu = forwardRef<PopupMenuHandle, {
   items,
   children,
   triggerIcon = 'more-horizontal',
+  triggerText,
+  disabled,
   triggerSize = 18,
   triggerColor = colors.textSecondary,
   triggerStyle,
@@ -132,15 +136,18 @@ const PopupMenu = forwardRef<PopupMenuHandle, {
       <Pressable
         ref={triggerRef as any}
         onPress={(e) => { if (stopPropagation) (e as any)?.stopPropagation?.(); open(); }}
-        hitSlop={8}
-        style={triggerStyle}
+        disabled={disabled}
+        hitSlop={triggerText === undefined ? 8 : undefined}
+        style={[triggerText !== undefined && styles.textTrigger, triggerStyle]}
         accessibilityRole="button"
+        accessibilityState={{ expanded: !!anchor, disabled }}
         accessibilityLabel={accessibilityLabel}
         // @ts-ignore web hover
         {...(Platform.OS === 'web'
           ? { className: triggerClassName || 'oa-side-row' }
           : {})}
       >
+        {triggerText !== undefined && <Text style={styles.triggerText} numberOfLines={1}>{triggerText}</Text>}
         <Feather name={triggerIcon} size={triggerSize} color={triggerColor} />
       </Pressable>
 
@@ -195,6 +202,8 @@ const glassStyle: any = {
 
 const styles = StyleSheet.create({
   scrim: { ...StyleSheet.absoluteFillObject },
+  textTrigger: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8, minWidth: 0 },
+  triggerText: { flexShrink: 1, color: colors.text, fontSize: 12, fontWeight: '600' },
   menu: {
     borderRadius: radius.md,
     borderWidth: 1,

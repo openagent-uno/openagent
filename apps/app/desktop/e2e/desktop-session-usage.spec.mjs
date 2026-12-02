@@ -46,6 +46,10 @@ class UsageGateway extends DeterministicGateway {
       }));
       models.push({ ...models[1], id: 3, model: 'text-high', runtime_id: 'second:text-high', metadata: { ...models[1].metadata, base_model: 'text', reasoning_effort: 'high' } });
       models.push({ ...models[1], id: 4, model: 'text-priority', runtime_id: 'second:text-priority', metadata: { ...models[1].metadata, base_model: 'text', service_tier: 'priority' } });
+      for (const [index, id] of ['claude-opus-4-8', 'claude-opus-5', 'claude-sonnet-5'].entries()) {
+        models.push({ ...models[0], id: 8 + index, model: id, runtime_id: `first:${id}`,
+          display_name: '', metadata: { vendor: 'anthropic' }, is_classifier: false });
+      }
       return json({ models });
     }
     if (path === '/api/sessions/e2e-session/model') {
@@ -125,13 +129,17 @@ test('shows context and quota, switches the session account, and stages a review
     await anthropicTab.click();
     await expect(anthropicTab).toHaveAttribute('aria-selected', 'true');
     await expect(picker.getByRole('button', { name: 'Text model, first account' })).toBeVisible();
+    await expect(picker.getByRole('heading', { name: 'Opus', exact: true })).toBeVisible();
+    expect(await picker.getByRole('button', { name: /^Claude Opus/ }).allTextContents()).toEqual(['Claude Opus 5', 'Claude Opus 4.8']);
     await expect(picker.getByRole('button', { name: 'Text model, second account' })).toHaveCount(0);
     await openaiTab.click();
     await picker.getByRole('textbox', { name: 'Search models' }).fill('second account');
     await expect(picker.getByRole('button', { name: 'Text model, second account' })).toBeVisible();
-    await picker.getByRole('button', { name: 'Speed Priority' }).click();
+    await picker.getByRole('button', { name: 'Speed Default, menu' }).click();
+    await page.getByRole('button', { name: 'Speed Priority', exact: true }).click();
     await expect.poll(() => atlas.pin).toBe('second:text-priority');
-    await picker.getByRole('button', { name: 'Speed Standard' }).click();
+    await picker.getByRole('button', { name: 'Speed Priority, menu' }).click();
+    await page.getByRole('button', { name: 'Speed Default', exact: true }).click();
     await expect.poll(() => atlas.pin).toBe('second:text');
     await picker.getByRole('button', { name: 'Effort High' }).click();
     await expect.poll(() => atlas.pin).toBe('second:text-high');
