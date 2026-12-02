@@ -212,5 +212,6 @@ jobs:
           path: |
             apps/app/desktop/release/*.exe
             apps/app/desktop/release/*.yml
+            apps/app/desktop/test-results/
           if-no-files-found: ignore
           retention-days: 3

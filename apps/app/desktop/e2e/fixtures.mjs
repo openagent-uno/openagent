@@ -271,7 +271,10 @@ export class DeterministicGateway {
       closeWebSocketServer(this.capabilityServer),
     ]);
     if (this.server) {
-      await new Promise((resolvePromise) => this.server.close(() => resolvePromise()));
+      await new Promise((resolvePromise) => {
+        this.server.close(() => resolvePromise());
+        this.server.closeAllConnections();
+      });
       this.server = null;
     }
   }

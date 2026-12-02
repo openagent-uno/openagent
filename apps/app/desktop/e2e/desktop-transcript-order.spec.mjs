@@ -48,6 +48,7 @@ for (const [index, toolCount] of [2, 5, 190, 4, 0, 9, 4, 6, 8].entries()) {
 
 class TranscriptGateway extends DeterministicGateway {
   messagePages = [];
+  latestRequests = 0;
   failBefore = false;
   failLatest = false;
   transcriptRows = messages;
@@ -72,9 +73,13 @@ class TranscriptGateway extends DeterministicGateway {
     });
     if (pathname === '/api/collaboration') return this.sharedDelivery ? json({ version: 1 })
       : json({ error: 'Legacy live transport fixture' }, 404);
+    if (pathname === `/api/sessions/${sessionId}/turns`) return json({ error: 'No turn index in fixture' }, 404);
     if (pathname !== `/api/sessions/${sessionId}/messages`) return super.handleHttp(request, response);
     const around = searchParams.get('around');
-    if (!around && this.pausedRequest === 'latest page') await this.resume.promise;
+    if (!around) {
+      this.latestRequests++;
+      if (this.pausedRequest === 'latest page') await this.resume.promise;
+    }
     const interleaved = searchParams.get('timeline') === 'interleaved';
     const anchor = this.transcriptRows.findIndex(row => row.id === around);
     const lower = Math.max(0, anchor < 0 ? this.transcriptRows.length - Number(searchParams.get('limit') || 60)
@@ -248,15 +253,21 @@ test('checks uncertain delivery by exact receipt and forgets dismissed input on 
   const prompt = 'Check my existing receipt';
   const row = page.getByTestId('oa-user-message').filter({ hasText: prompt });
   const posts = [], reads = [];
+  const releaseFirstCheck = Promise.withResolvers();
+  let holdFirstCheck = false;
   let matching = false;
   try {
     await page.route('**/api/collaboration/turns', route => {
       posts.push(route.request().postDataJSON());
       return route.fulfill({ status: 504, json: { error: 'Response lost' } });
     });
-    await page.route('**/api/runtime/runs/*', route => {
+    await page.route('**/api/runtime/runs/*', async route => {
       const requestId = new URL(route.request().url()).pathname.split('/').at(-1);
       reads.push([route.request().method(), requestId]);
+      if (holdFirstCheck) {
+        holdFirstCheck = false;
+        await releaseFirstCheck.promise;
+      }
       return route.fulfill({ json: { run_id: requestId, session_id: matching ? sessionId : 'other-chat',
         status: 'success', output: 'Received' } });
     });
@@ -270,7 +281,11 @@ test('checks uncertain delivery by exact receipt and forgets dismissed input on 
     await page.reload();
     const check = row.getByRole('button', { name: 'Check delivery' });
     await expect(check).toBeVisible();
-    await check.click();
+    holdFirstCheck = true;
+    await check.click({ timeout: 15_000 });
+    await expect.poll(() => reads).toEqual([['GET', id], ['GET', id]]);
+    await expect(row.getByText('Checking delivery…', { exact: true })).toBeVisible();
+    releaseFirstCheck.resolve();
     await expect(check).toBeVisible();
     matching = true;
     gateway.transcriptRows = [...messages, { id: 'canonical-uncertain', ordinal: messages.length + 1, session_id: sessionId,
@@ -291,7 +306,10 @@ test('checks uncertain delivery by exact receipt and forgets dismissed input on 
     await page.reload();
     await expect(row).toHaveCount(1);
     await expect(refused).toHaveCount(0);
-  } finally { await gateway.close(); }
+  } finally {
+    releaseFirstCheck.resolve();
+    await gateway.close();
+  }
 });
 
 test('keeps a failed or pending attachment with its original chat draft', async ({ page }) => {
@@ -390,16 +408,21 @@ for (const pausedRequest of ['latest page', 'discovery']) {
       await expect(result).toBeInViewport();
       await expect(latest).toHaveCount(0);
       await expect(jump).toBeVisible();
-      const tailReceived = page.waitForResponse(response => {
-        const url = new URL(response.url());
-        return url.pathname === `/api/sessions/${sessionId}/messages` && !url.searchParams.has('around');
-      });
+      const rail = page.getByTestId('oa-turn-rail');
+      if (pausedRequest === 'latest page') {
+        await expect.poll(() => gateway.latestRequests).toBeGreaterThan(0);
+        await expect(rail).toHaveCount(0);
+      }
       gateway.resume.resolve();
-      await (await tailReceived).finished();
-      await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+      await expect.poll(() => gateway.messagePages.some(
+        page => !page.around && !page.failed && page.rows.at(-1)?.id === 'answer-8',
+      )).toBe(true);
+      // With no turn index, the rail reads the merged transcript. The anchor
+      // page contains only tools, so these prompts prove the tail was applied.
+      await expect(rail).toHaveAttribute('aria-label', 'Conversation turns, 6 prompts');
       await expect(result).toBeInViewport();
       await expect(latest).toHaveCount(0);
-      await jump.click();
+      await jump.click({ timeout: 15_000 });
       await expect(latest).toBeInViewport();
       await expect(result).toHaveCount(0);
       expect(errors).toEqual([]);
