@@ -1,6 +1,7 @@
 # OpenAgent documentation
 
 - [Server and CLI 1.1.9 and shared management for verified members](releases/v1.1.9.md).
+- [App 1.1.1 and shared agent settings](releases/app-v1.1.1.md).
 - [App 1.1.0 and the stable desktop update channel](releases/app-v1.1.0.md).
 
 - [App beta 77 and retrying a rejected chat message](releases/app-v1.1.0-beta.77.md).
