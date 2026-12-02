@@ -2,7 +2,8 @@
 
 The stable desktop app is built for Apple Silicon and Intel macOS, x64 and
 ARM64 Windows, and x64 and ARM64 Linux. This release includes client resource
-list recovery and bounded rendering work for large Vault graphs.
+list recovery, bounded rendering work for large Vault graphs, and session usage
+with an explicit agent handoff.
 
 Canonical beta installations can select **Help → Check for Updates** to install
 1.1.0. After the restart, the App uses the stable channel and checks
