@@ -32,6 +32,7 @@ from openagent_core.core.execution_policy import (
 )
 from openagent_core.core.logging import elog
 from openagent_core.memory.schedule import decorate_scheduled_task, epoch_to_iso
+from openagent_server.management_access import MEMBER_AUTOMATION
 
 
 def _resolve_scheduler(request):
@@ -74,6 +75,18 @@ def _resolve_read_db(request):
 
 def _is_builtin(row: dict | None) -> bool:
     return bool(row and row.get("name") in BUILTIN_TASK_NAMES)
+
+
+async def _can_access_task(request, db, row, *, permission="view"):
+    if request.get(MEMBER_AUTOMATION) and _is_builtin(row):
+        return False
+    target = row.get("target_session_id")
+    if not target:
+        return True
+    from .sessions import _authorized_session
+
+    _, _, _, problem = await _authorized_session(request, db, target, permission=permission)
+    return problem is None
 
 
 async def _reject_if_builtin(scheduler, task_id: str):
@@ -146,11 +159,9 @@ async def handle_list(request):
     # READ only; mutations still 403 via ``_reject_if_builtin``.
     include_builtin = request.query.get("include_builtin", "").lower() in ("1", "true", "yes")
     rows = await db.get_tasks(enabled_only=enabled_only)
-    from openagent_server.management_access import MEMBER_OVERVIEW, member_overview
-    if request.get(MEMBER_OVERVIEW):
-        return web.json_response(member_overview("tasks", (r for r in rows if not _is_builtin(r))))
     if not include_builtin:
         rows = [r for r in rows if not _is_builtin(r)]
+    rows = [r for r in rows if await _can_access_task(request, db, r)]
     # ``?session_id=`` lists the loops that run inside one conversation.
     target = request.query.get("session_id", "").strip()
     if target:
@@ -182,7 +193,7 @@ async def handle_get(request):
 
     task_id = request.match_info["id"]
     row = await db.get_task(task_id)
-    if row is None:
+    if row is None or not await _can_access_task(request, db, row):
         return web.json_response({"error": f"Task {task_id!r} not found"}, status=404)
     # Built-ins are READABLE by id — the activity feed's run screen and the
     # run-history title fetch resolve them here — but stay non-editable
@@ -210,7 +221,7 @@ async def handle_runs_list(request):
 
     task_id = request.match_info["id"]
     row = await db.get_task(task_id)
-    if row is None:
+    if row is None or not await _can_access_task(request, db, row):
         return web.json_response({"error": f"Task {task_id!r} not found"}, status=404)
     # A built-in's run history is readable — dream-mode firings are recorded in
     # ``task_runs`` like any scheduled run, and the sidebar feed / run screen
@@ -219,7 +230,12 @@ async def handle_runs_list(request):
     limit = int(request.query.get("limit", 20))
     status = request.query.get("status") or None
     runs = await db.list_task_runs(task_id, limit=limit, status=status)
-    return web.json_response({"runs": [_serialize_run(r) for r in runs]})
+    from openagent_server.automation_management import visible_automation_runs
+
+    visible = await visible_automation_runs(
+        request, db, runs, "scheduled_run", "scheduled_definition", "task_id",
+    )
+    return web.json_response({"runs": [_serialize_run(r) for r in visible]})
 
 
 async def handle_run(request):
@@ -233,6 +249,8 @@ async def handle_run(request):
     existing, reject = await _reject_if_builtin(scheduler, request.match_info["id"])
     if reject is not None:
         return reject
+    if not await _can_access_task(request, scheduler.db, existing, permission="admin"):
+        raise web.HTTPNotFound()
     execution=getattr(scheduler,'execution_service',None)
     if execution is None or not await execution.definition_authorized('task',existing):
         return web.json_response({'error':'automation_authorization_required'},status=403)
@@ -246,9 +264,12 @@ async def handle_run(request):
         timeout=max(0,min(float(body.get('timeout_s',300)),960)) if body.get('wait',True) else 3
     except (ValueError,TypeError) as error:
         raise web.HTTPBadRequest(text=str(error)) from None
+    service = request.app["gateway"].runtime_service
     projection_id=str(uuid5(NAMESPACE_URL,f'task:{existing["id"]}:{request_key}'))
-    automation = request.app["gateway"].runtime_service.automation_runtime
-    task = automation.launch("scheduled_task", existing, request_id=request_key)
+    from openagent_server.automation_management import bind_manual_request
+
+    await bind_manual_request(request, "task", existing, projection_id)
+    task = service.automation_runtime.launch("scheduled_task", existing, request_id=request_key)
     done,_=await asyncio.wait({task},timeout=timeout)
     if done:
         try:
@@ -269,6 +290,12 @@ async def handle_run(request):
     await request.app['gateway'].broadcast_resource('scheduled_task','updated',existing['id'])
     if row is None or not done or row["status"] in {"queued", "starting", "running", "cancelling"}:
         return web.json_response({'run_id':projection_id,'request_id':request_key,'status':'running'},status=202)
+    from openagent_server.automation_management import visible_automation_runs
+
+    if not await visible_automation_runs(
+        request, scheduler.db, (row,), "scheduled_run", "scheduled_definition", "task_id",
+    ):
+        raise web.HTTPNotFound()
     return web.json_response(_serialize_run(row))
 
 
@@ -318,8 +345,10 @@ async def handle_stop(request):
     wait = body.get("wait", True)
     timeout_s = int(body.get("timeout_s", 30))
 
-    flagged = await scheduler.db.flag_task_runs_cancelling(task_id)
     gw = request.app["gateway"]
+    if not await _can_access_task(request, scheduler.db, existing, permission="admin"):
+        raise web.HTTPNotFound()
+    flagged = await scheduler.db.flag_task_runs_cancelling(task_id)
     # Reflect the cancelling state on subscribed clients right away.
     await gw.broadcast_resource("scheduled_task", "updated", task_id)
 
@@ -464,6 +493,8 @@ async def handle_update(request):
         name = (body["name"] or "").strip()
         if not name:
             return web.json_response({"error": "name cannot be empty"}, status=400)
+        if name in BUILTIN_TASK_NAMES:
+            return web.json_response({"error": f"name {name!r} is reserved for a built-in task"}, status=400)
         updates["name"] = name
 
     if "prompt" in body:

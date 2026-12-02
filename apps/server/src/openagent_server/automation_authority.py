@@ -71,6 +71,72 @@ class NativeAutomationAuthority:
                 id TEXT PRIMARY KEY, kind TEXT NOT NULL, definition_id TEXT NOT NULL,
                 digest TEXT NOT NULL, principal_json TEXT NOT NULL, audience_json TEXT NOT NULL,
                 scopes_json TEXT NOT NULL, revoked INTEGER NOT NULL DEFAULT 0)""")
+            await conn.execute("""CREATE TABLE IF NOT EXISTS standalone_manual_automation_grants (
+                run_id TEXT PRIMARY KEY, grant_id TEXT NOT NULL)""")
+            await conn.commit()
+
+    async def bind_manual_run(self, kind, definition, run_id, context, *, shared=False):
+        """Keep a peer request tied to its own approval through a durable handoff."""
+        from openagent_server.management_access import MANAGE_AUTOMATION_DEFINITION
+
+        await require_authorized(
+            self.service.authorizer, context,
+            MANAGE_AUTOMATION_DEFINITION if shared else "automation.manage",
+            ResourceRef("automation", context.tenant_id, kind + "/" + definition["id"]),
+        )
+        async with self._connection() as conn:
+            await conn.execute("BEGIN IMMEDIATE")
+            try:
+                canonical = await self.definition(kind, definition["id"], connection=conn)
+            except LookupError as error:
+                raise PermissionError("The automation no longer exists") from error
+            if definition.get("updated_at") != canonical.get("updated_at"):
+                raise PermissionError("The automation changed before this run was accepted")
+            digest = definition_digest(kind, canonical)
+            grant = await (await conn.execute(
+                "SELECT id FROM standalone_automation_grants "
+                "WHERE kind=? AND definition_id=? AND digest=? AND principal_json=? AND revoked=0",
+                (kind, definition["id"], digest, canonical_json(asdict(context.initiator))),
+            )).fetchone()
+            if grant is None:
+                raise PermissionError("Approve this automation with your own account before running it")
+            await conn.execute(
+                "INSERT OR IGNORE INTO standalone_manual_automation_grants VALUES (?, ?)",
+                (run_id, grant["id"]),
+            )
+            binding = await (await conn.execute(
+                "SELECT grant_id FROM standalone_manual_automation_grants WHERE run_id=?", (run_id,),
+            )).fetchone()
+            if binding["grant_id"] != grant["id"]:
+                raise PermissionError("The run request belongs to a previous approval")
+            await conn.commit()
+
+    async def authorize_run_projection(self, kind, run_id, context):
+        """Keep an occurrence with its original approval and result owner."""
+        from openagent_core.memory.operational.automation import claim_resource
+
+        resource_type = {"task": "scheduled_run", "workflow": "workflow_run", "event": "event_delivery"}[kind]
+        principal = context.initiator
+        owner = f"{principal.kind}:{principal.subject_id}"
+        async with self._connection() as conn:
+            await conn.execute("BEGIN IMMEDIATE")
+            binding = await (await conn.execute(
+                "SELECT grant_id FROM standalone_manual_automation_grants WHERE run_id=?", (run_id,),
+            )).fetchone()
+            if binding is not None and binding["grant_id"] != context.delegation_id:
+                raise PermissionError("Manual automation authorization changed")
+            previous = await (await conn.execute(
+                "SELECT owner_principal_id FROM operational_resource_owners "
+                "WHERE tenant_id=? AND resource_type=? AND resource_id=?",
+                (context.tenant_id, resource_type, run_id),
+            )).fetchone()
+            if previous is not None and previous["owner_principal_id"] != owner:
+                raise PermissionError("Automation result belongs to another principal")
+            if previous is None:
+                await claim_resource(
+                    conn, tenant_id=context.tenant_id, resource_type=resource_type,
+                    resource_id=run_id, owner_principal_id=owner,
+                )
             await conn.commit()
 
     @asynccontextmanager
@@ -133,18 +199,20 @@ class NativeAutomationAuthority:
             {tool.source_id for tool in tools if tool.source_id not in ephemeral}
         )
 
-    async def granted_sources(self, kind, definition):
+    async def granted_sources(self, kind, definition, *, principal=None):
         """Capability sources of the active grant for this exact revision.
 
         ``None`` when the revision has no active grant.
         """
         digest = definition_digest(kind, definition)
+        owner = canonical_json(asdict(principal)) if principal is not None else None
         async with aiosqlite.connect(self.db.db_path) as conn:
             row = await (
                 await conn.execute(
                     "SELECT scopes_json FROM standalone_automation_grants "
-                    "WHERE kind=? AND definition_id=? AND digest=? AND revoked=0",
-                    (kind, definition["id"], digest),
+                    "WHERE kind=? AND definition_id=? AND digest=? AND revoked=0 "
+                    "AND (? IS NULL OR principal_json=?)",
+                    (kind, definition["id"], digest, owner, owner),
                 )
             ).fetchone()
         if row is None:
@@ -155,11 +223,13 @@ class NativeAutomationAuthority:
             if scope.startswith("capability:")
         )
 
-    async def capture(self, kind, definition, context, *, connection=None, sources=None):
+    async def capture(self, kind, definition, context, *, connection=None, sources=None, shared=False):
+        from openagent_server.management_access import MANAGE_AUTOMATION_DEFINITION
+
         await require_authorized(
             self.service.authorizer,
             context,
-            "automation.manage",
+            MANAGE_AUTOMATION_DEFINITION if shared else "automation.manage",
             ResourceRef("automation", context.tenant_id, kind + "/" + definition["id"]),
         )
         if context.deferred or context.authority != context.initiator:
@@ -173,7 +243,7 @@ class NativeAutomationAuthority:
                 "Automation changed while authorization was being captured"
             )
         if not definition.get("enabled", True):
-            await self.revoke(kind, definition["id"], context, connection=connection)
+            await self.revoke(kind, definition["id"], context, connection=connection, shared=shared)
             return None
         grantable = set(await self.grantable_sources(context))
         scopes = set(context.scopes)
@@ -215,11 +285,13 @@ class NativeAutomationAuthority:
                 await conn.commit()
         return identifier
 
-    async def revoke(self, kind, identifier, context, *, connection=None):
+    async def revoke(self, kind, identifier, context, *, connection=None, shared=False):
+        from openagent_server.management_access import MANAGE_AUTOMATION_DEFINITION
+
         await require_authorized(
             self.service.authorizer,
             context,
-            "automation.manage",
+            MANAGE_AUTOMATION_DEFINITION if shared else "automation.manage",
             ResourceRef("automation", context.tenant_id, kind + "/" + identifier),
         )
         async with self._connection(connection) as conn:

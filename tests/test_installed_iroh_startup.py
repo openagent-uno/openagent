@@ -257,6 +257,51 @@ class InstalledIrohStartupTests(unittest.IsolatedAsyncioTestCase):
                         self.assertEqual(response.status,404)
                     async with http.get(urls['alice']+'/api/runtime/runs/bob-run') as response:
                         self.assertIn(response.status,(403,404))
+                    # Exercise the authenticated client routes with two invited peers
+                    # and the real persisted task store. Keep this fixture's schedules
+                    # disabled so the ordinary model/tool tests own every model call.
+                    gateway = server._gateway
+                    gateway._scheduler = gateway.runtime_service.automation_runtime.scheduler
+                    path = '/api/scheduled-tasks'
+                    task = {
+                        'name': 'Shared fixture',
+                        'prompt': 'Prepare the fixture report.',
+                        'cron_expression': '0 9 * * *',
+                        'enabled': False,
+                    }
+                    async with http.post(urls['alice'] + path, json=task) as response:
+                        self.assertEqual(response.status, 201, await response.text())
+                        shared_id = (await response.json())['id']
+                    async with http.patch(urls['bob'] + path + '/' + shared_id,
+                                          json={'name': 'Edited by invited peer'}) as response:
+                        self.assertEqual(response.status, 200, await response.text())
+                    async with http.get(urls['alice'] + path + '/' + shared_id) as response:
+                        self.assertEqual(response.status, 200, await response.text())
+                        self.assertEqual((await response.json())['name'], 'Edited by invited peer')
+                    async with http.post(urls['alice'] + path,
+                                         json={**task, 'name': 'Private loop', 'session_id': 'app-created'}) as response:
+                        self.assertEqual(response.status, 201, await response.text())
+                        private_id = (await response.json())['id']
+                    async with http.get(urls['bob'] + path) as response:
+                        self.assertEqual(response.status, 200, await response.text())
+                        visible = {row['id'] for row in (await response.json())['tasks']}
+                        self.assertIn(shared_id, visible)
+                        self.assertNotIn(private_id, visible)
+                    async with http.patch(urls['bob'] + path + '/' + private_id,
+                                          json={'name': 'Outside private ACL'}) as response:
+                        self.assertEqual(response.status, 404, await response.text())
+                    self.assertEqual((await server.agent.memory_db.get_task(private_id))['name'], 'Private loop')
+
+                    async with http.post(urls['bob'] + path, json={
+                        **task, 'name': 'Member private loop', 'session_id': 'bob-session',
+                    }) as response:
+                        self.assertEqual(response.status, 201, await response.text())
+                        member_private_id = (await response.json())['id']
+                    for method, payload in (('GET', None), ('PATCH', {'name': 'Outside private ACL'})):
+                        async with http.request(method, urls['alice'] + path + '/' + member_private_id,
+                                                json=payload) as response:
+                            self.assertEqual(response.status, 404, await response.text())
+
                     await self.assert_iroh_turn_recovery(http, urls, server)
                     async with http.ws_connect(urls['alice']+'/ws') as socket:
                         await socket.send_json({'type':'app_capability_register','product':'openagent-app','dashboard_tools':1})

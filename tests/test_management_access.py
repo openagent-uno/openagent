@@ -1,4 +1,4 @@
-"""The member view never grants access to definitions or configuration writes."""
+"""Agent members manage shared definitions while private authority stays scoped."""
 
 import json
 from dataclasses import replace
@@ -9,7 +9,8 @@ import pytest
 
 from openagent_core.memory.db import MemoryDB
 from openagent_identity.coordinator.store import CoordinatorStore
-from openagent_server.automation_management import park_retired_observability_tasks
+from openagent_server.automation_authority import NativeAutomationAuthority
+from openagent_server.automation_management import NativeAutomationManagement, park_retired_observability_tasks
 from openagent_server.gateway.api import agent_identity, events, mcps, providers, scheduled_tasks, workflow_tasks
 from openagent_server.catalog_service import NativeCatalogService
 from openagent_server.management_access import ManagementAccess
@@ -21,13 +22,20 @@ from openagent_storage_sqlite import SqliteRuntimeStore
 
 
 class Request(dict):
-    def __init__(self, gateway, handle, path, method="GET", *, kind="device_cert", query=None):
+    def __init__(self, gateway, handle, path, method="GET", *, kind="device_cert", query=None,
+                 body=None, match_info=None):
         cert = SimpleNamespace(network_id="network", handle=handle,
                                device_pubkey_hex=f"device-{handle}", capabilities=())
         super().__init__(device_cert=cert, user_handle=handle, network_id="network",
                          auth_kind=kind, device_auth_epoch=1)
         self.app = {"gateway": gateway}
         self.method, self.path, self.query = method, path, query or {}
+        self.match_info = match_info or {}
+        self.body = body
+        self.can_read_body = body is not None
+
+    async def json(self):
+        return self.body
 
 
 @pytest.fixture
@@ -49,6 +57,9 @@ async def gateway(tmp_path):
     async def load_model_catalog():
         pass
 
+    async def broadcast_resource(*_args):
+        pass
+
     agent = SimpleNamespace(name="Test agent", config={}, memory_db=db, _db=db,
                             load_model_catalog=load_model_catalog)
     config_path = tmp_path / "openagent.yaml"
@@ -56,7 +67,12 @@ async def gateway(tmp_path):
     gw = SimpleNamespace(agent=agent, config_path=config_path, _request_device_still_authorized=still_authorized,
                          _network_state=SimpleNamespace(identity=SimpleNamespace(public_hex="node")))
     runtime = object.__new__(NativeRuntimeService)
-    runtime.runtime = None
+    async def discover(_context):
+        return ()
+
+    runtime.runtime = SimpleNamespace(capabilities=SimpleNamespace(discover=discover))
+    gw._scheduler = SimpleNamespace(db=db)
+    gw.broadcast_resource = broadcast_resource
     runtime.agent, runtime.gateway = agent, gw
     runtime.dashboards = None
     runtime.directory = NativeRuntimeDirectory(gw, agent)
@@ -65,6 +81,9 @@ async def gateway(tmp_path):
     runtime.catalog_management = NativeCatalogService(agent, runtime.authorizer)
     runtime.official_connectors = OfficialConnectors(runtime)
     await runtime.management_access.start()
+    runtime.automations = NativeAutomationAuthority(runtime)
+    await runtime.automations.start()
+    runtime.automation_management = NativeAutomationManagement(runtime)
     gw.runtime_service = runtime
     try:
         yield gw
@@ -78,48 +97,91 @@ async def gateway(tmp_path):
     ("/api/workflows", "workflows", "list_workflows", workflow_tasks.handle_list),
     ("/api/events", "events", "list_events", events.handle_list),
 ])
-async def test_member_automation_lists_allow_only_safe_metadata(gateway, path, key, reader, handler):
+async def test_members_read_shared_automation_definitions(gateway, path, key, reader, handler):
     async def rows(**_kwargs):
         return [{"id": "definition", "name": "Daily report", "enabled": 1,
-                 "prompt": "Private prompt", "secret": "Private hook", "graph": {"private": "data"}}]
+                 "prompt": "Shared report", "secret_enc": "Private webhook material",
+                 "graph": {"nodes": [], "edges": []}}]
 
     setattr(gateway.agent.memory_db, reader, rows)
     response = await bind_runtime_identity(Request(gateway, "bob", path), handler)
-    assert json.loads(response.body) == {
-        key: [], "summaries": [{"id": "definition", "name": "Daily report", "enabled": True}],
-    }
-    for request in (Request(gateway, "bob", path, "POST"), Request(gateway, "bob", path + "/definition"),
-                    Request(gateway, "former", path), Request(gateway, "revoked", path),
+    member = json.loads(response.body)
+    owner = json.loads((await bind_runtime_identity(Request(gateway, "alice", path), handler)).body)
+    assert member == owner
+    assert member[key][0]["id"] == "definition"
+    if key == "events":
+        assert "secret_enc" not in member[key][0]
+    for request in (Request(gateway, "former", path), Request(gateway, "revoked", path),
                     Request(gateway, "bob", path, kind="agent"), Request(gateway, "bob", path, kind="token")):
         with pytest.raises(web.HTTPForbidden):
             await bind_runtime_identity(request, handler)
 
-    async def owner_route(request):
-        assert not request.get("management_member_overview")
-        return web.Response()
 
-    assert (await bind_runtime_identity(Request(gateway, "alice", path), owner_route)).status == 200
+async def test_member_can_edit_an_existing_schedule(gateway):
+    db = gateway.agent.memory_db
+    identifier = await db.add_task(name="Original", prompt="Shared task", cron_expression="0 9 * * *")
+    await db.update_task(identifier, enabled=False)
+    path = f"/api/scheduled-tasks/{identifier}"
+    request = Request(gateway, "bob", path, "PATCH", body={"name": "Edited by a peer"},
+                      match_info={"id": identifier})
+    result = await bind_runtime_identity(request, scheduled_tasks.handle_update)
+    assert result.status == 200
+    assert (await db.get_task(identifier))["name"] == "Edited by a peer"
+    assert not (await db.get_task(identifier))["enabled"]
 
 
-async def test_member_provider_overview_preserves_owner_only_configuration(gateway):
-    # Regression: verified members should see a safe overview, not an admin 403.
-    # Found by /qa on 2026-11-20.
+async def test_manual_request_stays_bound_to_the_requesting_members_approval(gateway):
+    service = gateway.runtime_service
+    db = gateway.agent.memory_db
+    identifier = await db.add_task(name="Shared", prompt="Fixture task", cron_expression="0 9 * * *")
+    definition = await service.automations.definition("task", identifier)
+    owner = await service.context(Request(gateway, "alice", "/api/scheduled-tasks"), "settings")
+    member = await service.context(Request(gateway, "bob", "/api/scheduled-tasks"), "settings")
+    await service.automations.capture("task", definition, owner)
+    with pytest.raises(PermissionError):
+        await service.automations.bind_manual_run("task", definition, "run-one", member, shared=True)
+    await service.automations.capture("task", definition, member, shared=True)
+    with pytest.raises(PermissionError):
+        await service.automations.bind_manual_run("task", definition, "owner-run", owner)
+    await service.automations.bind_manual_run("task", definition, "run-one", member, shared=True)
+    accepted = await service.automations.resolve("task", definition, "request-one", "session")
+    assert accepted.initiator.subject_id == "bob"
+    await service.automations.authorize_run_projection("task", "run-one", accepted)
+    await service.automations.capture("task", definition, owner)
+    changed = await service.automations.resolve("task", definition, "request-one", "session")
+    with pytest.raises(PermissionError):
+        await service.automations.authorize_run_projection("task", "run-one", changed)
+
+
+async def test_members_manage_models_and_basic_provider_settings_without_connection_secrets(gateway):
     db = gateway.agent.memory_db
     identifier = await db.upsert_provider(name="connection", framework="api-based",
         api_key="private-credential", base_url="https://private-endpoint.invalid",
         metadata={"accounts": [{"name": "Private account", "api_key": "pool-secret"}]})
+    provider_path = f"/api/providers/{identifier}"
     response = await bind_runtime_identity(Request(gateway, "bob", "/api/providers"), providers.handle_list)
-    assert json.loads(response.body) == {"providers": [], "summaries": [
-        {"id": identifier, "name": "connection", "enabled": True}]}
+    result = json.loads(response.body)
+    provider = result["providers"][0]
+    assert not result["can_manage_connections"]
+    assert provider["id"] == identifier
+    assert provider["base_url"] is None and provider["metadata"] == {}
+    assert provider["api_key_display"] == "—"
+    rename = Request(gateway, "bob", provider_path, "PUT", body={"label": "Team connection"},
+                     match_info={"id": str(identifier)})
+    renamed = await bind_runtime_identity(rename, providers.handle_update)
+    assert json.loads(renamed.body)["provider"]["label"] == "Team connection"
     for request in (Request(gateway, "bob", "/api/providers", "POST"),
-                    Request(gateway, "bob", f"/api/providers/{identifier}"),
+                    Request(gateway, "bob", provider_path, "PUT", body={"base_url": "https://other.invalid"}),
                     Request(gateway, "former", "/api/providers"),
                     Request(gateway, "revoked", "/api/providers"),
                     Request(gateway, "bob", "/api/providers", kind="agent")):
         with pytest.raises(web.HTTPForbidden):
             await bind_runtime_identity(request, providers.handle_list)
-    owner = await bind_runtime_identity(Request(gateway, "alice", "/api/providers"), providers.handle_list)
-    assert "summaries" not in json.loads(owner.body)
+
+    async def model_operation(_request):
+        return web.Response()
+
+    assert (await bind_runtime_identity(Request(gateway, "bob", "/api/models/1", "PUT"), model_operation)).status == 200
     assert (await db.get_provider(identifier))["api_key"] == "private-credential"
     access = gateway.runtime_service.management_access
     context = await gateway.runtime_service.context(Request(gateway, "alice", "/api/agent/access"), "settings")

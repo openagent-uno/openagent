@@ -23,6 +23,7 @@ if TYPE_CHECKING:
     from aiohttp import web
 
 from openagent_server.gateway.api._common import gateway_db as _db
+from openagent_server.provider_management import MEMBER_PROVIDER
 
 
 def _mask_key(key: str | None) -> str:
@@ -54,10 +55,19 @@ def _shape_metadata(metadata: Any) -> dict[str, Any]:
     return {**metadata, "accounts": shaped}
 
 
-def _shape_provider(row: dict[str, Any]) -> dict[str, Any]:
-    """Public response shape for a provider row — masked api_key."""
+def _shape_provider(row: dict[str, Any], *, member: bool = False) -> dict[str, Any]:
+    """Project connection settings visible to this operator."""
     from openagent_core.administration import public_provider
-    return public_provider({**row, "metadata": row.get("metadata") or {}})
+
+    provider = public_provider({**row, "metadata": row.get("metadata") or {}})
+    if member:
+        budget_group = provider["metadata"].get("budget_group")
+        provider.update(
+            api_key_display="—",
+            base_url=None,
+            metadata={"budget_group": budget_group} if isinstance(budget_group, str) else {},
+        )
+    return provider
 
 
 def _parse_provider_id(request: "web.Request") -> int | None:
@@ -76,12 +86,11 @@ async def handle_list(request: web.Request) -> web.Response:
     if db is None:
         return _web.json_response({"providers": []})
     rows = await db.list_providers()
-    from openagent_server.management_access import MEMBER_OVERVIEW, member_overview
-    if request.get(MEMBER_OVERVIEW):
-        return _web.json_response(member_overview("providers", rows))
-    return _web.json_response(
-        {"providers": [_shape_provider(r) for r in rows]},
-    )
+    member = bool(request.get(MEMBER_PROVIDER))
+    return _web.json_response({
+        "providers": [_shape_provider(row, member=member) for row in rows],
+        "can_manage_connections": not member,
+    })
 
 
 async def handle_get(request: web.Request) -> web.Response:
@@ -95,7 +104,7 @@ async def handle_get(request: web.Request) -> web.Response:
     row = await db.get_provider(pid)
     if row is None:
         return _web.json_response({"error": f"Provider id={pid} not found"}, status=404)
-    return _web.json_response({"provider": _shape_provider(row)})
+    return _web.json_response({"provider": _shape_provider(row, member=bool(request.get(MEMBER_PROVIDER)))})
 
 
 async def handle_create(request: web.Request) -> web.Response:
@@ -189,10 +198,14 @@ async def handle_update(request: web.Request) -> web.Response:
             # A new endpoint, key or account (a sign-in) can change what the
             # provider declares about its models.
             await admin.refresh_capabilities(context, pid)
+    except PermissionError:
+        raise _web.HTTPForbidden(text="Model administration is not authorized") from None
     except ValueError as e:
         return _web.json_response({"error": str(e)}, status=400)
     row = await db.get_provider(pid)
-    return _web.json_response({"ok": True, "provider": _shape_provider(row)})
+    return _web.json_response({
+        "ok": True, "provider": _shape_provider(row, member=bool(request.get(MEMBER_PROVIDER))),
+    })
 
 
 async def handle_refresh_capabilities(request: web.Request) -> web.Response:

@@ -5,7 +5,37 @@ from openagent_identity.coordinator.store import CoordinatorStore
 
 
 AUTOMATION_COLLECTIONS = frozenset({"/api/scheduled-tasks", "/api/workflows", "/api/events"})
-MEMBER_OVERVIEW = "management_member_overview"
+MEMBER_AUTOMATION = "management_member_automation"
+MANAGE_AUTOMATION_DEFINITION = "automation.definition.manage"
+
+
+def is_shared_automation_request(method, path):
+    """Shared definition controls do not authorize another person's run or device."""
+    if path in AUTOMATION_COLLECTIONS:
+        return method in {"GET", "POST"}
+    parent, _, tail = path.rpartition("/")
+    if parent in AUTOMATION_COLLECTIONS and tail:
+        return method in {"GET", "PATCH", "DELETE"}
+    if parent.startswith("/api/automations/") and tail == "authorization":
+        parts = parent.split("/")
+        return (
+            len(parts) == 5 and parts[3] in {"scheduled_task", "workflow", "event"}
+            and bool(parts[4]) and method in {"GET", "POST"}
+        )
+    collection = parent.rpartition("/")[0]
+    if collection in {"/api/scheduled-tasks", "/api/workflows"}:
+        return (method, tail) in {("GET", "runs"), ("POST", "run"), ("POST", "stop")} or (
+            method == "GET" and tail == ("devices" if collection == "/api/scheduled-tasks" else "stats")
+        )
+    if collection == "/api/events":
+        return (method, tail) in {("POST", "trigger"), ("GET", "deliveries")}
+    if parent in {"/api/workflow-runs", "/api/event-deliveries"}:
+        return method == "GET" and bool(tail)
+    return (
+        method in {"PUT", "DELETE"} and tail == "current"
+        and parent.endswith("/devices")
+        and parent.removesuffix("/devices").rpartition("/")[0] == "/api/scheduled-tasks"
+    )
 
 
 def member_overview(key, rows):
@@ -32,7 +62,8 @@ class ManagementAccess:
 
     async def verified_member(self, context):
         principal = context.initiator
-        if (principal.kind != "user" or context.author != principal
+        if (context.agent_id != self.runtime.agent.name
+                or principal.kind != "user" or context.author != principal
                 or context.authority != principal or context.audience != (principal,)
                 or context.deferred or context.delegation_id or context.parent_run_id):
             return False

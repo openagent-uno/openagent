@@ -348,7 +348,19 @@ class AutomationManagementTests(unittest.IsolatedAsyncioTestCase):
             ]}, self.context,
         )
         unapproved = await self.db.add_task("Unapproved", "0 9 * * *", "Fixture")
-        app = web.Application()
+        @web.middleware
+        async def trusted_ingress(request, handler):
+            request["auth_kind"] = "device_cert"
+            request["device_cert"] = SimpleNamespace(
+                network_id="network", handle="alice", device_pubkey_hex="fixture-device",
+            )
+            return await handler(request)
+
+        async def context(_request, _session_id):
+            return self.context
+
+        self.service.context = context
+        app = web.Application(middlewares=[trusted_ingress])
         gateway = SimpleNamespace(
             _scheduler=automation.scheduler, runtime_service=self.service, broadcast_resource=noop,
         )

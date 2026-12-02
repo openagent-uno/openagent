@@ -1,10 +1,22 @@
 """Certificate-authorized standalone adapter for public model administration."""
 
 import os
+import re
 
 from aiohttp import web
 from openagent_core.administration import ManagementContext, ProviderModelAdmin
 from openagent_core.contracts import PrincipalRef
+
+
+MEMBER_PROVIDER = "management_member_provider"
+_PROVIDER = re.compile(r"/api/providers/[0-9]+")
+_MEMBER_UPDATE_FIELDS = frozenset({"label", "enabled"})
+
+
+def _member_provider_action(action, request):
+    if action == "provider.read":
+        return request.path in {"/api/providers", "/api/providers/contract"} or _PROVIDER.fullmatch(request.path)
+    return action == "provider.write" and request.method == "PUT" and _PROVIDER.fullmatch(request.path)
 
 
 class NativeAdminAuthorizer:
@@ -35,12 +47,32 @@ class NativeAdminAuthorizer:
             return False
         if self.principal.subject_id == await self.service.directory.owner_handle():
             return True
-        if not (self.usage_only and action == "provider.read"
-                and self.request.method == "GET" and self.request.path == "/api/accounts"):
+        if self.usage_only:
+            if action != "provider.read" or self.request.method != "GET" or self.request.path != "/api/accounts":
+                return False
+            environment = getattr(self.service.agent, "product_environment", os.environ)
+            readers = {
+                handle.strip()
+                for handle in environment.get("OPENAGENT_ACCOUNT_USAGE_READERS", "").split(",")
+            }
+            return self.principal.subject_id in readers
+        if action != "model.write" and not _member_provider_action(action, self.request):
             return False
-        environment = getattr(self.service.agent, "product_environment", os.environ)
-        readers = {handle.strip() for handle in environment.get("OPENAGENT_ACCOUNT_USAGE_READERS", "").split(",")}
-        return self.principal.subject_id in readers
+        execution = await self.service.context(self.request, "__model_management__")
+        if not await self.service.management_access.can_browse(execution):
+            return False
+        if action == "provider.write":
+            try:
+                fields = await self.request.json()
+            except (TypeError, ValueError):
+                raise web.HTTPBadRequest(text="A provider update object is required") from None
+            if not isinstance(fields, dict):
+                raise web.HTTPBadRequest(text="A provider update object is required")
+            if set(fields) - _MEMBER_UPDATE_FIELDS:
+                return False
+        if action.startswith("provider."):
+            self.request[MEMBER_PROVIDER] = True
+        return True
 
 
 async def for_request(request, *, usage_only=False):
@@ -67,15 +99,8 @@ async def for_request(request, *, usage_only=False):
 async def authorize_request(request):
     admin, context = await for_request(request)
     domain = "provider" if request.path.startswith("/api/providers") else "model"
-    action = domain + (".read" if request.method == "GET" else ".write")
+    action = domain + (".read" if request.method in {"GET", "HEAD"} else ".write")
     try:
         await admin.authorize(context, action)
     except PermissionError:
-        if request.method == "GET" and request.path == "/api/providers":
-            from openagent_server.management_access import MEMBER_OVERVIEW
-            service = request.app["gateway"].runtime_service
-            execution = await service.context(request, "__provider_overview__")
-            if await service.management_access.can_browse(execution):
-                request[MEMBER_OVERVIEW] = True
-                return
         raise web.HTTPForbidden(text="Model administration is not authorized") from None

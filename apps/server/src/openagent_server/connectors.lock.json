@@ -1,10 +1,10 @@
 {
   "format": 1,
-  "version": "0.1.15",
+  "version": "0.1.16",
   "source_repository": "openagent-uno/openagent-tools",
-  "source_ref": "connectors-v0.1.15",
-  "source_commit": "64353c05b5d591f0c76880da7a8ff061942fc6fa",
-  "manifest_sha256": "641b773bd208a754509d8656d919097bcf2e294ee5a43ba16dda53fc5733ad0e",
+  "source_ref": "connectors-v0.1.16",
+  "source_commit": "46848457f0b1c9c5283c641eda164f4ec7c70182",
+  "manifest_sha256": "b2a8cd7f241decf22a3d46abeff2edb2b37e940a2490eae2d7b9a3b567365462",
   "assets": {
     "catalog.json": {
       "sha256": "a472755363bb8e2ec71402126a45e0bd87f489e799d923af964acc0999a29b99",
@@ -14,53 +14,53 @@
       "sha256": "0090cb24816dc4ebb507c3bd5cb6210bd7f65959f7be936880183d199260f178",
       "bytes": 15837
     },
-    "openagent-connectors-0.1.15-darwin-arm64.tar.gz": {
-      "sha256": "156d3e7bde4ed38b621b04f44c7342884c87ec3dc332084ec7ccbda291af9a6c",
-      "bytes": 8044845
+    "openagent-connectors-0.1.16-darwin-arm64.tar.gz": {
+      "sha256": "8884c81f06bb72cda9a8ba56ce20760b4ae92b99eef94e182793343965aa987c",
+      "bytes": 8084046
     },
-    "openagent-connectors-0.1.15-darwin-x64.tar.gz": {
-      "sha256": "ba83978c7fb335b1428c60ecbcd78e0bf743aab87241604b2110418ee2757e44",
-      "bytes": 8704384
+    "openagent-connectors-0.1.16-darwin-x64.tar.gz": {
+      "sha256": "d681bd574c89ab79b435054b1c8d26e5fde780c2d75f72716c09d8546751eabf",
+      "bytes": 8744438
     },
-    "openagent-connectors-0.1.15-linux-arm64.tar.gz": {
-      "sha256": "77560ffda1d758c7f193b3dc95fce619bbead603b0a0d5e2e39337b798a673c7",
-      "bytes": 7746388
+    "openagent-connectors-0.1.16-linux-arm64.tar.gz": {
+      "sha256": "74d2c63ab50512bd6442c298e48bec336370ef703474e0903f994eee58c6e275",
+      "bytes": 7782981
     },
-    "openagent-connectors-0.1.15-linux-x64.tar.gz": {
-      "sha256": "1ba1d9a0880841ff3a234239323b0e4ccba39abb3958199e47c2458667a0be20",
-      "bytes": 8576166
+    "openagent-connectors-0.1.16-linux-x64.tar.gz": {
+      "sha256": "561488047c3c6acff3baf477f4fe8e88c369393ba89090283043cfd4a6f116e0",
+      "bytes": 8617972
     },
-    "openagent-connectors-0.1.15-win32-arm64.tar.gz": {
-      "sha256": "d4de4f6a3c2edc87e471d7f8c68600124c56db1912ee233fc48bd201444cd7f4",
-      "bytes": 7836605
+    "openagent-connectors-0.1.16-win32-arm64.tar.gz": {
+      "sha256": "fed00ada4c8779a4864db5e8411e1c5c618e140bd5055a6ee72ee897c8c4cf16",
+      "bytes": 7869863
     },
-    "openagent-connectors-0.1.15-win32-x64.tar.gz": {
-      "sha256": "a773ba61f49bcafa4b4814b49fe22ec95f1f7102db013f5a21ee78d34c05ff53",
-      "bytes": 8763055
+    "openagent-connectors-0.1.16-win32-x64.tar.gz": {
+      "sha256": "22ca5fd94d99c2cec540e5c7d3896f76b65fdc05af36b2160c2ea0b5267e5b15",
+      "bytes": 8800397
     },
-    "openagent_connectors-0.1.15-py3-none-any.whl": {
-      "sha256": "8f97d588289f042e33310a857cbeef1c593103e97c002a661cb4dffae21573e3",
-      "bytes": 35013
+    "openagent_connectors-0.1.16-py3-none-any.whl": {
+      "sha256": "4f16f9b58b7bdcb62d48cb4f4b7706d930d40f8a01b6f888bbd67fb34441bf70",
+      "bytes": 35016
     }
   },
   "platforms": {
     "darwin-arm64": {
-      "manifest_sha256": "7210659d53dbc59f59c851331f86ca31dd7b2e6a865163954b12295140d66c26"
+      "manifest_sha256": "c854dde496933a8559209c61c0e7a0d2228edb5ef4f01c79a9b707a19714fb56"
     },
     "darwin-x64": {
-      "manifest_sha256": "8b483c07e8d28624f023c4ab749648f86a06c8fcc667fd2d4500b11dbc6d7a83"
+      "manifest_sha256": "365f4229d15e0fa7342385ab0b6266967e95f13336c618f5484b7fe75a8be69e"
     },
     "linux-arm64": {
-      "manifest_sha256": "58ae3fe82348a4c72a9e4e3e5fca4adba30150e3d7aa60edd487e8ff8859cfdf"
+      "manifest_sha256": "c56c62063ea219f86ab8d78bc6b30e5de7a09a80d02429b44129199a9b50a5ee"
     },
     "linux-x64": {
-      "manifest_sha256": "5c5e2a4f6d600912c6fa56a1563af9c4756d64e8f2b80353de6413d43ef3b6ec"
+      "manifest_sha256": "25a341b6fe112afb9bd990e9299b65ccf8412d52a19d2b2ddfa71b639978bba3"
     },
     "win32-arm64": {
-      "manifest_sha256": "f651d961ef97fec0cef341fcb59a49d2c4cfde38c443072756f5cfb86c2699d6"
+      "manifest_sha256": "973473240fe7d10a80fd669196d5bf3b26ad0ecd3e0b285ed9481a869a7a3e2e"
     },
     "win32-x64": {
-      "manifest_sha256": "bb7af5ca900216672d7c7c0158cc43daca90bc9835014192d9e621e556865a6f"
+      "manifest_sha256": "3de8cf89e5bcb7a06ee26e684667c1da61a9d60b537fe717feea1d8c67b7c65c"
     }
   }
 }

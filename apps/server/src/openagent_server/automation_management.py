@@ -9,6 +9,7 @@ from openagent_core.contracts import ResourceRef, require_authorized
 from openagent_core.core.logging import elog
 from openagent_core.runtime import current_execution_context, execution_scope
 from openagent_server.automation_authority import definition_digest
+from openagent_server.management_access import MANAGE_AUTOMATION_DEFINITION, MEMBER_AUTOMATION
 
 _MUTATIONS = {
     "scheduled_task": frozenset(
@@ -76,13 +77,36 @@ class NativeAutomationManagement:
         cursor = await connection.execute(f"SELECT * FROM {_TABLE[kind]}")
         return {row["id"]: dict(row) for row in await cursor.fetchall()}
 
-    async def mutate(self, kind, operation, context):
+    async def _check_definition_session(self, kind, definition, context, *, shared=False):
+        if kind != "scheduled_task":
+            return
+        from openagent_core.core.builtin_tasks import BUILTIN_TASK_NAMES
+
+        if shared and definition.get("name") in BUILTIN_TASK_NAMES:
+            raise LookupError("Automation not found")
+        target = definition.get("target_session_id")
+        if target and not await self.service.authorizer.authorize(
+            context, "session.admin",
+            ResourceRef("session", context.tenant_id, target),
+        ):
+            raise LookupError("Automation not found")
+
+    async def _check_shared_definition(self, kind, definition, context):
+        await self._check_definition_session(kind, definition, context, shared=True)
+        if kind == "event" and definition.get("enabled"):
+            target_kind = {"scheduled_task": "task", "workflow": "workflow"}.get(definition["action_kind"])
+            if target_kind and await self.service._active_grant_owner(
+                target_kind, definition["action_ref"],
+            ) != context.initiator:
+                raise PermissionError("Approve the target automation with your own account")
+
+    async def mutate(self, kind, operation, context, *, shared=False):
         if kind not in _KIND:
             raise ValueError("Unknown automation kind")
         await require_authorized(
             self.service.authorizer,
             context,
-            "automation.manage",
+            MANAGE_AUTOMATION_DEFINITION if shared else "automation.manage",
             ResourceRef("automation", context.tenant_id, kind),
         )
         if (
@@ -101,17 +125,25 @@ class NativeAutomationManagement:
             async with self.repository.transaction() as connection:
                 before = await self._definitions(connection, kind)
                 result = await operation(self.repository.definition_store(connection))
-                await self._capture_changes(connection, kind, before, context)
+                await self._capture_changes(connection, kind, before, context, shared=shared)
                 return result
 
-    async def _capture_changes(self, connection, kind, before, context):
+    async def _capture_changes(self, connection, kind, before, context, *, shared=False):
         after = await self._definitions(connection, kind)
         for identifier in before.keys() - after.keys():
+            await self._check_definition_session(kind, before[identifier], context, shared=shared)
             await self.service.automations.revoke(
-                _KIND[kind], identifier, context, connection=connection
+                _KIND[kind], identifier, context, connection=connection, shared=shared,
             )
         for identifier, definition in after.items():
             old = before.get(identifier)
+            if old != definition:
+                if old is not None:
+                    await self._check_definition_session(kind, old, context, shared=shared)
+                if shared:
+                    await self._check_shared_definition(kind, definition, context)
+                else:
+                    await self._check_definition_session(kind, definition, context)
             if (
                 old is None
                 or definition_digest(_KIND[kind], old)
@@ -119,7 +151,7 @@ class NativeAutomationManagement:
                 or old.get("enabled") != definition.get("enabled")
             ):
                 await self.service.automations.capture(
-                    _KIND[kind], definition, context, connection=connection
+                    _KIND[kind], definition, context, connection=connection, shared=shared,
                 )
 
     async def call(self, kind, name, arguments, context):
@@ -175,7 +207,7 @@ class NativeAutomationManagement:
                     admitted = await self.service.automations.resolve(
                         _KIND[kind], definition, "manual-admission", context.session_id
                     )
-                    if delegated_execution and (
+                    if (
                         admitted.authority != context.authority
                         or admitted.initiator != context.initiator
                         or admitted.audience != context.audience
@@ -197,19 +229,20 @@ class NativeAutomationManagement:
                 await self._capture_changes(connection, kind, before, context)
                 return result
 
-    async def review_authorization(self, kind, identifier, context):
+    async def review_authorization(self, kind, identifier, context, *, shared=False):
         """Return one exact reviewable revision without granting it."""
         if kind not in _KIND:
             raise ValueError("Unknown automation kind")
         await require_authorized(
             self.service.authorizer,
             context,
-            "automation.manage",
+            MANAGE_AUTOMATION_DEFINITION if shared else "automation.manage",
             ResourceRef("automation", context.tenant_id, kind),
         )
         definition = await self.service.automations.definition(
             _KIND[kind], identifier,
         )
+        await self._check_definition_session(kind, definition, context, shared=shared)
         # Webhook credentials authenticate callers; they are never part of the
         # review payload or the behavioral digest.
         visible = {
@@ -225,8 +258,10 @@ class NativeAutomationManagement:
         # tools after an upgrade) stay unreachable for scheduled runs until the
         # owner approves again; report the drift so the review can say so.
         granted = await self.service.automations.granted_sources(
-            _KIND[kind], definition,
+            _KIND[kind], definition, principal=context.initiator,
         )
+        if granted is None:
+            authorized = False
         scope = (
             nullcontext()
             if current_execution_context() is not None
@@ -318,7 +353,7 @@ class NativeAutomationManagement:
                     reconciled += 1
         return reconciled
 
-    async def approve_authorization(self, kind, identifier, digest, context, *, sources=None):
+    async def approve_authorization(self, kind, identifier, digest, context, *, sources=None, shared=False):
         """Grant only the enabled definition revision named by ``digest``."""
         if kind not in _KIND:
             raise ValueError("Unknown automation kind")
@@ -327,7 +362,7 @@ class NativeAutomationManagement:
         await require_authorized(
             self.service.authorizer,
             context,
-            "automation.manage",
+            MANAGE_AUTOMATION_DEFINITION if shared else "automation.manage",
             ResourceRef("automation", context.tenant_id, kind),
         )
         if (
@@ -347,6 +382,10 @@ class NativeAutomationManagement:
                 definition = await self.service.automations.definition(
                     _KIND[kind], identifier, connection=connection,
                 )
+                if shared:
+                    await self._check_shared_definition(kind, definition, context)
+                else:
+                    await self._check_definition_session(kind, definition, context)
                 current_digest = definition_digest(_KIND[kind], definition)
                 if current_digest != digest:
                     raise AutomationRevisionChanged(
@@ -357,7 +396,7 @@ class NativeAutomationManagement:
                         "Enable the definition before approving scheduled execution"
                     )
                 grant = await self.service.automations.capture(
-                    _KIND[kind], definition, context, connection=connection, sources=sources,
+                    _KIND[kind], definition, context, connection=connection, sources=sources, shared=shared,
                 )
                 reconciled = await self._reconcile_schedule_cursor(
                     connection, kind, definition,
@@ -434,6 +473,43 @@ class NativeAutomationManagement:
         return results
 
 
+async def bind_manual_request(request, kind, definition, run_id):
+    from aiohttp import web
+
+    service = request.app["gateway"].runtime_service
+    context = await service.context(request, "__automation_management__")
+    try:
+        await service.automations.bind_manual_run(
+            kind, definition, run_id, context, shared=bool(request.get(MEMBER_AUTOMATION)),
+        )
+    except PermissionError as error:
+        raise web.HTTPConflict(text=str(error)) from None
+
+
+async def visible_automation_runs(request, db, rows, resource_type, parent_type, parent_key):
+    from openagent_core.memory.operational.access import resource_is_visible
+    from openagent_server.gateway.api.operational import _automation_acl_row, _visible_session_link
+    from openagent_server.gateway.api.sessions import _authenticated_access
+
+    if not rows:
+        return []
+    conn, access, problem = await _authenticated_access(request, db)
+    if problem is not None:
+        return []
+    visible = []
+    for row in rows:
+        acl = await _automation_acl_row(
+            conn, access, resource_type, row["id"], (parent_type, row[parent_key]),
+        )
+        if not await resource_is_visible(conn, acl, access):
+            continue
+        if acl["provenance"] == "legacy_unattributed" and row.get("session_id"):
+            if not await _visible_session_link(conn, access, row["session_id"]):
+                continue
+        visible.append(row)
+    return visible
+
+
 async def mutate_request(request, kind, operation):
     from aiohttp import web
     import sqlite3
@@ -443,7 +519,9 @@ async def mutate_request(request, kind, operation):
         raise web.HTTPServiceUnavailable(text="Automation management is not ready")
     try:
         context = await service.context(request, "__automation_management__")
-        return await service.automation_management.mutate(kind, operation, context)
+        return await service.automation_management.mutate(
+            kind, operation, context, shared=bool(request.get(MEMBER_AUTOMATION)),
+        )
     except PermissionError:
         raise web.HTTPForbidden(text="Automation revision is not authorized") from None
     except sqlite3.IntegrityError:
@@ -494,6 +572,7 @@ async def handle_authorize(request):
         context = await service.context(request, "__automation_management__")
         result = await service.automation_management.approve_authorization(
             kind, request.match_info["id"], body["digest"], context, sources=body.get("sources"),
+            shared=bool(request.get(MEMBER_AUTOMATION)),
         )
         return web.json_response(result)
     except AutomationRevisionChanged as error:
@@ -521,6 +600,7 @@ async def handle_authorization(request):
         return web.json_response(
             await service.automation_management.review_authorization(
                 kind, request.match_info["id"], context,
+                shared=bool(request.get(MEMBER_AUTOMATION)),
             )
         )
     except PermissionError:

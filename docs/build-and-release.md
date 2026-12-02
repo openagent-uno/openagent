@@ -332,6 +332,11 @@ to overwrite an existing release. `scripts/qualify_python_product.py` verifies
 source provenance, versions, direct URL digests and installed import ownership.
 Native App and Host Tools releases stay independent for server-only changes.
 
+Stable builds keep the checked-in, checksum-pinned upstream cohort. The Python
+product workflow runs from a reviewed source commit and produces eight
+qualified wheels. Publish those exact artifacts with the pinned installer and
+its provenance under the matching stable product tag.
+
 The installer is bound after the wheel manifest digest is known: update its
 product/Core manifest pins, qualify the complete installed closure, then upload
 the exact installer and provenance receipt to that same immutable release.

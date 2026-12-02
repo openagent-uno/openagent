@@ -51,10 +51,16 @@ jobs:
           uv lock --check --project apps/server
           uv lock --check --project apps/cli
           uv lock --check --project packages/host-tools
-      - name: Resolve current public dependencies and build the product from one clean source
+      - name: Build the product with the selected public dependency cohort
         env:
           OPENAGENT_RELEASE_TOKEN: ${{ github.token }}
-        run: python scripts/build_wheels.py --out "$RUNNER_TEMP/product-wheels" --components server cli mcp-bridge identity dashboards integrations-support client-transport product-config
+        run: |
+          version=$(python -c 'import json; print(json.load(open("packaging/workspace.json"))["product_version"])')
+          upstream=()
+          if [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            upstream=(--locked-upstream)
+          fi
+          python scripts/build_wheels.py --out "$RUNNER_TEMP/product-wheels" --components server cli mcp-bridge identity dashboards integrations-support client-transport product-config "${upstream[@]}"
       - name: Install the pinned public dependency closure and candidate wheels
         env:
           OPENAGENT_INSTALL_GITHUB_TOKEN: ${{ github.token }}

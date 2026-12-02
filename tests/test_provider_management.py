@@ -48,6 +48,9 @@ class ProviderManagementTests(unittest.IsolatedAsyncioTestCase):
         async def reload():
             self.reloads += 1
 
+        async def context(request, _session):
+            return await bind(request)
+
         self.gateway = SimpleNamespace(
             _request_device_still_authorized=active,
             agent=SimpleNamespace(memory_db=self.db),
@@ -59,6 +62,8 @@ class ProviderManagementTests(unittest.IsolatedAsyncioTestCase):
             ),
             authorizer=SimpleNamespace(bind_request=bind),
             directory=SimpleNamespace(principal_active=active, owner_handle=owner),
+            context=context,
+            management_access=SimpleNamespace(can_browse=active),
             runtime=None,
         )
         self.provider = await self.db.upsert_provider(

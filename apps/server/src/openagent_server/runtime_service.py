@@ -1124,6 +1124,10 @@ class NativeRuntimeService:
             official = await self.official_connectors.authorize_source(context, resource)
             if official is not None:
                 return official
+        from openagent_server.management_access import MANAGE_AUTOMATION_DEFINITION
+
+        if action == MANAGE_AUTOMATION_DEFINITION:
+            return resource.kind == "automation" and await self.management_access.can_browse(context)
         if action.startswith("catalog.") or action.startswith("automation."):
             binding = await self.authorizer._binding(context)
             if (
@@ -1251,12 +1255,13 @@ async def bind_runtime_identity(request, handler):
         "/api/events",
         "/api/workflows",
         "/api/workflow-runs",
+        "/api/event-deliveries",
     )
     if request.path.startswith(protected):
         if service is None:
             raise web.HTTPServiceUnavailable(text="Automation management is not ready")
         from openagent_core.contracts import ResourceRef, require_authorized
-        from openagent_server.management_access import AUTOMATION_COLLECTIONS, MEMBER_OVERVIEW
+        from openagent_server.management_access import MEMBER_AUTOMATION, is_shared_automation_request
 
         context = None
         try:
@@ -1268,10 +1273,10 @@ async def bind_runtime_identity(request, handler):
                 ResourceRef("automation", context.tenant_id, request.path),
             )
         except PermissionError:
-            if (context is None or request.method != "GET" or request.path not in AUTOMATION_COLLECTIONS
+            if (context is None or not is_shared_automation_request(request.method, request.path)
                     or not await service.management_access.can_browse(context)):
                 raise web.HTTPForbidden(text="Automation access is not authorized") from None
-            request[MEMBER_OVERVIEW] = True
+            request[MEMBER_AUTOMATION] = True
     if request.path.startswith(("/api/providers", "/api/models")):
         from openagent_server.provider_management import authorize_request
 

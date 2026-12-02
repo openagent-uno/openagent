@@ -69,7 +69,7 @@ def _serialize_event(
     *,
     authorized_ids: set[str] | None = None,
 ) -> dict:
-    out = dict(ev)
+    out = {key: value for key, value in ev.items() if key != "secret_enc"}
     base = _public_url(request)
     out["webhook_path"] = f"/hooks/{ev.get('slug')}"
     out["webhook_url"] = f"{base}/hooks/{ev.get('slug')}" if base else None
@@ -98,9 +98,6 @@ async def handle_list(request):
         return err
     enabled_only = request.query.get("enabled_only", "").lower() in ("1", "true", "yes")
     rows = await db.list_events(enabled_only=enabled_only)
-    from openagent_server.management_access import MEMBER_OVERVIEW, member_overview
-    if request.get(MEMBER_OVERVIEW):
-        return web.json_response(member_overview("events", rows))
     from openagent_server.automation_management import authorized_definition_ids
     authorized = await authorized_definition_ids(request, "event")
     return web.json_response({
@@ -375,8 +372,13 @@ async def handle_trigger(request):
     if scheduler is None:
         return web.json_response({"error": "Scheduler is not running"}, status=503)
 
-    delivery_id = await db.add_event_delivery(
-        event_id=event_id, source=source, payload=payload, claimed=True,
+    from uuid import uuid4
+    from openagent_server.automation_management import bind_manual_request
+
+    delivery_id = str(uuid4())
+    await bind_manual_request(request, "event", ev, delivery_id)
+    await db.add_event_delivery(
+        event_id=event_id, source=source, payload=payload, claimed=True, delivery_id=delivery_id,
     )
     elog("event.trigger", id=event_id, source=source, delivery=delivery_id)
 
@@ -413,7 +415,12 @@ async def handle_deliveries_list(request):
     except ValueError:
         limit = 20
     rows = await db.list_event_deliveries(event_id, limit=limit)
-    return web.json_response({"deliveries": rows})
+    from openagent_server.automation_management import visible_automation_runs
+
+    visible = await visible_automation_runs(
+        request, db, rows, "event_delivery", "event_definition", "event_id",
+    )
+    return web.json_response({"deliveries": visible})
 
 
 async def handle_delivery_get(request):

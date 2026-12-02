@@ -181,9 +181,6 @@ async def handle_list(request):
     enabled_only = request.query.get("enabled_only", "").lower() in ("1", "true", "yes")
     has_trigger = request.query.get("has_trigger_type") or None
     rows = await db.list_workflows(enabled_only=enabled_only)
-    from openagent_server.management_access import MEMBER_OVERVIEW, member_overview
-    if request.get(MEMBER_OVERVIEW):
-        return web.json_response(member_overview("workflows", rows))
     from openagent_server.automation_management import authorized_definition_ids
     authorized = await authorized_definition_ids(request, "workflow")
     decorated = [
@@ -444,6 +441,9 @@ async def handle_run(request):
     except (ValueError,TypeError) as error:
         raise web.HTTPBadRequest(text=str(error)) from None
     projection_id=str(uuid5(NAMESPACE_URL,f'workflow:{existing["id"]}:{request_key}'))
+    from openagent_server.automation_management import bind_manual_request
+
+    await bind_manual_request(request, "workflow", existing, projection_id)
     automation = request.app["gateway"].runtime_service.automation_runtime
     task = automation.launch(
         "workflow", existing, request_id=request_key, inputs=inputs, trigger="api",
@@ -468,6 +468,12 @@ async def handle_run(request):
     await request.app['gateway'].broadcast_resource('workflow','updated',existing['id'])
     if row is None or not done or row["status"] in {"queued", "starting", "running", "cancelling"}:
         return web.json_response({'run_id':projection_id,'request_id':request_key,'status':'running'},status=202)
+    from openagent_server.automation_management import visible_automation_runs
+
+    if not await visible_automation_runs(
+        request, scheduler.db, (row,), "workflow_run", "workflow_definition", "workflow_id",
+    ):
+        raise web.HTTPNotFound()
     return web.json_response(_decorate_run(row))
 
 
@@ -585,7 +591,12 @@ async def handle_runs_list(request):
     runs = await db.list_workflow_runs(
         existing["id"], limit=limit, status=status,
     )
-    return web.json_response({"runs": [_decorate_run(r) for r in runs]})
+    from openagent_server.automation_management import visible_automation_runs
+
+    visible = await visible_automation_runs(
+        request, db, runs, "workflow_run", "workflow_definition", "workflow_id",
+    )
+    return web.json_response({"runs": [_decorate_run(r) for r in visible]})
 
 
 async def handle_run_get(request):

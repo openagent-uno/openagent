@@ -218,12 +218,22 @@ keep the thumbnail on that device until the server is upgraded. See
 [bot profile synchronization](site/guide/channels.md#bot-profile-synchronization)
 for the provider requirements.
 
-In **Settings → Members → Agent access**, the primary owner can choose who
-can consult Scheduled, Workflows, Events, Connectors and Agent Identity.
-**All members** is the default: active network members see automation names
-and status, connector and provider summaries and the agent's name and thumbnail. Full
-definitions, run history, provider connections and edits retain their owner
-permissions. **Owner only** disables the member views.
+In **Settings → Members → Agent access**, the primary owner controls shared
+access. **All members** lets active users signed in on a verified device
+manage shared schedules, workflow and event definitions, models, and
+provider display names and enablement. The policy applies to existing members
+and invitations on that agent. **Owner only** restricts these management pages
+to the owner.
+
+A task attached to a conversation follows that conversation's access grants.
+Run results follow the execution's access rules. A member can start a shared
+automation after approving its exact revision with their own account. An edit
+that changes the revision uses the editor's grant and available tools. A chained
+automation also needs the same principal's authorization on its target.
+
+The owner manages provider credential custody, connection endpoints, personal
+connector configuration, and ownership changes. Each person approves the use
+of their own devices and keeps access to their own private sessions.
 
 Use **Transfer ownership** to assign the coordinator agent to another active
 username. For federated agents, edit the owner in the coordinator's

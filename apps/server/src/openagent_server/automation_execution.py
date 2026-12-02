@@ -7,7 +7,7 @@ from dataclasses import replace
 from uuid import NAMESPACE_URL, uuid4, uuid5
 from openagent_core.contracts import RunRequest, canonical_json
 from openagent_core.core.logging import elog
-from openagent_core.runtime import current_run_id
+from openagent_core.runtime import current_execution_context, current_run_id
 from openagent_server.automation_authority import definition_digest
 
 
@@ -132,7 +132,16 @@ class NativeAutomationExecution:
         )
         parent = current_run_id()
         if parent:
+            caller = current_execution_context()
+            if caller is not None and caller.deferred and (
+                caller.authority != context.authority
+                or caller.initiator != context.initiator
+                or caller.audience != context.audience
+            ):
+                raise PermissionError("Automation target belongs to another principal boundary")
             context = replace(context, parent_run_id=parent)
+        if projection_run_id is not None:
+            await self.service.automations.authorize_run_projection(kind, projection_run_id, context)
         # Deadline remains explicit and separate from delivery/accept timeouts.
         timeout = _runtime_deadline_seconds(
             self.service.agent.config,
@@ -161,7 +170,7 @@ class NativeAutomationExecution:
             )
             submitted = True
             record = await self.service.runtime.wait(identifier, context)
-            if record.status == "timed_out" and projection_run_id:
+            if record.status == "timed_out" and projection_run_id and kind != "event":
                 # Inner executors see CancelledError for a Runtime deadline.
                 # Its canonical outcome distinguishes that from a user stop.
                 update = {
@@ -352,6 +361,8 @@ class NativeAutomationExecution:
             else None
         )
         try:
-            return await self._execute("event", event, delivery_id, operation, payload)
+            return await self._execute(
+                "event", event, delivery_id, operation, payload, projection_run_id=delivery_id,
+            )
         finally:
             await _stop_lease_heartbeat(heartbeat)
