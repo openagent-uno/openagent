@@ -21,7 +21,7 @@
 
 import Feather from '@expo/vector-icons/Feather';
 import { useRouter, useNavigation } from 'expo-router';
-import { useCallback, useLayoutEffect } from 'react';
+import { useCallback, useLayoutEffect, useState } from 'react';
 import { View, Text, StyleSheet } from 'react-native';
 import { colors, radius } from '../../../theme';
 import { TileGridScreen, CONTENT_MAX_WIDTH } from '../../../components/TileGrid';
@@ -34,6 +34,7 @@ import EmptyState from '../../../components/EmptyState';
 import { HeaderAction, useHeaderInset } from '../../../components/screenHeader';
 import TaskTile from '../../../components/tasks/TaskTile';
 import { Skeleton } from '../../../components/Skeleton';
+import SearchField from '../../../components/SearchField';
 import ManagementOverview from '../../../components/ManagementOverview';
 import type { ScheduledTask } from '../../../../common/types';
 
@@ -41,12 +42,18 @@ export default function TasksScreen() {
   const router = useRouter();
   const navigation = useNavigation();
   const headerInset = useHeaderInset();
+  const [filter, setFilter] = useState('');
   const { tasks: storedItems, loaded: listLoaded, error: listError, listScope, listCanManage, summaries, loadTasks, deleteTask, toggleTask, runTask, stopTask } = useTasks();
   const connected = useAgentResourceRefresh('scheduled_task', loadTasks);
   const current = listScope === currentAgentScope();
   // A loop is a task bound to a conversation: it lives in that conversation's
   // Loops panel, not among the standalone scheduled tasks.
   const tasks = current ? storedItems.filter((task) => !task.target_session_id) : [];
+  const query = filter.trim().toLocaleLowerCase();
+  const visibleTasks = query
+    ? tasks.filter((task) => [task.name, task.prompt, task.cron_expression]
+      .some((value) => value?.toLocaleLowerCase().includes(query)))
+    : tasks;
   const loaded = current && listLoaded;
   const error = connected ? (current ? listError : null) : 'Connection interrupted. The list will refresh when the agent reconnects.';
   const canManage = connected && current && listCanManage;
@@ -107,10 +114,18 @@ export default function TasksScreen() {
           action={canManage ? { label: 'New task', icon: 'plus', onPress: handleAdd } : undefined}
         />
       ) : (
-        <TileGridScreen headerInset={headerInset}>
+        <TileGridScreen
+          headerInset={headerInset}
+          header={tasks.length > 0 ? (
+            <View style={styles.search}>
+              <SearchField value={filter} onChangeText={setFilter} label="Search scheduled tasks" />
+              {!visibleTasks.length && <Text style={styles.noMatches}>No scheduled tasks match your search.</Text>}
+            </View>
+          ) : undefined}
+        >
           {!loaded && !error
             ? Array.from({ length: 8 }).map((_, i) => <TaskTileSkeleton key={i} />)
-            : tasks.map((task) => (
+            : visibleTasks.map((task) => (
                 <TaskTile
                   key={task.id}
                   task={task}
@@ -152,6 +167,8 @@ function TaskTileSkeleton() {
 
 const styles = StyleSheet.create({
   root: { flex: 1 },
+  search: { gap: 14, marginBottom: 14 },
+  noMatches: { color: colors.textMuted, fontSize: 13 },
 
   errorWrap: {
     maxWidth: CONTENT_MAX_WIDTH,

@@ -1,5 +1,5 @@
 import { Stack } from 'expo-router';
-import { HeaderMenuAndBack, HeaderMenu, themedHeader } from '../../../components/screenHeader';
+import { HeaderMenu, themedHeader } from '../../../components/screenHeader';
 
 export const unstable_settings = { initialRouteName: 'index' };
 
@@ -8,11 +8,12 @@ export default function ViewsStackLayout() {
     <Stack
       screenOptions={{
         ...themedHeader,
-        headerLeft: () => <HeaderMenuAndBack fallback="/(tabs)/views" />,
+        headerLeft: () => <HeaderMenu />,
+        headerBackVisible: false,
         animation: 'slide_from_right',
       }}
     >
-      <Stack.Screen name="index" options={{ title: 'Views', headerLeft: () => <HeaderMenu /> }} />
+      <Stack.Screen name="index" options={{ title: 'Views' }} />
       <Stack.Screen name="[id]" options={{ title: 'View' }} />
     </Stack>
   );

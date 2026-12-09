@@ -51,10 +51,11 @@ turn. Automatic model selection and recovery belong to
 
 ## Skills
 
-Use **Skills** in the app to search by name, category, description or
-instructions. Authorized users can create and edit skills there. The agent can
-search, read and write skills through its native tools when `skills.enabled`
-is active. Skill files saved from the app carry user authorship. The agent
+Use **Skills** in the app to search active skills by name, category, description or
+instructions. If your account can edit the library, select **New skill** in the
+header or open an existing skill to edit it. The library refreshes when the
+agent reconnects. The agent can search, read and write skills through its native
+tools when `skills.enabled` is active. Skill files saved from the app carry user authorship. The agent
 can read a new skill immediately with the tools. Its cached prompt index refreshes at boot or reload.
 
 For published skills, enable `skills.hub.enabled` and configure
@@ -116,9 +117,12 @@ commands are not signed installers, not a second agent server and not native
 device acceptance. Build/check scripts and capabilities are in the respective
 package.json files and [client guide](site/guide/client-capabilities.md).
 
+Search the **Scheduled** list by task name, prompt, or cron expression.
 Scheduled run details show the run's available summary when its transcript is
 missing or the signed-in account lacks access to the linked session. Known
 scheduler timeouts include the time limit in the run's error message.
+
+Open custom dashboards from the sidebar. Their header includes the sidebar toggle.
 
 ## MCP bridge
 

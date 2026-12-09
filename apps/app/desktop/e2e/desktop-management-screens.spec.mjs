@@ -1,0 +1,181 @@
+import { mkdtemp, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { fileURLToPath } from 'node:url';
+import { dirname, join, resolve } from 'node:path';
+import { _electron as electron, expect, test as base } from '@playwright/test';
+import { DeterministicGateway } from './fixtures.mjs';
+
+const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
+const accountId = 'management-e2e';
+const revision = 'a'.repeat(40);
+const projectTask = {
+  id: 'fixture-project-task', project: 'manual', revision, instruction: 'Verify the project setup',
+  status: 'completed', result: null, review: false, computer: false, can_retry: false, can_checkpoint: false,
+};
+
+class ManagementGateway extends DeterministicGateway {
+  skillName = 'Review checklist';
+  member = false;
+
+  async handleHttp(request, response) {
+    const { pathname, searchParams } = new URL(request.url, 'http://fixture');
+    const skill = { name: this.skillName, description: 'Review changes', category: 'Quality', archived: false };
+    const skills = [skill, { ...skill, name: 'Retired checklist', archived: true }];
+    let data;
+    if (pathname === '/api/skills') data = { skills };
+    if (pathname === '/api/skills/search') {
+      const query = searchParams.get('q')?.toLowerCase() ?? '';
+      data = { results: skills.filter(item => item.name.toLowerCase().includes(query)) };
+    }
+    if (pathname === '/api/mcps') {
+      data = this.member ? { mcps: [], summaries: [{ id: 'fixture-connector', name: 'Example', enabled: true }] } : { mcps: [] };
+    }
+    if (pathname === '/api/marketplace/search') data = { servers: [] };
+    if (pathname === '/api/marketplace/official') data = { available: true, connectors: [] };
+    if (pathname === '/api/connectors') data = { available: true, connections: [] };
+    if (pathname === '/api/project-tasks') {
+      data = { projects: [{ id: 'manual', title: 'Operations manual', revisions: [{ label: 'Main', commit: revision }] }],
+        tasks: [projectTask], next_cursor: null };
+    }
+    if (pathname === '/api/project-tasks/' + projectTask.id) data = projectTask;
+    if (pathname === '/api/scheduled-tasks') {
+      data = { tasks: [{ id: 'fixture-schedule', name: 'Nightly review', cron_expression: '0 3 * * *',
+        prompt: 'Review the latest changes', enabled: true, run_once: false }] };
+    }
+    if (data) {
+      response.writeHead(200, { 'Content-Type': 'application/json' }).end(JSON.stringify(data));
+      return;
+    }
+    return super.handleHttp(request, response);
+  }
+}
+
+const test = base.extend({
+  management: async ({}, use) => {
+    const profile = await mkdtemp(join(tmpdir(), 'openagent-management-'));
+    const gateway = await new ManagementGateway({ webRoot: resolve(root, '../universal/dist'),
+      accountId, networkId: 'fixture-network', deviceId: 'fixture-device', agentNodeId: 'fixture-agent' }).start();
+    let app;
+    try {
+      app = await electron.launch({ cwd: root,
+        args: [root, `--user-data-dir=${profile}`, '--use-mock-keychain'],
+        env: { ...process.env, NODE_ENV: 'test', OPENAGENT_DESKTOP_E2E: '1',
+          HOME: profile, USERPROFILE: profile, XDG_CONFIG_HOME: join(profile, '.config'),
+          OPENAGENT_DESKTOP_E2E_RENDERER_URL: gateway.baseUrl,
+          OPENAGENT_DESKTOP_E2E_LOOPBACK: JSON.stringify(gateway.loopbackConfig()) },
+      });
+      const page = await app.firstWindow();
+      await page.evaluate(async ({ accountId, port }) => {
+        await window.desktop.setItem('openagent:accounts', JSON.stringify([{
+          id: accountId, name: 'Management Fixture', network: 'desktop-e2e', handle: 'e2e-user',
+          agentHandle: 'fixture-agent', isLocal: true, createdAt: Date.now(),
+        }]));
+        await window.desktop.setItem('openagent:activeConnection', JSON.stringify({ accountId, sidecarPort: port }));
+      }, { accountId, port: Number(new URL(gateway.baseUrl).port) });
+      await page.reload();
+      await expect(page.getByRole('button', { name: 'New session', exact: true })).toBeVisible();
+      await use({ page, gateway });
+    } finally {
+      try { await app?.close(); } finally {
+        await gateway.close();
+        await rm(profile, { recursive: true, force: true });
+      }
+    }
+  },
+});
+
+const leadingIconGap = (input) => input.evaluate(node => {
+  const icon = node.previousElementSibling;
+  return icon ? Math.round(node.getBoundingClientRect().left - icon.getBoundingClientRect().right) : null;
+});
+
+test('Scheduled tiles keep independent controls and filter through the shared search field', async ({ management }) => {
+  const { page } = management;
+  await page.getByRole('button', { name: 'Scheduled', exact: true }).click();
+  const open = page.getByRole('button', { name: 'Open task Nightly review' });
+  await expect(open).toBeVisible();
+  await expect(page.getByRole('switch', { name: 'Enable Nightly review' })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Run history for Nightly review' })).toBeVisible();
+  await expect(page.locator('button button')).toHaveCount(0);
+  await expect(open.locator('button, [role="button"], [role="switch"]')).toHaveCount(0);
+
+  const search = page.getByRole('textbox', { name: 'Search scheduled tasks' });
+  expect(await leadingIconGap(search)).toBe(8);
+  await search.fill('missing');
+  await expect(page.getByText('No scheduled tasks match your search.')).toBeVisible();
+  await expect(open).toHaveCount(0);
+  await page.getByRole('button', { name: 'Clear search' }).click();
+  await expect(open).toBeVisible();
+
+  const title = await page.getByText('Nightly review', { exact: true }).boundingBox();
+  await page.mouse.click(title.x + title.width / 2, title.y + title.height / 2);
+  await expect(page).toHaveURL(/\/tasks\/fixture-schedule$/);
+});
+
+test('Skills uses the navigator action and refreshes after a failed WebSocket handshake', async ({ management }) => {
+  const { page, gateway } = management;
+  const reported = [];
+  page.on('console', event => {
+    if (event.type() === 'error' && event.text().startsWith('[WS] error:')) reported.push(event.text());
+  });
+  await page.getByRole('button', { name: 'Skills', exact: true }).click();
+  await expect(page.getByText('Review checklist', { exact: true })).toBeVisible();
+  const search = page.getByRole('textbox', { name: 'Search skills' });
+  const add = page.getByRole('button', { name: 'New skill' });
+  expect(await leadingIconGap(search)).toBe(8);
+  await expect(page.getByRole('switch', { name: 'Show archived skills' })).toHaveCount(0);
+  await expect(page.getByText('1 skill', { exact: true })).toHaveCount(0);
+  await expect(page.getByText('Retired checklist', { exact: true })).toHaveCount(0);
+  expect((await add.boundingBox()).y).toBeLessThan((await search.boundingBox()).y);
+  await add.click();
+  await expect(page.getByRole('textbox', { name: 'Name', exact: true })).toBeVisible();
+  await page.getByRole('button', { name: 'Cancel', exact: true }).click();
+  await search.fill('retired');
+  await expect(page.getByText('No skill matches that')).toBeVisible();
+  expect(await leadingIconGap(search)).toBe(8);
+  await page.getByRole('button', { name: 'Clear search' }).click();
+
+  gateway.skillName = 'Reconnected checklist';
+  let handshakes = 0;
+  gateway.chatServer.shouldHandle = () => handshakes++ > 0;
+  for (const socket of gateway.chatServer.clients) socket.terminate();
+  await expect(page.getByText('Connection interrupted. Skills will refresh when the agent reconnects.')).toBeVisible();
+  await expect(page.getByText('Reconnected checklist', { exact: true })).toBeVisible();
+  expect(handshakes).toBeGreaterThanOrEqual(2);
+  expect(reported).toEqual([]);
+});
+
+test('Connectors keeps tab labels free of counts for owners and members', async ({ management }) => {
+  const { page, gateway } = management;
+  const connectors = page.getByRole('button', { name: 'Connectors', exact: true });
+  await connectors.click();
+  const builtin = page.getByRole('tab', { name: 'Builtin', exact: true });
+  await expect(builtin).toBeVisible();
+  await expect(page.getByRole('tab', { name: 'Custom', exact: true })).toBeVisible();
+  await builtin.click();
+  expect(await leadingIconGap(page.getByRole('textbox', { name: 'Filter bundled MCPs' }))).toBe(8);
+
+  gateway.member = true;
+  await page.getByRole('button', { name: 'Skills', exact: true }).click();
+  await expect(page.getByRole('heading', { name: 'Skills', exact: true })).toBeVisible();
+  await connectors.click();
+  await expect(page.getByRole('tab', { name: 'Installed', exact: true })).toBeVisible();
+});
+
+test('Projects and its task detail start below their translucent headers', async ({ management }) => {
+  const { page } = management;
+  await page.getByRole('button', { name: 'Projects', exact: true }).click();
+  const headerBottom = async (title) => {
+    const bounds = await page.getByRole('heading', { name: title, exact: true }).boundingBox();
+    return bounds.y + bounds.height;
+  };
+  const projectLabel = page.getByText('Project', { exact: true });
+  await expect(projectLabel).toBeVisible();
+  expect((await projectLabel.boundingBox()).y).toBeGreaterThan((await headerBottom('Projects')) + 16);
+
+  await page.getByRole('button', { name: 'Open task · ' + revision.slice(0, 8), exact: true }).click();
+  await expect(page).toHaveURL(/\/projects\/fixture-project-task$/);
+  const instruction = page.getByText(projectTask.instruction, { exact: true }).filter({ visible: true });
+  await expect(instruction).toBeVisible();
+  expect((await instruction.boundingBox()).y).toBeGreaterThan((await headerBottom('Project task')) + 16);
+});

@@ -14,6 +14,7 @@ import Button from './Button';
 import Input from './Input';
 import ComputerView from './ComputerView';
 import ProjectTaskSurfaces from './ProjectTaskSurfaces';
+import { useHeaderInset } from './screenHeader';
 
 export function useProjectSource() {
   const account = useConnection(s => s.activeAccountId);
@@ -27,6 +28,7 @@ function message(error: unknown) {
 
 export function ProjectList() {
   const router = useRouter();
+  const headerInset = useHeaderInset();
   const [projects, setProjects] = useState<TaskProject[]>([]);
   const [tasks, setTasks] = useState<ProjectTaskSummary[]>([]);
   const [project, setProject] = useState('');
@@ -111,7 +113,7 @@ export function ProjectList() {
     }
   }
 
-  return <ScrollView contentContainerStyle={styles.page} keyboardShouldPersistTaps="handled">
+  return <ScrollView contentContainerStyle={[styles.page, { paddingTop: headerInset + 24 }]} keyboardShouldPersistTaps="handled">
     {loading && <Text style={styles.muted}>Loading projects…</Text>}
     {error ? <Text accessibilityRole="alert" style={styles.error}>{error}</Text> : null}
     {!loading && !error && !projects.length && <Text style={styles.muted}>No projects are available for this account.</Text>}
@@ -139,6 +141,7 @@ export function ProjectList() {
 }
 
 export function ProjectDetail({ id }: { id: string }) {
+  const headerInset = useHeaderInset();
   const [record, setRecord] = useState<ProjectTaskDetail | null>(null);
   const [checkpoint, setCheckpoint] = useState<ProjectCheckpoint | null>(null);
   const [desktops, setDesktops] = useState<ProjectDesktopTargets | null>(null);
@@ -204,7 +207,7 @@ export function ProjectDetail({ id }: { id: string }) {
     } catch (e) { if (!signal.aborted) { setDisplay(null); setDesktops(null); setError(message(e)); } }
   }
   const interact = useMemo(() => desktops ? projectViewerInteraction(id, desktops.epoch, desktops.generation) : undefined, [id, desktops]);
-  return <ScrollView contentContainerStyle={styles.page}>
+  return <ScrollView contentContainerStyle={[styles.page, { paddingTop: headerInset + 24 }]}>
     {error ? <Text accessibilityRole="alert" style={styles.error}>{error}</Text> : null}
     {!record && !error && <Text style={styles.muted}>Loading task…</Text>}
     {record && <>

@@ -21,7 +21,7 @@ import OfficialConnectorsPane from "../../../components/mcps/OfficialConnectorsP
 
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import {
-  View, Text, ScrollView, StyleSheet, TextInput,   ActivityIndicator, Platform,
+  View, Text, ScrollView, StyleSheet,
   type LayoutChangeEvent,
 } from 'react-native';
 import Feather from '@expo/vector-icons/Feather';
@@ -36,6 +36,7 @@ import {
 import type { MCPEntry } from '../../../../common/types';
 import { colors, font, radius, tracking } from '../../../theme';
 import Button from '../../../components/Button';
+import SearchField from '../../../components/SearchField';
 import SectionTabs from '../../../components/SectionTabs';
 import { HeaderAction, useHeaderInset } from '../../../components/screenHeader';
 import { useConfirm } from '../../../components/ConfirmDialog';
@@ -310,11 +311,11 @@ export default function McpsScreen() {
     <View style={[styles.root, { paddingTop: headerInset }]}>
       <SectionTabs<Mode>
         tabs={canManage ? [
-          { id: 'builtin', label: `Builtin · ${builtinRows.length}`, icon: 'package' },
-          { id: 'custom', label: `Custom · ${customRows.length}`, icon: 'sliders' },
+          { id: 'builtin', label: 'Builtin', icon: 'package' },
+          { id: 'custom', label: 'Custom', icon: 'sliders' },
           { id: 'browse', label: 'Browse', icon: 'compass' },
         ] : [
-          ...(access === 'member' ? [{ id: 'installed' as const, label: `Installed · ${summaries.length}`, icon: 'package' as const }] : []),
+          ...(access === 'member' ? [{ id: 'installed' as const, label: 'Installed', icon: 'package' as const }] : []),
           { id: 'browse', label: 'Browse', icon: 'compass' },
         ]}
         active={mode}
@@ -366,11 +367,8 @@ export default function McpsScreen() {
         )}
         {mode === 'browse' && access !== 'restricted' && (
           <View style={{ gap: 24 }}>
-          <View style={[styles.searchBox, styles.searchBoxLarge]}>
-            <Feather name="search" size={15} color={colors.textMuted} />
-            <TextInput accessibilityLabel="Search marketplace" value={mktQuery} onChangeText={setMktQuery} placeholder="Search marketplace" placeholderTextColor={colors.textMuted} autoCapitalize="none" autoCorrect={false} style={[styles.searchInput, { fontSize: 14 }]} />
-            {mktLoading && <ActivityIndicator size="small" color={colors.primary} />}
-          </View>
+          <SearchField label="Search marketplace" placeholder="Search marketplace" value={mktQuery}
+            onChangeText={setMktQuery} loading={mktLoading} size="lg" />
           {mktError && <View style={styles.errorBanner}><Text style={styles.errorText}>Some marketplace results could not load.</Text><Button variant="ghost" size="sm" label="Retry" onPress={() => runSearch(mktQuery.trim())} /></View>}
           <OfficialConnectorsPane query={mktQuery} cols={cols} registryResults={mktResults} registryInstalledNames={installedRegistryNames} onInstallRegistry={canManage ? onInstallClick : undefined} readOnly={!canManage} />
           {mktCursor && !mktLoading && <View style={styles.loadMore}><Button variant="ghost" size="sm" label="Load more results" icon="chevron-down" onPress={() => runSearch(mktQuery.trim(), mktCursor, true)} /></View>}
@@ -412,9 +410,7 @@ interface InstalledPaneProps {
 function InstalledPane({
   kind, query, setQuery, items, cols, onToggle, onRemove, onExplore, onGoNew, onTilePress,
 }: InstalledPaneProps) {
-  const placeholder = kind === 'builtin'
-    ? 'Filter bundled MCPs…'
-    : 'Filter custom MCPs…';
+  const searchLabel = kind === 'builtin' ? 'Filter bundled MCPs' : 'Filter custom MCPs';
 
   const emptyTitle = kind === 'builtin'
     ? (query ? 'No bundled MCPs match' : 'No bundled MCPs loaded')
@@ -434,18 +430,7 @@ function InstalledPane({
 
   return (
     <View style={{ gap: 14 }}>
-      <View style={styles.searchBox}>
-        <Feather name="search" size={13} color={colors.textMuted} />
-        <TextInput
-          value={query}
-          onChangeText={setQuery}
-          placeholder={placeholder}
-          placeholderTextColor={colors.textMuted}
-          autoCapitalize="none"
-          autoCorrect={false}
-          style={styles.searchInput}
-        />
-      </View>
+      <SearchField label={searchLabel} value={query} onChangeText={setQuery} />
 
       {items.length === 0 ? (
         <EmptyState
@@ -579,26 +564,6 @@ const styles = StyleSheet.create({
   toolbar: {
     flexDirection: 'row', alignItems: 'center', gap: 8,
   },
-  searchBox: {
-    flexDirection: 'row', alignItems: 'center', gap: 8,
-    paddingHorizontal: 12, paddingVertical: 8,
-    borderRadius: radius.md,
-    backgroundColor: colors.inputBg,
-    borderWidth: 1, borderColor: colors.border,
-  },
-  searchBoxLarge: {
-    paddingVertical: 11, paddingHorizontal: 14,
-    borderRadius: radius.lg,
-  },
-  searchInput: {
-    flex: 1,
-    color: colors.text,
-    fontSize: 13,
-    fontFamily: font.sans,
-    paddingVertical: 0,
-    ...(Platform.OS === 'web' ? ({ outlineStyle: 'none' } as any) : {}),
-  },
-
   empty: {
     alignItems: 'center',
     paddingVertical: 56,

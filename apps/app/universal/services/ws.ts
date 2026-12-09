@@ -211,11 +211,16 @@ export class OpenAgentWS {
       return;
     }
 
-    if (this.ws?.readyState === WebSocket.OPEN) return;
+    if (this.ws?.readyState === WebSocket.OPEN || this.ws?.readyState === WebSocket.CONNECTING) return;
+    if (this.reconnectTimer) clearTimeout(this.reconnectTimer);
+    this.reconnectTimer = null;
 
-    this.ws = new WebSocket(this.url);
+    const socket = new WebSocket(this.url);
+    this.ws = socket;
+    let errorDetail: string | undefined;
 
-    this.ws.onopen = () => {
+    socket.onopen = () => {
+      if (this.ws !== socket) return;
       console.log('[WS] connected, sending auth...');
       // Fresh WS → this transport has not announced any stream sessions yet.
       // Drop the local cache so the next sendMessage re-sends session_open
@@ -224,7 +229,7 @@ export class OpenAgentWS {
       this.authed = false;
       // Auth is the only frame the server accepts pre-auth; everything
       // else has to wait for ``auth_ok`` before draining.
-      this.ws?.send(JSON.stringify({
+      socket.send(JSON.stringify({
         type: 'auth',
         token: this.token,
         client_kind: this.clientInstanceId ? 'desktop' : 'webapp',
@@ -232,7 +237,8 @@ export class OpenAgentWS {
       }));
     };
 
-    this.ws.onmessage = (event) => {
+    socket.onmessage = (event) => {
+      if (this.ws !== socket) return;
       try {
         const msg: ServerMessage = JSON.parse(event.data);
         // Server confirmed auth — release any messages typed while we
@@ -251,8 +257,10 @@ export class OpenAgentWS {
       }
     };
 
-    this.ws.onclose = (event) => {
-      console.log(`[WS] closed: code=${event.code} reason=${event.reason}`);
+    socket.onclose = (event) => {
+      if (this.ws !== socket) return;
+      const detail = event.reason || errorDetail;
+      console.debug('[WS] closed', { code: event.code, detail });
       this.openedSessions.clear();
       this.authed = false;
       this.clearAppRegistration();
@@ -271,7 +279,7 @@ export class OpenAgentWS {
         this.notifyClose({
           reason: 'replaced',
           code: event.code,
-          detail: event.reason || undefined,
+          detail,
         });
         return;
       }
@@ -287,7 +295,7 @@ export class OpenAgentWS {
         this.notifyClose({
           reason: giveUp ? 'retries_exhausted' : 'pre_auth',
           code: event.code,
-          detail: event.reason || undefined,
+          detail,
         });
         if (this.shouldReconnect && !giveUp) {
           this.reconnectAttempts += 1;
@@ -314,7 +322,7 @@ export class OpenAgentWS {
       this.notifyClose({
         reason: postAuthGiveUp ? 'retries_exhausted' : 'post_auth',
         code: event.code,
-        detail: event.reason || undefined,
+        detail,
       });
       if (this.shouldReconnect && !postAuthGiveUp) {
         const delay = OpenAgentWS.backoffMs(this.reconnectAttempts);
@@ -323,14 +331,15 @@ export class OpenAgentWS {
       }
     };
 
-    this.ws.onerror = (event) => {
-      console.error('[WS] error:', event);
-      // The native WS error event has no useful diagnostic; surface a
-      // best-effort detail and let onclose carry the reason classifier.
-      const detail =
-        (event as Event & { message?: string }).message ?? undefined;
-      this.notifyError({ detail });
-      this.ws?.close();
+    socket.onerror = (event) => {
+      if (this.ws !== socket) return;
+      // Browsers can report an opaque Event before close. Keep any actual
+      // diagnostic and let the close handler drive reconnect and the UI.
+      errorDetail = (event as Event & { message?: string }).message?.trim() || undefined;
+      this.notifyError({ detail: errorDetail });
+      if (socket.readyState === WebSocket.OPEN || socket.readyState === WebSocket.CONNECTING) {
+        socket.close();
+      }
     };
   }
 
@@ -436,13 +445,15 @@ export class OpenAgentWS {
     this.sharedSessions.clear();
     this.shouldReconnect = false;
     if (this.reconnectTimer) clearTimeout(this.reconnectTimer);
+    this.reconnectTimer = null;
     this.openedSessions.clear();
     this.pendingOut = [];
     this.authed = false;
     this.everAuthed = false;
     this.reconnectAttempts = 0;
-    this.ws?.close();
+    const socket = this.ws;
     this.ws = null;
+    socket?.close();
   }
 
   send(msg: ClientMessage): void {

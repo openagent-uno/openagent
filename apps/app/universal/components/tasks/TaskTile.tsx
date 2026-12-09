@@ -63,57 +63,61 @@ export default function TaskTile({ task, onToggle, onEdit, onHistory, onRemove, 
     ? { icon: 'play-circle' as const, label: task.run_at_iso || 'once' }
     : { icon: 'clock' as const, label: task.cron_expression };
 
-  // The whole tile opens the editor; nested switch / buttons intercept their
-  // own taps (RN picks the deepest responder).
   return (
-    <TouchableOpacity
-      activeOpacity={0.9}
-      onPress={onEdit}
+    <View
       style={[styles.tile, !task.enabled && styles.tileDisabled]}
-      accessibilityRole="button"
-      accessibilityLabel={`Open task ${task.name}`}
       // @ts-ignore web-only subtle lift
       {...(Platform.OS === 'web' ? { className: 'oa-hover-lift' } : {})}
     >
+      <TouchableOpacity
+        style={StyleSheet.absoluteFill}
+        onPress={onEdit}
+        accessibilityRole="button"
+        accessibilityLabel={`Open task ${task.name}`}
+      />
       <View style={[styles.rail, task.enabled ? styles.railOn : styles.railOff]} />
 
       <View style={styles.body}>
-        <View style={styles.headRow}>
-          <Text style={styles.name} numberOfLines={1}>{task.name}</Text>
-          <ThemedSwitch value={!!task.enabled} onValueChange={onToggle} />
-        </View>
-
-        <Text style={styles.prompt} numberOfLines={2}>{task.prompt}</Text>
-
-        <View style={styles.badgesRow}>
-          <View style={styles.badge}>
-            <Feather name={cadence.icon} size={10} color={colors.primary} />
-            <Text style={styles.badgeText} numberOfLines={1}>{cadence.label}</Text>
+        <View style={styles.details}>
+          <View style={styles.headRow}>
+            <Text style={styles.name} numberOfLines={1}>{task.name}</Text>
           </View>
-          {task.run_once && (
-            <View style={styles.badge}>
-              <Text style={styles.badgeText}>once</Text>
-            </View>
-          )}
-          {isRunning && (
-            <View style={[styles.badge, styles.runningBadge]}>
-              <Feather name="activity" size={10} color={colors.success} />
-              <Text style={[styles.badgeText, styles.runningBadgeText]}>running</Text>
-            </View>
-          )}
-          {authorizationRequired && (
-            <View style={[styles.badge, styles.authorizationBadge]}>
-              <Feather name="shield" size={10} color={colors.warning} />
-              <Text style={[styles.badgeText, styles.authorizationBadgeText]}>review required</Text>
-            </View>
-          )}
-        </View>
 
-        {task.next_run_iso && task.enabled ? (
-          <Text style={styles.meta} numberOfLines={1}>next · {task.next_run_iso}</Text>
-        ) : task.last_run_iso ? (
-          <Text style={styles.meta} numberOfLines={1}>last · {task.last_run_iso}</Text>
-        ) : null}
+          <Text style={styles.prompt} numberOfLines={2}>{task.prompt}</Text>
+
+          <View style={styles.badgesRow}>
+            <View style={styles.badge}>
+              <Feather name={cadence.icon} size={10} color={colors.primary} />
+              <Text style={styles.badgeText} numberOfLines={1}>{cadence.label}</Text>
+            </View>
+            {task.run_once && (
+              <View style={styles.badge}>
+                <Text style={styles.badgeText}>once</Text>
+              </View>
+            )}
+            {isRunning && (
+              <View style={[styles.badge, styles.runningBadge]}>
+                <Feather name="activity" size={10} color={colors.success} />
+                <Text style={[styles.badgeText, styles.runningBadgeText]}>running</Text>
+              </View>
+            )}
+            {authorizationRequired && (
+              <View style={[styles.badge, styles.authorizationBadge]}>
+                <Feather name="shield" size={10} color={colors.warning} />
+                <Text style={[styles.badgeText, styles.authorizationBadgeText]}>review required</Text>
+              </View>
+            )}
+          </View>
+
+          {task.next_run_iso && task.enabled ? (
+            <Text style={styles.meta} numberOfLines={1}>next · {task.next_run_iso}</Text>
+          ) : task.last_run_iso ? (
+            <Text style={styles.meta} numberOfLines={1}>last · {task.last_run_iso}</Text>
+          ) : null}
+        </View>
+        <View style={styles.toggle}>
+          <ThemedSwitch value={!!task.enabled} onValueChange={onToggle} accessibilityLabel={`Enable ${task.name}`} />
+        </View>
 
         <View style={styles.footRow}>
           <TouchableOpacity onPress={onRemove} style={styles.remove} hitSlop={8} accessibilityRole="button">
@@ -180,7 +184,7 @@ export default function TaskTile({ task, onToggle, onEdit, onHistory, onRemove, 
           </View>
         </View>
       </View>
-    </TouchableOpacity>
+    </View>
   );
 }
 
@@ -195,18 +199,14 @@ const styles = StyleSheet.create({
     minHeight: 138,
   },
   tileDisabled: { opacity: 0.72 },
-  rail: { width: 3 },
+  rail: { width: 3, pointerEvents: 'none' },
   railOn: { backgroundColor: colors.primary },
   railOff: { backgroundColor: colors.borderStrong },
-  body: { flex: 1, padding: 14, gap: 8 },
-  headRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    gap: 8,
-  },
+  body: { flex: 1, padding: 14, gap: 8, pointerEvents: 'box-none' },
+  details: { gap: 8, pointerEvents: 'none' },
+  headRow: { minHeight: 22, justifyContent: 'center', paddingRight: 44 },
+  toggle: { position: 'absolute', top: 14, right: 14 },
   name: {
-    flex: 1,
     fontSize: 14,
     fontWeight: '600',
     color: colors.text,
@@ -256,8 +256,9 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'space-between',
     marginTop: 'auto',
+    pointerEvents: 'box-none',
   },
-  footRight: { flexDirection: 'row', alignItems: 'center', gap: 12 },
+  footRight: { flexDirection: 'row', alignItems: 'center', gap: 12, pointerEvents: 'box-none' },
   remove: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -307,6 +308,7 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     gap: 2,
     paddingVertical: 3,
+    pointerEvents: 'none',
   },
   editHintText: {
     fontSize: 10.5,

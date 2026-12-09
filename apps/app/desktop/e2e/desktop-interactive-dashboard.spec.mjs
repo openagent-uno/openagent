@@ -103,6 +103,9 @@ test('interactive dashboard renders WebGL and scoped assets without allowing net
     }, Number(new URL(gateway.baseUrl).port));
     await page.reload();
     await page.getByRole('button', { name: 'Interactive lab', exact: true }).click();
+    await expect(page.getByRole('heading', { name: 'Interactive lab', exact: true })).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Toggle navigation sidebar' })).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Back', exact: true })).toHaveCount(0);
     const frame = page.frameLocator('iframe[title="Lab surface"]');
     await expect(frame.getByText('WebGL 42 / 0', { exact: true })).toBeVisible();
     await expect(frame.getByText('Bundled label', { exact: true })).toBeVisible();
@@ -112,7 +115,7 @@ test('interactive dashboard renders WebGL and scoped assets without allowing net
     await frame.getByRole('button', { name: 'Request recalculation' }).click();
     await expect(page.getByText('Recalculate dashboard', { exact: true })).toBeVisible();
     expect(gateway.actions).toHaveLength(0);
-    await page.getByRole('button', { name: 'RUN', exact: true }).click();
+    await page.getByRole('button', { name: 'Run', exact: true }).click();
     await expect.poll(() => gateway.actions.length).toBe(1);
     expect(gateway.actions[0].input).toEqual({ count: 1 });
     await expect(frame.getByText('WebGL 44 / 1', { exact: true })).toBeVisible();

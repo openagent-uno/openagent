@@ -2204,9 +2204,9 @@ export async function syncVaultIndex(force = false): Promise<{
 /** Skill metadata. Archived skills are excluded unless asked for, matching
  *  what the prompt index does — the default view is what the agent can
  *  actually reach. */
-export async function listSkills(includeArchived = false): Promise<SkillSummary[]> {
+export async function listSkills(includeArchived = false, signal?: AbortSignal): Promise<SkillSummary[]> {
   const qs = includeArchived ? '?include_archived=1' : '';
-  const data = await get<{ skills: SkillSummary[] }>(`/api/skills${qs}`);
+  const data = await get<{ skills: SkillSummary[] }>(`/api/skills${qs}`, signal);
   return data.skills;
 }
 
