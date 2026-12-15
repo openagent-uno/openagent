@@ -8,6 +8,7 @@ import os
 import sqlite3
 import time
 import uuid
+from contextlib import asynccontextmanager
 from pathlib import Path, PurePosixPath
 from typing import Any, Iterable, Mapping
 
@@ -31,6 +32,7 @@ MAX_DATA_BYTES = 1024 * 1024
 MAX_APPEND_ITEMS = 10_000
 MAX_SOURCES = 32
 MAX_ACTIONS = 64
+_ACTION_STALE_MS = 10 * 60_000
 _NAME_CHARS = frozenset("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_.-")
 _VISIBILITIES = frozenset({"private", "shared", "installation_shared", "public"})
 _DRIVERS = frozenset({"static", "push", "file_watch", "command_poll", "command_stream"})
@@ -1010,6 +1012,10 @@ class CustomViewRepository:
                 conn, str(row["id"]), revision=selected_revision, redact=redact,
             ),
         })
+        if output["canExecute"] and output["actions"]:
+            output["actionReceipts"] = await self._action_receipts(
+                conn, access, str(row["id"]), selected_revision,
+            )
         return output
 
     async def get(
@@ -2383,6 +2389,46 @@ class CustomViewRepository:
             )
         return action
 
+    @staticmethod
+    def _receipt_status(row: Any, now_ms: int) -> str:
+        # Never assume an interrupted external operation had no effect.
+        if row["status"] == "running" and row["created_at_ms"] < now_ms - _ACTION_STALE_MS:
+            return "uncertain"
+        if row["status"] == "failed" and row["error_code"] in {"CancelledError", "TimeoutError"}:
+            return "uncertain"
+        return str(row["status"])
+
+    async def _action_receipts(
+        self, conn: Any, access: AccessContext, view_id: str, revision: int,
+    ) -> dict[str, Any]:
+        # The client needs identity and outcome, never past inputs or outputs.
+        rows = await (await conn.execute(
+            "SELECT action_id, id, status, error_code, created_at_ms, completed_at_ms FROM ui_action_runs "
+            "WHERE rowid IN (SELECT MAX(rowid) FROM ui_action_runs WHERE tenant_id=? "
+            "AND view_id=? AND action_revision=? AND actor_principal_id=? GROUP BY action_id)",
+            (access.tenant_id, view_id, revision, access.principal_id),
+        )).fetchall()
+        now_ms = _now_ms()
+        return {
+            str(row["action_id"]): {
+                "id": row["id"], "status": self._receipt_status(row, now_ms),
+                "createdAt": row["created_at_ms"], "completedAt": row["completed_at_ms"],
+            }
+            for row in rows
+        }
+
+    @asynccontextmanager
+    async def _action_claim(self, conn: Any):
+        # Serialize the snapshot check with claiming the key across processes.
+        # Leave no transaction open on replay, rejection or cancellation.
+        async with self._write_lock:
+            await _begin_immediate(conn)
+            try:
+                yield
+            finally:
+                if conn.in_transaction:
+                    await conn.rollback()
+
     async def begin_action_run(
         self,
         view_id: str,
@@ -2391,13 +2437,14 @@ class CustomViewRepository:
         *,
         action_revision: int,
         idempotency_key: str,
+        observed: dict[str, Any] | None = None,
         max_per_minute: int = 30,
         max_concurrent: int = 4,
     ) -> tuple[dict[str, Any], bool]:
         if not isinstance(idempotency_key, str) or not 1 <= len(idempotency_key) <= 256:
             raise CustomViewInputError("idempotencyKey is required")
         conn = await self._conn()
-        async with self._write_lock:
+        async with self._action_claim(conn):
             row = await self._authorized_row(conn, view_id, access, permission="admin")
             self._assert_runnable(row)
             if not self._action_revision_is_current(row, action_revision):
@@ -2418,12 +2465,35 @@ class CustomViewRepository:
             if existing is not None:
                 return {
                     "id": str(existing["id"]),
-                    "status": str(existing["status"]),
+                    "status": self._receipt_status(existing, now_ms) if observed is not None else str(existing["status"]),
                     "result": _load_json(existing["result_json"], None),
                     "error": str(existing["error_code"]) if existing["error_code"] is not None else None,
                     "createdAt": int(existing["created_at_ms"]),
                     "completedAt": int(existing["completed_at_ms"]) if existing["completed_at_ms"] is not None else None,
                 }, False
+            receipts = await self._action_receipts(conn, access, view_id, action_revision)
+            last = receipts.get(action_id, {})
+            uncertain = last.get("status") == "uncertain"
+            if uncertain and observed is None:
+                raise CustomViewConflict("Check the previous action before retrying.")
+            if observed is not None:
+                if (
+                    not isinstance(observed, dict)
+                    or not isinstance(observed.get("versions"), dict)
+                    or any(type(v) is not int for v in observed["versions"].values())
+                ):
+                    raise CustomViewInputError("Expected action snapshot")
+                if (
+                    last.get("status") == "running"
+                    or last.get("id") != observed.get("receiptId")
+                    or uncertain != (observed.get("retryUncertain") is True)
+                ):
+                    raise CustomViewConflict("Action state changed. Review the latest receipt.")
+                versions = await (await conn.execute(
+                    "SELECT source_key, version FROM ui_data_state WHERE view_id=?", (view_id,),
+                )).fetchall()
+                if {key: version for key, version in versions} != observed["versions"]:
+                    raise CustomViewConflict("View data changed. Review the latest values.")
             counts = await (
                 await conn.execute(
                     "SELECT SUM(CASE WHEN created_at_ms>=? THEN 1 ELSE 0 END), "
@@ -2431,7 +2501,7 @@ class CustomViewRepository:
                     "FROM ui_action_runs WHERE tenant_id=? AND view_id=? AND action_id=? "
                     "AND action_revision=? AND actor_principal_id=?",
                     (
-                        now_ms - 60_000, now_ms - 10 * 60_000,
+                        now_ms - 60_000, now_ms - _ACTION_STALE_MS,
                         access.tenant_id, view_id, action_id, action_revision,
                         access.principal_id,
                     ),

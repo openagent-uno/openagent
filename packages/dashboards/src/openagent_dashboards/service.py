@@ -356,6 +356,7 @@ class CustomViewService:
                 access,
                 input_value=frame.get("input"),
                 idempotency_key=idempotency_key,
+                observed=frame.get("observed"),
                 revision=subscription.revision,
             )
             await self.runtime.send_frame(
@@ -588,19 +589,23 @@ class CustomViewService:
         *,
         input_value: Any = None,
         idempotency_key: str,
+        observed: dict[str, Any] | None = None,
         revision: int | None = None,
     ) -> dict[str, Any]:
         action = await self.repository.action_definition(
             view_id, action_id, access, revision=revision,
         )
         value = self._validated_input(action, input_value)
-        run, created = await self.repository.begin_action_run(
-            view_id,
-            action_id,
-            access,
-            action_revision=int(action["revision"]),
-            idempotency_key=idempotency_key,
-        )
+        snapshot = self.runtime.action_snapshot(view_id) if observed is not None else contextlib.nullcontext()
+        async with snapshot:
+            run, created = await self.repository.begin_action_run(
+                view_id,
+                action_id,
+                access,
+                action_revision=int(action["revision"]),
+                idempotency_key=idempotency_key,
+                observed=observed,
+            )
         if not created:
             return run
         from openagent_core.core.on_behalf_context import (

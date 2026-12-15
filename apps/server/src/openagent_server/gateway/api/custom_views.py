@@ -525,6 +525,7 @@ async def handle_action(request: web.Request) -> web.StreamResponse:
             access,
             input_value=body.get("input"),
             idempotency_key=idempotency_key,
+            **({"observed": body["observed"]} if "observed" in body else {}),
             revision=_optional_int(body.get("revision"), field="revision"),
         )
         return web.json_response({"actionRun": result}, headers={"Cache-Control": "no-store"})

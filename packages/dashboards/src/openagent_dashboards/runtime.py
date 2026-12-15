@@ -108,7 +108,7 @@ class CustomViewRuntime:
         self._generation: dict[tuple[str, str], int] = {}
         self._pending_checkpoints: dict[tuple[str, str], _LiveDatum] = {}
         self._checkpoint_tasks: dict[tuple[str, str], asyncio.Task] = {}
-        self._data_locks: dict[tuple[str, str], asyncio.Lock] = {}
+        self._data_locks: dict[str, asyncio.Lock] = {}
         self._command_slots = asyncio.Semaphore(MAX_CONCURRENT_COMMANDS)
         self._freeze_task: asyncio.Task | None = None
         self._closed = False
@@ -127,12 +127,24 @@ class CustomViewRuntime:
     def command_slots(self) -> asyncio.Semaphore:
         return self._command_slots
 
-    def _data_lock(self, key: tuple[str, str]) -> asyncio.Lock:
-        lock = self._data_locks.get(key)
+    def _data_lock(self, view_id: str) -> asyncio.Lock:
+        # Actions observe all sources in one view. Hold the lock for state
+        # changes and the durable claim, never for a source fetch or action.
+        lock = self._data_locks.get(view_id)
         if lock is None:
             lock = asyncio.Lock()
-            self._data_locks[key] = lock
+            self._data_locks[view_id] = lock
         return lock
+
+    @contextlib.asynccontextmanager
+    async def action_snapshot(self, view_id: str):
+        # A live event can reach a client before its five-second checkpoint.
+        # Include every pending key, even a source the caller has not seen.
+        async with self._data_lock(view_id):
+            for key in tuple(self._pending_checkpoints):
+                if key[0] == view_id:
+                    await self._flush_checkpoint_locked(key)
+            yield
 
     async def _send(self, ws: Any, payload: dict[str, Any]) -> bool:
         try:
@@ -463,7 +475,7 @@ class CustomViewRuntime:
             expires_at_ms=item.get("expiresAt"),
         )
         task_key = (view_id, datum.key)
-        async with self._data_lock(task_key):
+        async with self._data_lock(view_id):
             self._pending_checkpoints.pop(task_key, None)
             timer = self._checkpoint_tasks.pop(task_key, None)
             if timer is not None:
@@ -485,7 +497,7 @@ class CustomViewRuntime:
         """Serialize an external write with pending realtime checkpoints."""
 
         task_key = (view_id, key)
-        async with self._data_lock(task_key):
+        async with self._data_lock(view_id):
             await self._flush_checkpoint_locked(task_key)
             item = await self.repository.set_data(
                 view_id, key, value, access, **kwargs,
@@ -581,7 +593,7 @@ class CustomViewRuntime:
         output_schema: Any = None,
     ) -> _LiveDatum:
         task_key = (view_id, key)
-        async with self._data_lock(task_key):
+        async with self._data_lock(view_id):
             current = self._live.get(task_key)
             if current is None:
                 stored = await self.repository.data_state_for_runtime(view_id, key)
@@ -618,17 +630,18 @@ class CustomViewRuntime:
         except asyncio.CancelledError:
             return
         finally:
-            self._checkpoint_tasks.pop(key, None)
+            if self._checkpoint_tasks.get(key) is asyncio.current_task():
+                self._checkpoint_tasks.pop(key, None)
 
     async def _flush_checkpoint(self, key: tuple[str, str]) -> None:
-        async with self._data_lock(key):
+        async with self._data_lock(key[0]):
             await self._flush_checkpoint_locked(key)
 
     async def _flush_checkpoint_locked(self, key: tuple[str, str]) -> None:
         timer = self._checkpoint_tasks.pop(key, None)
         if timer is not None and timer is not asyncio.current_task():
             timer.cancel()
-        datum = self._pending_checkpoints.pop(key, None)
+        datum = self._pending_checkpoints.get(key)
         if datum is None:
             return
         await self.repository.checkpoint_data(
@@ -637,6 +650,7 @@ class CustomViewRuntime:
             sequence=datum.sequence, status=datum.status,
             error_code=datum.error_code, expires_at=datum.expires_at_ms,
         )
+        self._pending_checkpoints.pop(key, None)
 
     async def _publish_error(
         self,
@@ -648,7 +662,7 @@ class CustomViewRuntime:
         code: str,
     ) -> None:
         task_key = (view_id, key)
-        async with self._data_lock(task_key):
+        async with self._data_lock(view_id):
             current = self._live.get(task_key)
             if current is None:
                 stored = await self.repository.data_state_for_runtime(view_id, key)

@@ -559,7 +559,133 @@ async def t_custom_view_runtime_action(ctx: TestContext) -> None:
             assert first["id"] == duplicate["id"] and duplicate["status"] == "completed"
             stored = await service.get(view["id"], alice)
             assert stored["data"]["points"]["value"] == [1]
+            from openagent_dashboards.repository import CustomViewConflict
+
+            receipt = stored["actionReceipts"]["append"]
+            assert receipt["id"] == first["id"] and receipt["status"] == "completed"
+            assert set(receipt) == {"id", "status", "createdAt", "completedAt"}
+            versions = {k: v["version"] for k, v in stored["data"].items()}
+            for snapshot in ({"versions": versions}, {"receiptId": first["id"], "versions": {}}):
+                try:
+                    await service.invoke_action(
+                        view["id"], "append", alice, input_value=2,
+                        idempotency_key="other-device", observed=snapshot,
+                    )
+                except CustomViewConflict:
+                    pass
+                else:
+                    raise AssertionError("Stale state must not authorize a second write")
+            snapshot = {"receiptId": first["id"], "versions": versions}
+            next_run = await service.invoke_action(
+                view["id"], "append", alice, input_value=2,
+                idempotency_key="other-device", observed=snapshot,
+            )
+            retry = await service.invoke_action(
+                view["id"], "append", alice, input_value=2,
+                idempotency_key="other-device", observed=snapshot,
+            )
+            assert retry["id"] == next_run["id"] != first["id"]
+            assert (await service.get(view["id"], alice))["data"]["points"]["value"] == [1, 2]
+            # A live value is visible before the scheduled SQLite checkpoint.
+            # The old client snapshot cannot write; the freshly displayed one can.
+            current = await service.get(view["id"], alice)
+            live = await service.runtime._publish_source_value(
+                view["id"], "sample", tenant_id=alice.tenant_id, value=99,
+                generation=2, expires_at=None,
+            )
+            snapshot = {
+                "receiptId": next_run["id"],
+                "versions": {k: v["version"] for k, v in current["data"].items()},
+            }
+            frame = {
+                "type": "ui_action", "subscriptionId": "sub-1", "actionId": "append",
+                "idempotencyKey": "after-live", "input": 3, "observed": snapshot,
+            }
+            try:
+                await service.handle_ws_frame(ws, frame, alice)
+            except CustomViewConflict:
+                pass
+            else:
+                raise AssertionError("The client did not see the most recent live value")
+            assert (await service.get(view["id"], alice))["data"]["sample"]["version"] == live.version
+            fresh = await service.runtime._publish_source_value(
+                view["id"], "sample", tenant_id=alice.tenant_id, value=100,
+                generation=2, expires_at=None,
+            )
+            snapshot["versions"]["sample"] = fresh.version
+            assert await service.handle_ws_frame(ws, frame, alice)
+            assert ws.frames[-1]["type"] == "ui_action_result"
+            assert ws.frames[-1]["result"]["status"] == "completed"
+            assert (await service.get(view["id"], alice))["data"]["points"]["value"] == [2, 3]
             await service.unsubscribe(ws, "sub-1")
+        finally:
+            await service.close()
+            await db.close()
+
+
+@test("custom_views", "uncertain action outcomes need a matching snapshot and explicit confirmation")
+async def t_custom_view_uncertain_actions(ctx: TestContext) -> None:
+    from unittest.mock import patch
+    from openagent_dashboards.repository import CustomViewConflict
+    from openagent_dashboards.service import CustomViewService
+
+    with tempfile.TemporaryDirectory(prefix="oa-ui-uncertain-") as raw:
+        db = await _db(Path(raw))
+        service = CustomViewService(db)
+        alice = _access("tenant-a", "alice")
+        try:
+            view = await service.create(
+                alice, surface="sidebar", title="Receipts", markup='<button action="append">Add</button>',
+                actions={"append": {"kind": "set_data", "config": {"key": "points", "mode": "append"}}},
+            )
+            repo = service.repository
+            action = (view["id"], "append", alice)
+
+            async def rejected(observed):
+                try:
+                    await service.invoke_action(
+                        *action, input_value=1, idempotency_key="retry", observed=observed,
+                    )
+                except CustomViewConflict:
+                    return
+                raise AssertionError("Retry accepted without the exact confirmed receipt and values")
+
+            first, created = await repo.begin_action_run(
+                *action, action_revision=view["revision"], idempotency_key="interrupted",
+            )
+            assert created
+            snapshot = {"receiptId": first["id"], "versions": {}, "retryUncertain": True}
+            await rejected(snapshot)
+            with patch("openagent_dashboards.repository._now_ms", return_value=first["createdAt"] + 600_001):
+                receipt = (await service.get(view["id"], alice))["actionReceipts"]["append"]
+                assert receipt["status"] == "uncertain"
+                await rejected(None)
+                await rejected({**snapshot, "retryUncertain": False})
+                await rejected({**snapshot, "retryUncertain": 1})
+                await rejected({**snapshot, "receiptId": "unrelated"})
+                await rejected({**snapshot, "versions": {"points": 1}})
+                replay = await service.invoke_action(
+                    *action, input_value=1, idempotency_key="interrupted", observed=snapshot,
+                )
+                assert replay["id"] == first["id"] and replay["status"] == "uncertain"
+
+            # A late success invalidates a confirmation even with the same receipt ID.
+            await repo.finish_action_run(first["id"], result={"ok": True})
+            await rejected(snapshot)
+            timed_out, _ = await repo.begin_action_run(
+                *action, action_revision=view["revision"], idempotency_key="timed-out",
+            )
+            await repo.finish_action_run(timed_out["id"], error_code="TimeoutError")
+            receipt = (await service.get(view["id"], alice))["actionReceipts"]["append"]
+            assert receipt["status"] == "uncertain" and receipt["id"] == timed_out["id"]
+            await rejected(snapshot)
+            snapshot["receiptId"] = receipt["id"]
+            for _ in range(2):
+                retry = await service.invoke_action(
+                    *action, input_value=1, idempotency_key="retry", observed=snapshot,
+                )
+                assert retry["status"] == "completed" and retry["id"] != receipt["id"]
+            assert (await service.get(view["id"], alice))["data"]["points"]["value"] == [1]
         finally:
             await service.close()
             await db.close()
@@ -899,6 +1025,9 @@ async def t_custom_view_action_process_cleanup(ctx: TestContext) -> None:
             )
             assert terminal["status"] == "failed"
             assert terminal["error"] == "CancelledError"
+            cancelled_receipt = (await service.get(view["id"], alice))["actionReceipts"]["cancel"]
+            assert cancelled_receipt["status"] == "uncertain"
+            assert cancelled_receipt["id"] == terminal["id"]
             assert terminal["completedAt"] is not None
 
             try:
@@ -1546,7 +1675,15 @@ async def t_custom_view_rest(ctx: TestContext) -> None:
             )
             assert action.status == 200, await action.text()
             loaded = await client.get(f"/api/ui/views/{view_id}")
-            assert (await loaded.json())["view"]["data"]["answer"]["value"] == 42
+            current = (await loaded.json())["view"]
+            assert current["data"]["answer"]["value"] == 42
+            receipt = current["actionReceipts"]["set"]
+            assert receipt["id"] == (await action.json())["actionRun"]["id"]
+            stale = await client.post(
+                f"/api/ui/views/{view_id}/actions/set",
+                json={"idempotencyKey": "rest-stale", "observed": {"receiptId": None, "versions": {}}},
+            )
+            assert stale.status == 409, await stale.text()
 
             # Assets are immutable-revision scoped and re-use the View ACL.
             asset = root / "ui" / "views" / view_id / "revisions" / "1" / "assets" / "pixel.png"
