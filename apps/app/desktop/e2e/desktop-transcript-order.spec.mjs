@@ -114,12 +114,13 @@ test.use({
   }),
 });
 
-async function openTranscript(page, { anchor, live = false, pausedRequest, sharedDelivery = false } = {}) {
+async function openTranscript(page, { anchor, live = false, pausedRequest, sharedDelivery = false, rows, map = false } = {}) {
   const webRoot = process.env.OPENAGENT_E2E_WEB_ROOT
     || fileURLToPath(new URL('../../universal/dist', import.meta.url));
   const gateway = await new TranscriptGateway({ webRoot, accountId: 'transcript-fixture',
     networkId: 'transcript-network', deviceId: 'fixture-device', agentNodeId: 'fixture-agent' }).start();
   if (live) gateway.transcriptRows = messages.filter(row => row.run_id !== 'fixture-run-8');
+  if (rows) gateway.transcriptRows = rows;
   gateway.sharedDelivery = sharedDelivery;
   if (sharedDelivery) await page.routeWebSocket('**/ws/collaboration', socket => {
     socket.send(JSON.stringify({ type: 'auth_ok', shared: true }));
@@ -129,7 +130,14 @@ async function openTranscript(page, { anchor, live = false, pausedRequest, share
   const errors = [];
   page.on('pageerror', error => errors.push(String(error)));
   await page.route('**/*', route => {
-    if (new URL(route.request().url()).origin === gateway.baseUrl) return route.continue();
+    const url = new URL(route.request().url());
+    if (map && url.origin === 'https://tiles.openfreemap.org') {
+      if (process.env.OPENAGENT_LIVE_MAP === '1') return route.continue();
+      return route.fulfill({ headers:{'access-control-allow-origin':'*'}, json:{
+        version:8, sources:{}, layers:[{ id:'base',type:'background',paint:{'background-color':'#e1e9f0'} }]
+      }});
+    }
+    if (url.origin === gateway.baseUrl) return route.continue();
     return route.abort();
   });
   await page.addInitScript(({ port, accountId, platform }) => {
@@ -529,4 +537,83 @@ test('replays an active turn after disconnect and renders the completed answer o
   } finally {
     await gateway.close();
   }
+});
+
+test('ordered rich reply keeps the attachment and drafts a follow-up only on click', async ({page}, testInfo) => {
+  const block = {
+    version: 1, type: 'carousel', title: 'Saved notes', fallback: 'Two notes',
+    checkedAt: '2026-08-01T09:30:00Z', refreshAsk: 'Check the latest notes',
+    items: [
+      {title: 'Design review', subtitle: 'Monday', detail: 'Compare the two layouts.', badge: '1', label: 'Review', ask: 'Review the design notes'},
+      {title: 'Roadmap', subtitle: 'Thursday', badge: '2', label: 'Read', ask: 'Read the roadmap'},
+    ],
+  };
+  const attachment = { type: 'file', filename: 'notes.txt', artifact_id: 'art_notes', size_bytes: 5 };
+  const rows = [{ ...messages[0], text: 'What did we discuss this week?' }, {
+    ...messages[0], id: 'rich', ordinal: 2, author: {kind:'agent'}, role:'assistant',
+    text: 'This weekTwo notes', parts: [textPart('This week'), {kind:'ui_block', block}, {kind:'attachment', attachment}],
+  }];
+  const { gateway, errors } = await openTranscript(page, { rows });
+  try {
+    const title = page.getByText('Saved notes', { exact: true });
+    await expect(title).toBeVisible();
+    await page.getByRole('button', {name: 'Next', exact:true}).click();
+    await expect(page.locator('section.active h4')).toHaveText('Roadmap');
+    await page.getByRole('button', {name:'Read the roadmap'}).click();
+    await expect(page.locator('textarea').last()).toHaveValue('Read the roadmap');
+    await page.route('**/api/artifacts/art_notes/content',route=>route.fulfill({contentType:'text/plain',body:'notes'}));
+    const downloading = page.waitForEvent('download',{timeout:5000});
+    await page.getByLabel('Download notes.txt').click();
+    const downloaded = await downloading;
+    const { readFile } = await import('node:fs/promises');
+    expect(await readFile(await downloaded.path(),'utf8')).toBe('notes');
+    await reconnect(gateway);
+    await page.reload();
+    await expect(title).toHaveCount(1);
+    await expect(page.getByLabel('Download notes.txt')).toHaveCount(1);
+    await expect(page.locator('time[datetime="2026-08-01T09:30:00Z"]')).toHaveCount(1);
+    const draft = page.locator('textarea').last();
+    await expect(draft).not.toHaveValue('Check the latest notes');
+    await draft.fill('');
+    await page.getByRole('button',{name:'Refresh',exact:true}).click();
+    await expect(draft).toHaveValue('Check the latest notes');
+    await page.screenshot({path:testInfo.outputPath('rich.png')});
+    expect(errors).toEqual([]);
+  } finally {
+    await gateway.close();
+  }
+});
+
+test('map pins follow the same selection as the place carousel', async ({page}, testInfo) => {
+  const block = {version:1,type:'places',title:'Due tappe a Milano',fallback:'Duomo e Castello',
+    items:[{title:'Duomo',lat:45.4642,lon:9.19,subtitle:'Piazza del Duomo'},
+      {title:'Castello Sforzesco',lat:45.47,lon:9.179,subtitle:'Piazza Castello'}]};
+  const rows = [{ ...messages[0], text:'Mostrami due tappe a Milano' }, {
+    ...messages[0], id:'places', ordinal:2, author:{kind:'agent'}, role:'assistant',
+    text:block.fallback, parts:[{kind:'ui_block',block}],
+  }];
+  const workerErrors = [];
+  let tiles = 0;
+  page.on('response', res => {
+    const url = new URL(res.url());
+    if (url.origin === 'https://tiles.openfreemap.org' && url.pathname.endsWith('.pbf') && res.ok()) tiles++;
+  });
+  page.on('console', msg => {
+    if (msg.type() === 'error' && /worker|is not defined|content security policy/i.test(msg.text())) workerErrors.push(msg.text().slice(0,220));
+  });
+  const { gateway, errors } = await openTranscript(page,{rows,map:true});
+  try {
+    await expect(page.locator('button.pin')).toHaveCount(2);
+    await expect(page.locator('canvas.maplibregl-canvas')).toBeVisible();
+    await page.locator('button.pin').nth(1).click();
+    await expect(page.locator('section.active h4')).toHaveText('Castello Sforzesco');
+    await page.getByRole('button',{name:'Previous'}).click();
+    await expect(page.locator('button.pin').first()).toHaveAttribute('aria-pressed','true');
+    if (process.env.OPENAGENT_LIVE_MAP === '1') {
+      await expect.poll(() => tiles, {timeout:15000}).toBeGreaterThan(0);
+      await page.waitForTimeout(1200);
+    }
+    await page.screenshot({path:testInfo.outputPath('map.png')});
+    expect([...errors, ...workerErrors]).toEqual([]);
+  } finally { await gateway.close(); }
 });

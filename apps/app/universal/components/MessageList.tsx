@@ -12,7 +12,8 @@
  * tail-shows the last few turns); omit for the full transcript.
  */
 
-import { Fragment, memo, useEffect, useRef, useState, useMemo, type ReactNode, type RefObject } from 'react';
+import ResponseCard from './ResponseCard';
+import { createContext, useContext, Fragment, memo, useEffect, useRef, useState, useMemo, type ReactNode, type RefObject } from 'react';
 import Feather from '@expo/vector-icons/Feather';
 import { ActivityIndicator, Clipboard, View, Text, TextInput, TouchableOpacity, StyleSheet, Platform, type ScrollView } from 'react-native';
 import {
@@ -542,7 +543,7 @@ const UserMessage = memo(function UserMessage({
             </View>
           </>
         ) : (
-          parts?.length ? <OrderedParts parts={parts} />
+          parts?.length ? <OrderedParts parts={parts} authoredByUser />
             : text ? <Markdown text={text} /> : null
         )}
         {!editing && !parts?.length && <AttachmentBlock attachments={attachments} />}
@@ -616,11 +617,18 @@ const AssistantMessage = memo(function AssistantMessage({
   );
 });
 
+// The active composer owns the draft. A rendered response can propose a
+// follow-up but cannot silently submit messages or invoke a local tool.
+export const ResponseDraft = createContext<((text: string) => void) | undefined>(undefined);
+
 const OrderedParts = memo(function OrderedParts({
   parts,
+  authoredByUser = false,
 }: {
   parts: MessagePart[];
+  authoredByUser?: boolean;
 }) {
+  const onAsk = useContext(ResponseDraft);
   return (
     <Fragment>
       {parts.map((part, index) => {
@@ -635,6 +643,10 @@ const OrderedParts = memo(function OrderedParts({
               downloadable
             />
           );
+        }
+        if (part.kind === 'ui_block') {
+          if (authoredByUser) return <Text key={index}>{part.block.fallback}</Text>;
+          return <ResponseCard key={'block-' + index} block={part.block} parts={parts} onAsk={onAsk} />;
         }
         return (
           <UIViewSurface

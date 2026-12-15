@@ -2077,9 +2077,10 @@ def _message_json_full(
             and isinstance(part.get("attachment"), dict)
         ]
         public_text = "".join(
-            str(part.get("text") or "")
+            str((part.get("block") or {}).get("fallback") or "")
+            if part.get("kind") == "ui_block" else str(part.get("text") or "")
             for part in ordered
-            if part.get("kind") == "text"
+            if part.get("kind") in {"text", "ui_block"}
         ).strip()
         return {
             "id": str(row["id"]),

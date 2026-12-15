@@ -49,3 +49,30 @@ test('metadata-less collaboration gateway creates a new session through PATCH', 
   assert.deepEqual(requests.map(({ method }) => method), ['GET', 'GET', 'PATCH']);
   assert.deepEqual(JSON.parse(requests[2].body), { title: 'First message' });
 });
+
+test('capability upgrade has one deadline, ignores duplicate offers and late acknowledgements', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const ws = new OpenAgentWS('ws://127.0.0.1:8765/ws');
+  const frames = [];
+  ws.send = frame => frames.push(frame);
+  const base = { type: 'app_capability_registered', dashboard_tools: 1, connection_id: 'initial' };
+  const offer = { ...base, response_ui_available: 1 };
+  const accepted = { ...base, response_ui: 1, connection_id: 'upgraded' };
+  ws.offerAppCapabilities();
+  const pending = ws.dashboardConnection();
+  ws.handleAppRegistration(offer);
+  ws.handleAppRegistration(offer);
+  assert.deepEqual(frames.map(frame => frame.response_ui), [undefined, 1]);
+  t.mock.timers.tick(5001);
+  assert.equal(await pending, undefined);
+  ws.handleAppRegistration(accepted);
+  assert.equal(await ws.dashboardConnection(), undefined);
+  ws.offerAppCapabilities();
+  ws.handleAppRegistration(offer);
+  ws.handleAppRegistration(accepted);
+  t.mock.timers.tick(5001);
+  assert.equal(await ws.dashboardConnection(), 'upgraded');
+  ws.offerAppCapabilities();
+  ws.handleAppRegistration(base);
+  assert.equal(await ws.dashboardConnection(), 'initial');
+});

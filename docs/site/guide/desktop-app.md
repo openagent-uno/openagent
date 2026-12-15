@@ -129,3 +129,27 @@ Read [the usage guide](./connectors.md), [configuration/recovery](./connector-op
 and [release status](./connector-status.md) before assuming this candidate UI is
 present in a currently installed public build. OAuth availability is decided by
 the authenticated receiving server and provider configuration.
+
+## Interactive replies
+
+Chat can display lists, comparison tables, image galleries, carousels, charts,
+places, numeric forms and bounded mini-apps in the same reply as text and files.
+Select a marker or card to inspect a location. Map data comes from OpenFreeMap
+when visible. The list remains usable when the map is unavailable. Selecting
+a suggested follow-up adds it to the current draft for review. Reopening a
+conversation does not send that draft or run an action. A dated result keeps
+its original data. Use Refresh when offered to request an updated result
+in the same chat. Sort comparison rows by value without sending another turn.
+
+The app advertises response UI on stream open. For shared chat the server
+first accepts the existing dashboard registration. An updated app upgrades
+only after the server offers the new format. Disconnection clears that grant.
+Older readers can use the fallback text. Stored dashboard assets are downloaded
+from their own revision. Markdown export retains captions and filenames and
+omits internal links, programs and credentials.
+
+The candidate runtime is pinned in the server lock. Verify its wheel digests
+in `apps/server/vendor/response-runtime/SHA256SUMS` and run `uv sync --locked`.
+The universal app uses the package pinned in its npm lock and requires a native
+rebuild for the share sheet and WebView dependencies. Roll back the renderer
+preference before the server and preserve the history database.

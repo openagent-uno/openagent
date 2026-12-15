@@ -42,7 +42,7 @@ export const PRODUCTION_CSP = [
   // the renderer never fetches arbitrary remote pixels.
   "img-src 'self' data: blob: http://127.0.0.1:* http://localhost:*",
   "media-src 'self' data: blob: http://127.0.0.1:* http://localhost:*",
-  "connect-src 'self' http://127.0.0.1:* ws://127.0.0.1:* http://localhost:* ws://localhost:*",
+  "connect-src 'self' http://127.0.0.1:* ws://127.0.0.1:* http://localhost:* ws://localhost:* https://tiles.openfreemap.org",
   "worker-src 'self' blob:",
   "frame-src 'self' blob:",
   "object-src 'none'",

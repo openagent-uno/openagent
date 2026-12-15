@@ -57,8 +57,13 @@ class DashboardCapabilities:
         self.service = service if service is not None else service_for_gateway(gateway)
         self.bindings: dict[str, _AppBinding] = {}
         self.registrations: set[str] = set()
+        self.response_clients: set[str] = set()
 
     def register_connection(self, connection_id, frame):
+        frame = dict(frame)
+        rich = 'response_ui' in frame
+        if rich and (type(frame['response_ui']) is not int or frame.pop('response_ui') != 1):
+            raise ValueError('Unsupported response capability')
         if (frame != {'type':'app_capability_register','product':'openagent-app','dashboard_tools':1}
                 or type(frame.get('dashboard_tools')) is not int):
             raise ValueError('Unsupported App capability registration')
@@ -66,10 +71,19 @@ class DashboardCapabilities:
         if socket is None or getattr(socket,'closed',False):
             raise PermissionError('App connection is unavailable')
         self.registrations.add(connection_id)
-        return {'type':'app_capability_registered','connection_id':connection_id,'dashboard_tools':1}
+        result = {'type':'app_capability_registered','connection_id':connection_id,'dashboard_tools':1}
+        if rich:
+            self.response_clients.add(connection_id)
+        else:
+            self.response_clients.discard(connection_id)
+            result['response_ui_available'] = 1
+        return result
 
     def resolve_ingress(self, connection_id, identity, request_id, *, client_instance_id=None):
-        capabilities=tuple(sorted({'dashboard_tools':1,'custom_ui_version':1,'inline_ui':True,'sidebar_ui':True}.items()))
+        offered = {'dashboard_tools': 1, 'custom_ui_version': 1, 'inline_ui': True, 'sidebar_ui': True}
+        if connection_id in self.response_clients:
+            offered['response_ui'] = 1
+        capabilities = tuple(sorted(offered.items()))
         epoch=getattr(self.gateway,'_chat_client_auth_epochs',{}).get(connection_id)
         if not isinstance(epoch,int):
             raise PermissionError('App connection is unavailable')
@@ -170,6 +184,7 @@ class DashboardCapabilities:
 
     def revoke_connection(self, catalog, connection_id):
         self.registrations.discard(connection_id)
+        self.response_clients.discard(connection_id)
         for source_id, binding in tuple(self.bindings.items()):
             if binding.ingress.connection_id == connection_id:
                 catalog.revoke_lease(binding.lease)

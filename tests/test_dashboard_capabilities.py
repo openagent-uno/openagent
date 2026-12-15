@@ -47,6 +47,25 @@ class DashboardTests(unittest.IsolatedAsyncioTestCase):
         self.runtime = SimpleNamespace(capabilities=self.catalog,settings=SimpleNamespace(workspace=self.path),
             authorize=self.authorize_required,services=SimpleNamespace(store=self))
 
+    async def test_response_registration_requires_current_socket_and_explicit_upgrade(self):
+        frame = {"type": "app_capability_register", "product": "openagent-app", "dashboard_tools": 1}
+        register = self.adapter.register_connection
+        def supported():
+            ingress = self.adapter.resolve_ingress("connection", self.identity, "request")
+            return ingress.turn_context.supports_client_capability("response_ui")
+        self.assertFalse(supported())
+        self.assertEqual(register("connection", frame)["response_ui_available"], 1)
+        self.assertFalse(supported())
+        with self.assertRaises(ValueError):
+            register("connection", dict(frame, response_ui=True))
+        self.assertNotIn("response_ui_available", register("connection", dict(frame, response_ui=1)))
+        self.assertTrue(supported())
+        self.adapter.revoke_connection(self.catalog, "connection")
+        with self.assertRaises(PermissionError):
+            supported()
+        register("connection", frame)
+        self.assertFalse(supported())
+
     async def authorize(self, context, action, resource, *, audience=()):
         return self.adapter.authorize_source(context,action,resource,audience=audience) is True
 

@@ -320,3 +320,37 @@ test('action invocation is fail-closed when canExecute is absent or not a boolea
   assert.equal(normalizeUIView({ ...view(), canExecute: 1 }).canExecute, false);
   assert.equal(normalizeUIView({ ...view(), can_execute: true, canExecute: undefined }).canExecute, true);
 });
+
+test('double taps share one invocation, uncertain retries retain the receipt key', async () => {
+  const calls = [];
+  const deferred = Promise.withResolvers();
+  apiMock.invokeUIViewAction = async (...args) => {
+    calls.push(args);
+    return calls.length === 1 ? deferred.promise : { ok:true };
+  };
+  apiMock.getUIView = async () => view({revision:7});
+  useUIViews.setState({views:{'view-1':view({revision:7})}});
+  const act = (amount=1) => useUIViews.getState().invokeAction('view-1','apply',{amount},7);
+  const pending = [act(),act()];
+  assert.equal(calls.length,1);
+  deferred.reject(new Error('Lost receipt'));
+  const results = await Promise.allSettled(pending);
+  assert.ok(results.every(result => result.status === 'rejected'));
+  await assert.rejects(act(2),/previous action/);
+  await act();
+  assert.equal(calls.length,2);
+  assert.equal(calls[0][3],calls[1][3]);
+});
+
+test('late receipt cannot refresh a view in another account', async () => {
+  const pending = Promise.withResolvers();
+  let read = false;
+  apiMock.invokeUIViewAction = async () => pending.promise;
+  apiMock.getUIView = async () => { read = true; return view({revision:7}); };
+  useUIViews.setState({views:{'view-1':view({revision:7})}});
+  const result = useUIViews.getState().invokeAction('view-1','apply',{},7);
+  useUIViews.getState().clear();
+  pending.resolve({ok:true});
+  await assert.rejects(result,/Account changed/);
+  assert.equal(read,false);
+});

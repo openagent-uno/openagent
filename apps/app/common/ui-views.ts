@@ -134,6 +134,7 @@ export interface UICapabilities {
 export type MessagePart =
   | { kind: 'text'; text: string }
   | { kind: 'attachment'; attachment: AttachmentRef }
+  | { kind: 'ui_block'; block: Record<string, unknown> & { fallback: string } }
   | { kind: 'ui_view'; view_id: string; revision: number };
 
 export type RenderableAttachment = AttachmentRef;
@@ -220,6 +221,15 @@ export function normalizeMessageParts(
     const kind = row.kind ?? row.type;
     if (kind === 'text' && typeof row.text === 'string') {
       out.push({ kind: 'text', text: row.text });
+      continue;
+    }
+    if (kind === 'ui_block') {
+      // Keep display data opaque. The versioned renderer validates each block
+      // independently, including on restore and when a format is disabled.
+      const block = row.block as Record<string, unknown> | undefined;
+      if (block && typeof block.fallback === 'string' && block.fallback.length <= 2048) {
+        out.push({ kind, block: { ...block, fallback: block.fallback } });
+      }
       continue;
     }
     if (kind === 'ui_view') {

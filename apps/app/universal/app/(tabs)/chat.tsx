@@ -38,7 +38,8 @@ import { useSessionHandoff } from '../../components/SessionHandoff';
 import MessageComposer, { type PendingFile, type SlashCommand } from '../../components/MessageComposer';
 import { attachmentDraftKey, newPendingFileId, updateDraftFiles, useDraftFiles } from '../../stores/attachmentDrafts';
 import { SessionGoalBar } from '../../components/SessionGoal';
-import MessageList from '../../components/MessageList';
+import { transcriptBody } from '../../../common/response-export';
+import MessageList, { ResponseDraft } from '../../components/MessageList';
 import TurnRail from '../../components/transcript/TurnRail';
 import TranscriptLoadingPill from '../../components/transcript/TranscriptLoadingPill';
 import { TranscriptController } from '../../components/transcript/TranscriptController';
@@ -172,6 +173,12 @@ export default function ChatScreen() {
     [confirm, draftAccountId, removeSession],
   );
   const [input, setInput] = useState('');
+  const insertResponseDraft = useCallback((message: string) => {
+    setInput(current => {
+      if (current === message || current.endsWith('\n\n' + message)) return current;
+      return current ? current + '\n\n' + message : message;
+    });
+  }, []);
   const draftKey = attachmentDraftKey(draftAccountId, activeSessionId);
   const pendingFiles = useDraftFiles(draftKey);
   const setPendingFiles = useCallback((update: (prev: PendingFile[]) => PendingFile[]) => {
@@ -1061,16 +1068,10 @@ export default function ChatScreen() {
     for (const m of ses.messages) {
       if (m.role === 'tool') continue;
       if (m.role === 'user') {
-        lines.push('## You', '', m.text || '_(empty)_', '');
-        if (m.attachments?.length) {
-          for (const a of m.attachments) {
-            lines.push(`- attached ${a.type}: \`${a.filename}\``);
-          }
-          lines.push('');
-        }
+        lines.push('## You', '', transcriptBody(m), '');
       } else if (m.role === 'assistant') {
         const tag = m.model ? `## OpenAgent (${m.model})` : '## OpenAgent';
-        lines.push(tag, '', m.text || '_(empty)_', '');
+        lines.push(tag, '', transcriptBody(m), '');
       }
     }
     const blob = new Blob([lines.join('\n')], { type: 'text/markdown;charset=utf-8' });
@@ -1832,6 +1833,7 @@ export default function ChatScreen() {
                     </View>
                   </View>
                 )}
+                <ResponseDraft.Provider value={insertResponseDraft}>
                 <MessageList
                   sessionId={activeSession.id}
                   messages={displayMessages}
@@ -1855,6 +1857,7 @@ export default function ChatScreen() {
                   hasMoreBefore={activeSession.messageWindow?.hasMoreBefore}
                   loadPage={handleLoadPage}
                 />
+                </ResponseDraft.Provider>
               </View>
             </ScrollView>
             {!activeSession.accessRevoked ? (

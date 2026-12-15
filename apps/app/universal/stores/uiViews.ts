@@ -354,6 +354,11 @@ function errorMessage(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }
 
+// One in-flight command per rendered action. If the transport loses its
+// receipt, only a retry of the same input may reuse its key in this account.
+type ActionAttempt = { key: string; input: string; pending?: Promise<unknown> };
+const attempts = new Map<string, ActionAttempt>();
+
 function idempotencyKey(): string {
   if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') return crypto.randomUUID();
   return `ui-${Date.now()}-${Math.random().toString(36).slice(2)}`;
@@ -636,6 +641,7 @@ export const useUIViews = create<UIViewState>((set, get) => ({
     if (ws) {
       for (const sub of activeSubscriptions.values()) ws.unsubscribeUIView(sub.subscriptionId);
     }
+    attempts.clear();
     activeSubscriptions.clear();
     lastSequences.clear();
     get().unbind?.();
@@ -771,15 +777,38 @@ export const useUIViews = create<UIViewState>((set, get) => ({
     if (rendered?.canExecute !== true) {
       throw new Error('This view is read-only for the current account');
     }
-    const key = idempotencyKey();
-    // REST is the reliable request/response path; the WS action frame remains
-    // available for future streaming actions but is not duplicated here.
-    const result = await invokeUIViewAction(viewId, actionId, input, key, actionRevision);
-    await get().loadView(
-      viewId,
-      pinnedRefreshRevision != null ? { revision: pinnedRefreshRevision, force: true } : true,
-    );
-    return result;
+    const slot = JSON.stringify([get().accountId, viewId, actionRevision, actionId]);
+    const serialized = JSON.stringify([input]);
+    const previous = attempts.get(slot);
+    if (previous && previous.input !== serialized) {
+      throw new Error('Check the previous action before changing its input.');
+    }
+    if (previous?.pending) return previous.pending;
+    const attempt: ActionAttempt = previous ?? { key: idempotencyKey(), input: serialized };
+    attempts.set(slot, attempt);
+    attempt.pending = (async () => {
+      try {
+        const result = await invokeUIViewAction(viewId, actionId, input, attempt.key, actionRevision);
+        if (attempts.get(slot) !== attempt) throw new Error('Account changed');
+        await get().loadView(
+          viewId,
+          pinnedRefreshRevision != null ? { revision: pinnedRefreshRevision, force: true } : true,
+        );
+        if (attempts.get(slot) !== attempt) throw new Error('Account changed');
+        attempts.delete(slot);
+        return result;
+      } catch (error) {
+        // A definitive rejection can be corrected. Timeouts and unknown
+        // outcomes must retain the original server idempotency key.
+        const status = (error as { status?: number })?.status;
+        if (status && [400, 401, 403, 404, 409, 422].includes(status) && attempts.get(slot) === attempt) {
+          attempts.delete(slot);
+        }
+        attempt.pending = undefined;
+        throw error;
+      }
+    })();
+    return attempt.pending;
   },
 
   reactivate: async (viewId) => {

@@ -81,6 +81,7 @@ config.resolver.resolveRequest = (context, moduleName, platform) => {
   }
   if (
     moduleName.startsWith('@openagent/desktop-tools/') ||
+    moduleName.startsWith('@openagent/response-ui/') ||
     moduleName === 'shiki' ||
     moduleName.startsWith('shiki/') ||
     moduleName.startsWith('@shikijs/') ||

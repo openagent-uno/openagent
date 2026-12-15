@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 
 import {
+  DASHBOARD_FRAME_CSP,
   DEFAULT_DEV_SERVER_PORT,
   isAllowedExternalUrl,
   isAllowedRendererNavigation,
@@ -58,4 +59,11 @@ test('production CSP disables eval, objects and framing', () => {
   assert.match(PRODUCTION_CSP, /frame-ancestors 'none'/);
   assert.doesNotMatch(PRODUCTION_CSP, /unsafe-eval/);
   assert.doesNotMatch(PRODUCTION_CSP, /img-src[^;]*https:/);
+});
+
+test('only the trusted renderer can load the default map style and vector tiles', () => {
+  const connect = PRODUCTION_CSP.split('; ').find(entry => entry.startsWith('connect-src '));
+  assert.deepEqual(connect.split(' ').filter(item => item.startsWith('https:')), ['https://tiles.openfreemap.org']);
+  assert.match(DASHBOARD_FRAME_CSP, /connect-src 'none'/);
+  assert.doesNotMatch(DASHBOARD_FRAME_CSP, /openfreemap/);
 });

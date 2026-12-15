@@ -127,6 +127,7 @@ export class OpenAgentWS {
   private appRegistrationComplete: ((id: string | undefined) => void) | undefined;
   private appRegistrationTimer: ReturnType<typeof setTimeout> | undefined;
 
+  private responseUpgradeSent = false;
   private presentationActive = true;
   setPresentationActive(active: boolean): void {
     if (this.presentationActive === active) return;
@@ -145,6 +146,7 @@ export class OpenAgentWS {
     this.send({ type: 'app_capability_register', product: 'openagent-app', dashboard_tools: 1 });
   }
   private clearAppRegistration(): void {
+    this.responseUpgradeSent = false;
     if (this.appRegistrationTimer) clearTimeout(this.appRegistrationTimer);
     this.appRegistrationTimer = undefined;
     this.appConnectionId = undefined;
@@ -155,6 +157,15 @@ export class OpenAgentWS {
   private handleAppRegistration(message: ServerMessage): void {
     if (!this.presentationActive) return;
     if (message.type === 'app_capability_registered' && message.dashboard_tools === 1 && message.connection_id) {
+      if (!this.appRegistrationComplete) return;
+      // Legacy servers reject extra registration fields. Upgrade only
+      // after the server offers response blocks on this socket.
+      if (message.response_ui_available === 1 && message.response_ui !== 1) {
+        if (this.responseUpgradeSent) return;
+        this.responseUpgradeSent = true;
+        this.send({ type: 'app_capability_register', product: 'openagent-app', dashboard_tools: 1, response_ui: 1 });
+        return;
+      }
       if (this.appRegistrationTimer) clearTimeout(this.appRegistrationTimer);
       this.appRegistrationTimer = undefined;
       this.appConnectionId = message.connection_id;
@@ -634,6 +645,7 @@ export class OpenAgentWS {
       client_capabilities: {
         attachments: true,
         ordered_parts: true,
+        response_ui: 1,
         inline_ui: true,
         sidebar_ui: true,
         custom_ui_version: 1,

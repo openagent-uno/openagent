@@ -125,3 +125,28 @@ test('the request deadline remains active after headers until body completion', 
     await rejected; assert.equal(timers.size, 0);
   } finally { globalThis.setTimeout = previousSet; globalThis.clearTimeout = previousClear; }
 }));
+
+test('view download stays on its authenticated, immutable revision', () => fixture(async () => {
+  const path = '/api/ui/views/view_123/revisions/7/assets/files/report.pdf';
+  assert.equal(api.attachmentUrl({type:'file',filename:'report.pdf',path}), 'http://127.0.0.1:1'+path);
+  assert.match(api.fileUrl(path.replace('files/', '../')), /\/api\/files\?path=/);
+}));
+
+test('thumbnail access is bounded and an account change invalidates in-flight bytes', () => fixture(async () => {
+  const ref = {artifact_id:'art-42', type:'image',filename:'example.png'};
+  const controller = new AbortController();
+  let requests = 0;
+  const body = deferred();
+  globalThis.fetch = async url => {
+    requests++;
+    assert.match(url,/\/api\/artifacts\/art-42\/content$/);
+    return {...response(null),headers:new Headers({'content-type':'image/png'}),arrayBuffer:()=>body.promise};
+  };
+  assert.equal(await api.responseThumbnail({...ref,size_bytes:3200000},controller.signal),undefined);
+  assert.equal(requests,0);
+  const preview = api.responseThumbnail(ref,controller.signal);
+  await new Promise(resolve => setImmediate(resolve));
+  api.setBaseUrl('127.0.0.1',2);
+  body.resolve(new Uint8Array([1,2,3]).buffer);
+  await assert.rejects(preview,/Agent selection changed/);
+}));

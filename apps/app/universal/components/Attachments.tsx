@@ -16,12 +16,12 @@
  * build run under React Native Web, where a real ``<video>`` / ``<audio>`` /
  * ``<iframe>`` is available and free, so we don't pull in a native media
  * dependency. On pure-native mobile the media gracefully falls back to a
- * downloadable badge (matching the existing web-only ``downloadFile`` helper).
+ * file badge with the system share/save sheet.
  */
 
 import { createElement, useEffect, useState } from 'react';
 import {
-  View, Text, TouchableOpacity, StyleSheet, Platform, Image, Modal, Pressable,
+  View, Text, TouchableOpacity, StyleSheet, Platform, Image, Modal, Pressable, Alert,
   ActivityIndicator, ScrollView, useWindowDimensions,
 } from 'react-native';
 import Feather from '@expo/vector-icons/Feather';
@@ -75,13 +75,13 @@ function iconFor(att: Attachment): string {
   return 'file';
 }
 
-/** Trigger a browser download (web/Electron only — no native FS dep today). */
+/** Download on web or open the native share/save sheet. */
 async function doDownload(att: Attachment) {
-  if (!isWeb) return;
   try {
     await downloadAttachment(att);
   } catch (e) {
-    console.error('Download failed:', e);
+    if (isWeb) globalThis.alert('Download failed. Check the connection and access to this file.');
+    else Alert.alert('Download failed', 'Check the connection and access to this file.');
   }
 }
 
@@ -107,6 +107,7 @@ export default function AttachmentBlock({ attachments, downloadable = true }: At
 
   return (
     <View style={styles.block}>
+      {attachments.filter(a => a.caption).map((a, i) => <Text key={i} selectable style={styles.mediaName}>{a.caption}</Text>)}
       {media.map((att, i) => (
         <MediaItem
           key={`m-${attachmentKey(att)}-${i}`}
@@ -162,7 +163,7 @@ function MediaFooter({ attachment, downloadable, onPreview }: { attachment: Atta
       <TouchableOpacity onPress={onPreview} accessibilityLabel={`Expand ${attachment.filename}`} hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}>
         <Feather name="maximize-2" size={13} color={colors.textSecondary} />
       </TouchableOpacity>
-      {downloadable && isWeb && (
+      {downloadable && (
         <TouchableOpacity
           onPress={() => doDownload(attachment)}
           accessibilityLabel={`Download ${attachment.filename}`}
@@ -238,7 +239,7 @@ function MediaAudio({ attachment, downloadable, onPreview }: { attachment: Attac
         <Feather name="mic" size={12} color={colors.textSecondary} />
         <Text style={styles.mediaName} numberOfLines={1}>{attachment.filename}</Text>
         <TouchableOpacity onPress={onPreview} accessibilityLabel={`Expand ${attachment.filename}`}><Feather name="maximize-2" size={13} color={colors.textSecondary} /></TouchableOpacity>
-        {downloadable && isWeb && (
+        {downloadable && (
           <TouchableOpacity onPress={() => doDownload(attachment)} accessibilityLabel="Download voice note">
             <Feather name="download" size={13} color={colors.primary} />
           </TouchableOpacity>
@@ -274,7 +275,7 @@ function FileBadge({ attachment, downloadable, onPreview }: {
       >
         <Feather name="eye" size={13} color={colors.textMuted} />
       </TouchableOpacity>
-      {downloadable && isWeb && (
+      {downloadable && (
         <TouchableOpacity
           style={styles.badgeAction}
           onPress={() => doDownload(attachment)}
@@ -317,15 +318,13 @@ function AttachmentPreview({ attachment, onClose }: {
             <View style={styles.previewHead}>
               <Feather name={iconFor(attachment) as any} size={14} color={colors.textSecondary} />
               <Text style={styles.previewName} numberOfLines={1}>{attachment.filename}</Text>
-              {isWeb && (
-                <TouchableOpacity
+              <TouchableOpacity
                   style={styles.previewHeadBtn}
                   onPress={() => doDownload(attachment)}
                   accessibilityLabel="Download"
                 >
                   <Feather name="download" size={15} color={colors.text} />
-                </TouchableOpacity>
-              )}
+              </TouchableOpacity>
               <TouchableOpacity
                 style={styles.previewHeadBtn}
                 onPress={onClose}
@@ -353,8 +352,21 @@ function PreviewViewer({ attachment }: { attachment: Attachment }) {
     return <Image source={{ uri }} style={styles.previewImage} resizeMode="contain" />;
   }
 
-  // Rich media / documents are web-only; native shows a download prompt.
-  if (!isWeb) return <PreviewFallback attachment={attachment} note="Preview isn't available on this platform yet." />;
+  if (kind === 'text') return <TextPreview uri={uri} filename={attachment.filename} />;
+  if (!isWeb) {
+    if (kind === 'audio' || kind === 'video') {
+      const { WebView } = require('react-native-webview');
+      // No script or browsing, only a platform playback control for the
+      // authenticated media route. The model never supplies the origin.
+      const source = uri.replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;');
+      const html = '<meta name="viewport" content="width=device-width"><body style="margin:0;background:black">' +
+        '<' + kind + ' controls playsinline preload="metadata" style="width:100%;height:100%" src="' + source + '"></' + kind + '>';
+      return <WebView source={{ html }} style={{ flex: 1 }} javaScriptEnabled={false}
+        allowFileAccess={false} incognito sharedCookiesEnabled={false} originWhitelist={['*']}
+        onShouldStartLoadWithRequest={(request: { url: string }) => request.url === 'about:blank'} />;
+    }
+    return <PreviewFallback attachment={attachment} note="Open or save the original with the system share sheet." />;
+  }
 
   if (kind === 'video') {
     return createElement('video', {
@@ -370,7 +382,6 @@ function PreviewViewer({ attachment }: { attachment: Attachment }) {
     );
   }
   if (kind === 'pdf') return <PdfPreview uri={uri} filename={attachment.filename} />;
-  if (kind === 'text') return <TextPreview uri={uri} filename={attachment.filename} />;
   return <PreviewFallback attachment={attachment} note="No inline preview for this file type." />;
 }
 
@@ -424,12 +435,10 @@ function PreviewFallback({ attachment, note }: { attachment: Attachment; note: s
     <View style={styles.previewMsg}>
       <Feather name={iconFor(attachment) as any} size={40} color={colors.textMuted} />
       <Text style={styles.previewMsgText}>{note}</Text>
-      {isWeb && (
-        <TouchableOpacity style={styles.previewDownloadBtn} onPress={() => doDownload(attachment)}>
+      <TouchableOpacity style={styles.previewDownloadBtn} onPress={() => doDownload(attachment)}>
           <Feather name="download" size={14} color={colors.text} />
           <Text style={styles.previewDownloadText}>Download</Text>
-        </TouchableOpacity>
-      )}
+      </TouchableOpacity>
     </View>
   );
 }

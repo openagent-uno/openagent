@@ -2,6 +2,8 @@
  * REST API client for OpenAgent vault operations.
  */
 
+import { shareNativeFile } from './shareNativeFile';
+import { isViewAssetPath, safeFilename } from '../../common/response-export';
 import type {
   VaultNote, InFileSearchResult,
   GraphData, AgentConfig, AgentIdentity, ProviderConfig, ModelsResponse,
@@ -1058,7 +1060,7 @@ export async function transcribeAudio(
  * is preserved for callers that still pass it; it's ignored.
  */
 export function fileUrl(path: string, _token?: string): string {
-  if (/^\/api\/artifacts\/[^/?#]+\/content$/.test(path) || /^\/api\/files\?(?:[^#]*)$/.test(path)) {
+  if (isViewAssetPath(path) || /^\/api\/artifacts\/[^/?#]+\/content$/.test(path) || /^\/api\/files\?(?:[^#]*)$/.test(path)) {
     return apiUrl(path);
   }
   const params = new URLSearchParams({ path });
@@ -1071,6 +1073,20 @@ export function attachmentUrl(attachment: Attachment): string {
   return ref ? fileUrl(ref) : '';
 }
 
+// Only an attachment selected in the same authorized answer can supply a
+// thumbnail. The isolated renderer never receives the gateway URL or token.
+export async function responseThumbnail(ref: Attachment, signal: AbortSignal) {
+  const max = 2 * 1024 * 1024;
+  if (!ref.artifact_id || ref.type !== 'image' || (ref.size_bytes ?? 0) > max) return;
+  const response = await fetchAgent(attachmentUrl(ref), { signal, cache: 'no-store' });
+  const mime = response.headers.get('content-type')?.split(';')[0].toLowerCase();
+  if (!response.ok || !mime || !/^image\/(png|jpeg|webp|gif)$/.test(mime) ||
+      Number(response.headers.get('content-length')) > max) return;
+  const data = await response.arrayBuffer();
+  if (data.byteLength > max) return;
+  return { mime, data };
+}
+
 /** Download a canonical CAS ref, with path-only support for old gateways. */
 export async function downloadAttachment(attachment: Attachment, _token?: string): Promise<void> {
   const ref = attachmentContentRef(attachment);
@@ -1078,13 +1094,16 @@ export async function downloadAttachment(attachment: Attachment, _token?: string
   return downloadFile(ref, attachment.filename);
 }
 
-/**
- * Fetch a file off the agent server and trigger a browser download.
- * Works on web + in the Electron webview. On pure-native mobile this
- * would need Expo FileSystem — not used today since the desktop app
- * is the primary target.
- */
+// Download through the active authenticated transport. Mobile streams
+// directly to a unique private cache directory, without buffering the file.
 export async function downloadFile(path: string, filename: string, _token?: string): Promise<void> {
+  filename = safeFilename(filename);
+  const scope = agentScope;
+  const origin = baseUrl;
+  if (!origin) throw new Error('Agent is not connected');
+  if (await shareNativeFile(fileUrl(path), filename, () => {
+    if (scope !== agentScope || origin !== baseUrl) throw new Error('Agent selection changed');
+  })) return;
   const res = await fetchAgent(fileUrl(path));
   if (!res.ok) throw new Error(`Download failed: ${res.status}`);
   const blob = await res.blob();
