@@ -31,6 +31,7 @@ from openagent_identity.transport.aiohttp_iroh_site import (
     _current_peer_node_id,
     _is_authenticated_agent,
     _ProtocolTransport,
+    _serve_http_stream,
 )
 from openagent_identity.transport.asyncio_bridge import IrohStreamWriter
 
@@ -141,57 +142,10 @@ class AgentSite(web.BaseSite):
         transport = _ProtocolTransport(writer)
         protocol.connection_made(transport)
 
-        async def _pump_to_protocol() -> None:
-            read_error = None
-            try:
-                while True:
-                    await transport.read_ready.wait()
-                    if transport.is_closing():
-                        break
-                    chunk = await recv_stream.read(64 * 1024)
-                    if not chunk:
-                        break
-                    protocol.data_received(chunk)
-            except Exception as e:  # noqa: BLE001
-                read_error = e
-                writer.abort(e)
-                logger.debug("iroh-agent: read pump ended: %s", e)
-            finally:
-                try:
-                    protocol.connection_lost(read_error)
-                except Exception:
-                    pass
-
-        writer.bind_write_protocol(protocol)
-        pump_task = asyncio.create_task(
-            _pump_to_protocol(),
-            name=f"iroh-agent-pump-{peer_node_id[:8]}",
-        )
-
         try:
-            task_handler = getattr(protocol, "_task_handler", None)
-            try:
-                if task_handler is None:
-                    while not writer.is_closing():
-                        await asyncio.sleep(0.05)
-                else:
-                    await task_handler
-            except asyncio.CancelledError:
-                raise
-            except Exception as e:  # noqa: BLE001
-                logger.debug("aiohttp task_handler ended (agent stream): %s", e)
-        except asyncio.CancelledError:
-            writer.abort(ConnectionAbortedError("Iroh response cancelled"))
-            raise
-        except Exception as e:  # noqa: BLE001
-            logger.warning("aiohttp protocol crashed on agent stream: %s", e)
+            await _serve_http_stream(
+                protocol, transport, recv_stream, writer, f"iroh-agent-pump-{peer_node_id[:8]}",
+            )
         finally:
             _current_peer_node_id.reset(node_token)
             _is_authenticated_agent.reset(agent_token)
-            if not pump_task.done():
-                pump_task.cancel()
-                try:
-                    await pump_task
-                except (asyncio.CancelledError, Exception):
-                    pass
-            await writer.close_and_wait()

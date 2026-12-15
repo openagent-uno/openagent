@@ -12,18 +12,18 @@ from __future__ import annotations
 
 import asyncio
 import logging
-import time
 from dataclasses import dataclass
-
-import aiohttp
 
 from openagent_identity.auth.device_cert import (
     DeviceCert,
     verify_cert,
 )
-from openagent_identity.iroh_node import IrohNode, NetworkAlpn
+from openagent_identity.iroh_node import DialError, IrohNode, NetworkAlpn
 
 logger = logging.getLogger(__name__)
+
+_STREAM_SETUP_TIMEOUT = 12.0
+_LOOPBACK_SHUTDOWN_GRACE = 0.25
 
 
 @dataclass
@@ -40,7 +40,84 @@ class NetworkBinding:
     coordinator_addresses: tuple[str, ...] = ()
 
 
-class SessionDialer:
+class _StreamDialer:
+    """Share connection recovery, never authorization, across the two HTTP protocols."""
+
+    def __init__(self, node: IrohNode) -> None:
+        self._node = node
+        self._connections: dict[str, object] = {}
+        self._connections_lock = asyncio.Lock()
+
+    async def _dial(self, node_id: str) -> object:
+        raise NotImplementedError
+
+    async def _write_prefix(self, send: object) -> None:
+        raise NotImplementedError
+
+    async def _open_stream(self, target_node_id: str) -> "GatewayStream":
+        # Only the handshake may be repeated. Once this stream is handed to
+        # the caller the HTTP body has exactly one destination and one attempt.
+        for attempt in range(2):
+            connection = bi = None
+            try:
+                async with asyncio.timeout(_STREAM_SETUP_TIMEOUT):
+                    connection = await self._get_or_open_connection(target_node_id)
+                    bi = await connection.open_bi()
+                    send, recv = bi.send(), bi.recv()
+                    await self._write_prefix(send)
+                    return GatewayStream(send=send, recv=recv, target_node_id=target_node_id)
+            except Exception as error:
+                if connection is not None:
+                    # A single reset stream or exhausted stream credit must
+                    # not close unrelated requests on the same connection.
+                    await self._evict_connection(
+                        target_node_id, connection, close=bi is None and not isinstance(error, TimeoutError),
+                    )
+                if attempt or (connection is None and not isinstance(error, (TimeoutError, DialError))):
+                    raise
+        raise AssertionError("unreachable")
+
+    async def _get_or_open_connection(self, node_id: str) -> object:
+        async with self._connections_lock:
+            conn = self._connections.get(node_id)
+            # Unlike closed(), the native close_reason() is a non-blocking
+            # status check. In-process transports may not expose it.
+            reason = getattr(conn, "close_reason", None)
+            if reason is not None and reason() is not None:
+                self._connections.pop(node_id, None)
+                conn = None
+            if conn is None:
+                conn = await self._dial(node_id)
+                self._connections[node_id] = conn
+            return conn
+
+    async def _evict_connection(self, node_id: str, connection: object, *, close: bool = True) -> None:
+        """Remove only *connection*, preserving a concurrent replacement."""
+
+        async with self._connections_lock:
+            if self._connections.get(node_id) is connection:
+                self._connections.pop(node_id, None)
+        if not close:
+            return
+        try:
+            # ``Connection.close`` is sync in iroh-py 0.35. It is harmless if
+            # open_bi failed because the connection was already closed.
+            connection.close(0, b"")
+        except Exception:
+            pass
+
+    async def close(self) -> None:
+        async with self._connections_lock:
+            for conn in self._connections.values():
+                try:
+                    # ``Connection.close`` is sync in iroh-py 0.35.
+                    conn.close(0, b"")
+                except Exception:
+                    pass
+            self._connections.clear()
+
+
+class SessionDialer(_StreamDialer):
     """Holds a cert + opens authed gateway streams to a target agent.
 
     The cert is mutable — ``update_cert`` swaps in a freshly-refreshed
@@ -56,12 +133,10 @@ class SessionDialer:
         binding: NetworkBinding,
         cert_wire: bytes,
     ) -> None:
-        self._node = node
+        super().__init__(node)
         self._binding = binding
         self._cert_wire = cert_wire
         self._cert_lock = asyncio.Lock()
-        self._connections: dict[str, object] = {}  # node_id -> iroh.Connection
-        self._connections_lock = asyncio.Lock()
 
     @property
     def binding(self) -> NetworkBinding:
@@ -94,79 +169,24 @@ class SessionDialer:
         Reuses the underlying Iroh connection if we already have one
         to the same NodeId; opens a fresh one otherwise.
         """
-        connection = await self._get_or_open_connection(target_node_id)
-        try:
-            bi = await connection.open_bi()
-        except Exception:
-            # A connection that dialled successfully may close later. Leaving
-            # it in the pool makes every HTTP/WebSocket reconnect reuse the
-            # same dead QUIC connection forever. Evict only this exact cached
-            # object, then make one bounded redial attempt.
-            await self._evict_connection(target_node_id, connection)
-            connection = await self._get_or_open_connection(target_node_id)
-            try:
-                bi = await connection.open_bi()
-            except Exception:
-                await self._evict_connection(target_node_id, connection)
-                raise
-        send, recv = bi.send(), bi.recv()
-        # Send cert prefix immediately. The gateway's IrohSite reads
-        # exactly these bytes off the wire before handing the stream
-        # to aiohttp.
+        return await self._open_stream(target_node_id)
+
+    async def _write_prefix(self, send: object) -> None:
         async with self._cert_lock:
             cert = self._cert_wire
         await send.write_all(len(cert).to_bytes(4, "big") + cert)
-        return GatewayStream(send=send, recv=recv, target_node_id=target_node_id)
 
-    async def _get_or_open_connection(self, node_id: str) -> object:
-        async with self._connections_lock:
-            conn = self._connections.get(node_id)
-            if conn is not None:
-                # In a long-running CLI the same connection is reused
-                # for many requests; drop it eagerly if Iroh marks it
-                # closed. iroh-py 0.35 exposes ``Connection.closed()``
-                # which is async and resolves with the close reason
-                # once the connection is actually closed — we don't
-                # want to await that here (it'd block forever on a
-                # healthy connection). Skip the proactive check; let
-                # the next ``open_bi`` fail-and-retry path handle it.
-                pass
-            if conn is None:
-                hints = {}
-                if node_id == self._binding.coordinator_node_id:
-                    if self._binding.coordinator_relay_url:
-                        hints["relay_url"] = self._binding.coordinator_relay_url
-                    if self._binding.coordinator_addresses:
-                        hints["addresses"] = list(self._binding.coordinator_addresses)
-                conn = await self._node.dial(node_id, NetworkAlpn.GATEWAY, **hints)
-                self._connections[node_id] = conn
-            return conn
-
-    async def _evict_connection(self, node_id: str, connection: object) -> None:
-        """Remove only *connection*, preserving a concurrent replacement."""
-
-        async with self._connections_lock:
-            if self._connections.get(node_id) is connection:
-                self._connections.pop(node_id, None)
-        try:
-            # ``Connection.close`` is sync in iroh-py 0.35. It is harmless if
-            # open_bi failed because the connection was already closed.
-            connection.close(0, b"")
-        except Exception:
-            pass
-
-    async def close(self) -> None:
-        async with self._connections_lock:
-            for conn in self._connections.values():
-                try:
-                    # ``Connection.close`` is sync in iroh-py 0.35.
-                    conn.close(0, b"")
-                except Exception:
-                    pass
-            self._connections.clear()
+    async def _dial(self, node_id: str) -> object:
+        hints = {}
+        if node_id == self._binding.coordinator_node_id:
+            if self._binding.coordinator_relay_url:
+                hints["relay_url"] = self._binding.coordinator_relay_url
+            if self._binding.coordinator_addresses:
+                hints["addresses"] = list(self._binding.coordinator_addresses)
+        return await self._node.dial(node_id, NetworkAlpn.GATEWAY, **hints)
 
 
-class AgentDialer:
+class AgentDialer(_StreamDialer):
     """Dialer for the ``openagent/agent/1`` ALPN.
 
     Unlike ``SessionDialer``, no cert prefix is written — the Iroh QUIC
@@ -185,43 +205,28 @@ class AgentDialer:
         relay_url: str | None = None,
         addresses: list[str] | None = None,
     ) -> None:
-        self._node = node
+        super().__init__(node)
         self.target_node_id = target_node_id
         # First-contact hints (from an invite ticket or descriptor), passed to
         # ``IrohNode.dial``; None relies on iroh discovery.
         self.relay_url = relay_url
         self.addresses = list(addresses) if addresses else None
-        self._connection: object | None = None
-        self._lock = asyncio.Lock()
 
     async def open_agent_stream(self) -> "GatewayStream":
         """Open one bi-stream to the target using the AGENT ALPN (no cert prefix)."""
-        conn = await self._get_or_open()
-        bi = await conn.open_bi()
-        send, recv = bi.send(), bi.recv()
-        return GatewayStream(send=send, recv=recv, target_node_id=self.target_node_id)
+        return await self._open_stream(self.target_node_id)
 
-    async def _get_or_open(self) -> object:
-        async with self._lock:
-            if self._connection is None:
-                hints = {}
-                if self.relay_url:
-                    hints["relay_url"] = self.relay_url
-                if self.addresses:
-                    hints["addresses"] = self.addresses
-                self._connection = await self._node.dial(
-                    self.target_node_id, NetworkAlpn.AGENT, **hints,
-                )
-            return self._connection
+    async def _write_prefix(self, send: object) -> None:
+        # The peer verifies the node identity directly on the connection.
+        return
 
-    async def close(self) -> None:
-        async with self._lock:
-            if self._connection is not None:
-                try:
-                    self._connection.close(0, b"")
-                except Exception:
-                    pass
-                self._connection = None
+    async def _dial(self, node_id: str) -> object:
+        hints = {}
+        if self.relay_url:
+            hints["relay_url"] = self.relay_url
+        if self.addresses:
+            hints["addresses"] = self.addresses
+        return await self._node.dial(node_id, NetworkAlpn.AGENT, **hints)
 
 
 @dataclass
@@ -264,7 +269,7 @@ class LoopbackProxy:
     """Tiny TCP↔Iroh proxy so aiohttp can talk to the gateway via HTTP.
 
     ``start`` returns the (host, port) we bound on. Hand
-    ``http://host:port`` to aiohttp's ``ClientSession`` — every request
+    ``http://host:port`` to aiohttp's ``ClientSession`` — every TCP connection
     gets a fresh Iroh stream opened by *stream_factory*.
 
     Two factory patterns:
@@ -296,6 +301,7 @@ class LoopbackProxy:
         self._target = target_node_id or "unknown"
         self._server: asyncio.AbstractServer | None = None
         self._sockname: tuple[str, int] | None = None
+        self._clients: dict[asyncio.Task, asyncio.StreamWriter] = {}
 
     @property
     def base_url(self) -> str:
@@ -312,64 +318,73 @@ class LoopbackProxy:
         return f"ws://{host}:{port}/ws"
 
     async def start(self) -> tuple[str, int]:
+        if self._sockname is not None:
+            return self._sockname
         self._server = await asyncio.start_server(
-            self._handle_local, host="127.0.0.1", port=0,
+            self._accept_local, host="127.0.0.1", port=0,
         )
         sock = self._server.sockets[0].getsockname()
         # ``getsockname`` returns (host, port[, ...]) — keep the first 2.
         self._sockname = (sock[0], sock[1])
         return self._sockname
 
+    def _accept_local(self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
+        if self._server is None:
+            writer.close()
+            return
+        task = asyncio.create_task(self._handle_local(reader, writer), name="iroh-loopback-client")
+        self._clients[task] = writer
+        task.add_done_callback(self._client_done)
+
+    def _client_done(self, task: asyncio.Task) -> None:
+        self._clients.pop(task).close()
+        if not task.cancelled() and (error := task.exception()) is not None:
+            logger.debug("Loopback client disconnected (%s)", type(error).__name__)
+
     async def stop(self) -> None:
-        if self._server is not None:
-            self._server.close()
-            await self._server.wait_closed()
-            self._server = None
+        server, self._server = self._server, None
+        self._sockname = None
+        if server is None:
+            return
+        server.close()
+        # A listener close does not release accepted sockets. In recent
+        # asyncio versions wait_closed() itself waits for them to leave.
+        if self._clients:
+            _, pending = await asyncio.wait(tuple(self._clients), timeout=_LOOPBACK_SHUTDOWN_GRACE)
+            for task in pending:
+                self._clients[task].transport.abort()
+                task.cancel()
+            await asyncio.gather(*pending, return_exceptions=True)
+        await server.wait_closed()
 
     async def _handle_local(
         self,
         local_reader: asyncio.StreamReader,
         local_writer: asyncio.StreamWriter,
     ) -> None:
-        """Pump bytes between the local TCP socket and a fresh Iroh stream."""
+        """Forward exactly one TCP connection onto its own Iroh stream."""
         try:
-            stream = await self._stream_factory()
-        except Exception as e:  # noqa: BLE001
-            logger.warning("loopback dial failed: %s", e)
-            local_writer.close()
+            async with asyncio.timeout(30):
+                stream = await self._stream_factory()
+        except Exception as error:
+            logger.warning("Loopback dial failed (%s)", type(error).__name__)
             return
 
         async def local_to_iroh() -> None:
-            try:
-                while True:
-                    data = await local_reader.read(64 * 1024)
-                    if not data:
-                        break
-                    await stream.send.write_all(data)
-            except Exception as e:  # noqa: BLE001
-                logger.debug("local->iroh pump ended: %s", e)
-            finally:
-                try:
-                    finish = getattr(stream.send, "finish", None)
-                    if finish:
-                        await finish()
-                except Exception:
-                    pass
+            while data := await local_reader.read(64 * 1024):
+                await stream.send.write_all(data)
+            finish = getattr(stream.send, "finish", None)
+            if finish:
+                await finish()
 
         async def iroh_to_local() -> None:
-            try:
-                while True:
-                    chunk = await stream.recv.read(64 * 1024)
-                    if not chunk:
-                        break
-                    local_writer.write(chunk)
-                    await local_writer.drain()
-            except Exception as e:  # noqa: BLE001
-                logger.debug("iroh->local pump ended: %s", e)
-            finally:
-                try:
-                    local_writer.close()
-                except Exception:
-                    pass
+            while chunk := await stream.recv.read(64 * 1024):
+                local_writer.write(chunk)
+                await local_writer.drain()
+            local_writer.close()
 
-        await asyncio.gather(local_to_iroh(), iroh_to_local(), return_exceptions=True)
+        # If either pump fails, stop its sibling instead of leaving a local
+        # socket waiting forever. A normal TCP FIN still permits a response.
+        async with asyncio.TaskGroup() as group:
+            group.create_task(local_to_iroh())
+            group.create_task(iroh_to_local())

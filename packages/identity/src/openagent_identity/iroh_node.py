@@ -38,6 +38,7 @@ from openagent_identity.identity import Identity
 logger = logging.getLogger(__name__)
 
 IROH_VERSION = "0.35"
+IrohTransportError = iroh.IrohError
 
 
 class _IrohEventLoop:

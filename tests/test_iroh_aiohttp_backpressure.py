@@ -150,3 +150,59 @@ async def test_blocked_http_sender_exits_on_stall_or_cancel(monkeypatch, alpn, c
         peer.release.set()
         await asyncio.gather(serving, return_exceptions=True)
         await runner.cleanup()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("alpn", _ALPNS)
+@pytest.mark.parametrize("phase", ["queued", "active", "responding", "idle", "incomplete"])
+async def test_request_fin_preserves_one_complete_post_and_its_response(alpn, phase):
+    """QUIC FIN ends the request side only. It is not an HTTP disconnect."""
+    calls = []
+    active = asyncio.Event()
+    result = b"accepted" * (32000 if phase == "responding" else 1)
+
+    async def handle(request):
+        calls.append(await request.read())
+        active.set()
+        await asyncio.sleep(0.01)
+        return web.Response(body=result)
+
+    class HalfClosed(SlowPeer):
+        async def read(self, count):
+            if self.request:
+                return await super().read(count)
+            if phase == "active":
+                await active.wait()
+            elif phase == "responding":
+                await self.first_write.wait()
+            elif phase == "idle":
+                while not self.response.endswith(result):
+                    await asyncio.sleep(0)
+            return b""
+
+    peer = HalfClosed(alpn)
+    peer.request = (
+        (b"\0\0\0\0" if alpn == NetworkAlpn.GATEWAY else b"")
+        + b"POST /submit HTTP/1.1\r\nHost: fixture\r\nContent-Length: 4\r\n\r\nonce"
+    )
+    if phase == "incomplete":
+        peer.request = peer.request[:-1]
+    peer.release.set()
+    app = web.Application()
+    app.router.add_post("/submit", handle)
+    runner = web.AppRunner(app)
+    await runner.setup()
+    site_type = aiohttp_iroh_site.IrohSite if alpn == NetworkAlpn.GATEWAY else agent_iroh_site.AgentSite
+    try:
+        await asyncio.wait_for(site_type(runner, node=None)._handle_one_stream("fixture", peer, peer), 2)
+        if phase == "incomplete":
+            assert not calls
+        else:
+            assert calls == [b"once"]
+            assert peer.response.endswith(b"\r\n\r\n" + result)
+            assert peer.finishes == 1 and peer.resets == []
+        # aiohttp removes disconnected handlers from its registry via a done callback.
+        await asyncio.sleep(0)
+        assert not runner.server.connections
+    finally:
+        await runner.cleanup()

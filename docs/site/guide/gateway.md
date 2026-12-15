@@ -247,3 +247,13 @@ App/CLI ←→ localhost:PORT ←→ LoopbackProxy ←→ Iroh QUIC ←→ Agent
 ```
 
 The proxy presents the device cert on every Iroh stream and translates between plain HTTP/WS on the local side and authenticated Iroh streams on the remote side. This lets standard HTTP clients (fetch, curl, WebSocket browser APIs) work without Iroh integration.
+
+When connecting by name, the CLI looks up the directory again on a transport
+failure, at most once within 30 seconds. An explicitly selected agent must
+be present in that directory. The CLI never substitutes another agent for it.
+
+The proxy may reopen a stalled stream during setup. Once HTTP bytes have been
+forwarded, a transport failure closes the socket without replaying the request.
+A client that finishes writing a complete request can still read the response.
+If a connection drops before an action returns, check its status before
+submitting it again.

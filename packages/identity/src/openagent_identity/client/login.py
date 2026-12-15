@@ -44,13 +44,22 @@ from openagent_identity.coordinator.pake import (
     srp6a_make_registration,
 )
 from openagent_identity.identity import Identity
-from openagent_identity.iroh_node import IrohNode, NetworkAlpn
+from openagent_identity.iroh_node import DialError, IrohNode, IrohTransportError, NetworkAlpn
 
 logger = logging.getLogger(__name__)
 
 
+# Leave room for a fresh connection when a peer moves between network paths.
+_DIRECTORY_FIRST_TIMEOUT = 10.0
+_DIRECTORY_TIMEOUT = 30.0
+
+
 class LoginError(Exception):
     """Raised on any client-side failure (wire, PAKE, cert) during login."""
+
+
+class _IncompleteFrame(LoginError):
+    """The peer closed its send half before the advertised frame was complete."""
 
 
 @dataclass(eq=False)
@@ -411,14 +420,21 @@ async def list_agents(
     addresses: list[str] | None = None,
 ) -> list[dict]:
     """List the agents registered in this network (handle + node_id pairs)."""
-    resp = await _rpc(
-        node=node,
-        coordinator_node_id=coordinator_node_id,
-        method="list_agents",
-        params={},
-        relay_url=relay_url,
-        addresses=addresses,
-    )
+    async def lookup(timeout: float) -> dict:
+        return await _rpc(
+            node=node, coordinator_node_id=coordinator_node_id,
+            method="list_agents", params={}, relay_url=relay_url,
+            addresses=addresses, timeout=timeout,
+        )
+
+    # Only the read-only directory is safe to repeat. Never replay a login,
+    # permission check, stateful RPC or HTTP request on an uncertain outcome.
+    async with asyncio.timeout(_DIRECTORY_TIMEOUT):
+        try:
+            resp = await lookup(_DIRECTORY_FIRST_TIMEOUT)
+        except (OSError, DialError, IrohTransportError, _IncompleteFrame) as error:
+            logger.debug("Directory transport failed (%s), reconnecting once", type(error).__name__)
+            resp = await lookup(_DIRECTORY_TIMEOUT)
     return resp.get("agents") or []
 
 
@@ -520,6 +536,6 @@ async def _read_exact(stream: object, n: int) -> bytes:
     while len(out) < n:
         chunk = await stream.read(n - len(out))
         if not chunk:
-            raise LoginError("coordinator stream closed mid-frame")
+            raise _IncompleteFrame("coordinator stream closed mid-frame")
         out.extend(chunk)
     return bytes(out)

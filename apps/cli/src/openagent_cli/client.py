@@ -377,6 +377,8 @@ class GatewayClient:
                 chosen = next(
                     (a for a in agents if a.get("handle") == target_agent_handle), None
                 )
+                if chosen is None:
+                    raise LookupError(f"requested agent not found in network {network_name!r}")
             elif store.active_agent:
                 chosen = next(
                     (a for a in agents if a.get("handle") == store.active_agent), None

@@ -1,8 +1,13 @@
 from __future__ import annotations
 
+import asyncio
+from types import SimpleNamespace
+
 import pytest
 
 from openagent_client_transport.network.client.session import (
+    AgentDialer,
+    LoopbackProxy,
     NetworkBinding,
     SessionDialer,
 )
@@ -114,3 +119,96 @@ async def test_failed_replacement_is_evicted_without_unbounded_redial():
     assert len(node.dials) == 2, "only the initial dial and one redial are allowed"
     assert first.closed is True
     assert second.closed is True
+
+
+@pytest.mark.asyncio
+async def test_prefix_timeout_replaces_connection_without_disrupting_siblings(monkeypatch):
+    monkeypatch.setattr("openagent_identity.client.session._STREAM_SETUP_TIMEOUT", 0.05)
+    first, replacement = _Connection(), _Connection()
+    node = _Node([first, replacement])
+    dialer = _dialer(node)
+    sibling = await dialer.open_gateway_stream(TARGET)
+
+    async def stall(_prefix):
+        await asyncio.Event().wait()
+
+    stale = _Bi()
+    stale._send.write_all = stall
+
+    async def open_stale():
+        return stale
+
+    first.open_bi = open_stale
+    await asyncio.wait_for(dialer.open_gateway_stream(TARGET), timeout=1)
+    assert not first.closed
+    assert sibling.send is first.streams[0]._send
+    assert len(node.dials) == 2
+    assert replacement.streams[0]._send.writes == [len(CERT).to_bytes(4, "big") + CERT]
+    await dialer.close()
+
+
+@pytest.mark.asyncio
+async def test_peer_dialer_can_recover_before_any_http_request_is_sent():
+    dead, fresh = _Connection(failure="closed"), _Connection()
+    node = _Node([dead, fresh])
+    dialer = AgentDialer(node=node, target_node_id=TARGET)
+    await dialer.open_agent_stream()
+    await dialer.open_agent_stream()
+    assert len(node.dials) == 2
+    assert fresh.open_count == 2
+    assert not fresh.streams[0]._send.writes
+    await dialer.close()
+
+
+@pytest.mark.asyncio
+async def test_stop_aborts_loopback_socket_during_stuck_dial():
+    entered = asyncio.Event()
+    cancelled = asyncio.Event()
+
+    async def stuck_dial():
+        entered.set()
+        try:
+            await asyncio.Event().wait()
+        finally:
+            cancelled.set()
+
+    proxy = LoopbackProxy(stream_factory=stuck_dial)
+    reader, writer = await asyncio.open_connection(*await proxy.start())
+    try:
+        await asyncio.wait_for(entered.wait(), timeout=1)
+        await asyncio.wait_for(proxy.stop(), timeout=1)
+        assert cancelled.is_set()
+        assert not await asyncio.wait_for(reader.read(), timeout=1)
+    finally:
+        writer.close()
+        await proxy.stop()
+
+
+@pytest.mark.asyncio
+async def test_partial_forwarding_failure_closes_loopback_without_replaying_post():
+    requests = []
+    opened = []
+
+    async def send(data):
+        requests.append(data)
+        raise OSError("failed after sending")
+
+    async def receive(_size):
+        await asyncio.Event().wait()
+
+    async def stream():
+        opened.append(True)
+        return SimpleNamespace(send=SimpleNamespace(write_all=send), recv=SimpleNamespace(read=receive))
+
+    proxy = LoopbackProxy(stream_factory=stream)
+    reader, writer = await asyncio.open_connection(*await proxy.start())
+    try:
+        body = b"POST / HTTP/1.1\r\nHost: test\r\nContent-Length: 1\r\n\r\nx"
+        writer.write(body)
+        await writer.drain()
+        assert not await asyncio.wait_for(reader.read(), timeout=1)
+        assert requests == [body]
+        assert len(opened) == 1
+    finally:
+        writer.close()
+        await proxy.stop()

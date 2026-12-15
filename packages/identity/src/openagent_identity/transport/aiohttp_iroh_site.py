@@ -32,10 +32,7 @@ from aiohttp import web
 from aiohttp.web_protocol import RequestHandler
 
 from openagent_identity.iroh_node import IrohNode, NetworkAlpn
-from openagent_identity.transport.asyncio_bridge import (
-    IrohStreamReader,
-    IrohStreamWriter,
-)
+from openagent_identity.transport.asyncio_bridge import IrohStreamWriter
 
 logger = logging.getLogger(__name__)
 
@@ -243,65 +240,84 @@ class IrohSite(web.BaseSite):
         transport = _ProtocolTransport(writer)
         protocol.connection_made(transport)
 
-        async def _pump_iroh_to_protocol() -> None:
-            read_error = None
-            try:
-                while True:
-                    await transport.read_ready.wait()
-                    if transport.is_closing():
-                        break
-                    chunk = await recv_stream.read(64 * 1024)
-                    if not chunk:
-                        break
-                    protocol.data_received(chunk)
-            except Exception as e:  # noqa: BLE001
-                read_error = e
-                writer.abort(e)
-                logger.debug("iroh-gw: read pump ended: %s", e)
-            finally:
-                # Tell aiohttp the client side has gone away. Without
-                # this its parser keeps waiting for headers and
-                # ``task_handler`` never completes.
-                try:
-                    protocol.connection_lost(read_error)
-                except Exception:
-                    pass
-
-        writer.bind_write_protocol(protocol)
-        pump_task = asyncio.create_task(
-            _pump_iroh_to_protocol(),
-            name=f"iroh-gw-pump-{peer_node_id[:8]}",
-        )
-
         try:
-            task_handler = getattr(protocol, "_task_handler", None)
-            try:
-                if task_handler is None:
-                    # Older / newer aiohttp may name this differently.
-                    # Fall back to polling writer.is_closing().
-                    while not writer.is_closing():
-                        await asyncio.sleep(0.05)
-                else:
-                    await task_handler
-            except asyncio.CancelledError:
-                raise
-            except Exception as e:  # noqa: BLE001
-                logger.debug("aiohttp task_handler ended: %s", e)
-        except asyncio.CancelledError:
-            writer.abort(ConnectionAbortedError("Iroh response cancelled"))
-            raise
-        except Exception as e:  # noqa: BLE001
-            logger.warning("aiohttp protocol crashed on iroh stream: %s", e)
+            await _serve_http_stream(
+                protocol, transport, recv_stream, writer, f"iroh-gw-pump-{peer_node_id[:8]}",
+            )
         finally:
             _current_cert_wire.reset(cert_token)
             _current_peer_node_id.reset(node_token)
-            if not pump_task.done():
-                pump_task.cancel()
-                try:
-                    await pump_task
-                except (asyncio.CancelledError, Exception):
-                    pass
-            await writer.close_and_wait()
+
+
+def _request_complete(protocol: RequestHandler) -> bool:
+    """Distinguish a request-side FIN from an incomplete body or closed WebSocket."""
+    if getattr(protocol, "_payload_parser", None) is not None:
+        return False
+    current = getattr(protocol, "_current_request", None)
+    queued = getattr(protocol, "_messages", ())
+    if current is not None and not current.content.is_eof():
+        return False
+    # aiohttp clears the current request before finishing a response body.
+    active = current is not None or getattr(protocol, "_request_in_progress", False)
+    return bool(active or queued) and all(payload.is_eof() for _, payload in queued)
+
+
+async def _serve_http_stream(
+    protocol: RequestHandler,
+    transport: _ProtocolTransport,
+    recv_stream: object,
+    writer: IrohStreamWriter,
+    pump_name: str,
+) -> None:
+    """Serve both HTTP ALPNs without discarding a complete request on FIN."""
+    async def pump() -> None:
+        try:
+            while True:
+                await transport.read_ready.wait()
+                if transport.is_closing():
+                    return
+                chunk = await recv_stream.read(64 * 1024)
+                if not chunk:
+                    # On Python 3.11 the just-dequeued handler starts on the
+                    # next loop turn. Give it a chance to register its body.
+                    if not getattr(protocol, "_messages", ()):
+                        await asyncio.sleep(0)
+                    if _request_complete(protocol):
+                        # A peer may finish its send half while waiting for our
+                        # response. Let aiohttp complete the queued request.
+                        protocol.close()
+                    else:
+                        protocol.connection_lost(None)
+                    return
+                protocol.data_received(chunk)
+        except Exception as error:
+            writer.abort(error)
+            protocol.connection_lost(error)
+            logger.debug("%s: receive ended (%s)", pump_name, type(error).__name__)
+
+    writer.bind_write_protocol(protocol)
+    pump_task = asyncio.create_task(pump(), name=pump_name)
+    try:
+        handler = getattr(protocol, "_task_handler", None)
+        if handler is None:
+            while not writer.is_closing():
+                await asyncio.sleep(0.05)
+        else:
+            await handler
+    except asyncio.CancelledError:
+        # connection_lost() cancels aiohttp's idle keep-alive waiter. That
+        # is a clean disconnect, not cancellation of our stream owner.
+        if asyncio.current_task().cancelling() or not writer.is_closing():
+            writer.abort(ConnectionAbortedError("Iroh response cancelled"))
+            raise
+    except Exception as error:
+        writer.abort(error)
+        logger.debug("%s: HTTP handler ended (%s)", pump_name, type(error).__name__)
+    finally:
+        pump_task.cancel()
+        await asyncio.gather(pump_task, return_exceptions=True)
+        protocol.connection_lost(None)
+        await writer.close_and_wait()
 
 
 class _ProtocolTransport:

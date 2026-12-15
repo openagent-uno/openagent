@@ -151,6 +151,12 @@ class CoordinatorHintTests(unittest.IsolatedAsyncioTestCase):
                 password="test-only-password",
             )
 
+            with self.assertRaisesRegex(LookupError, "requested agent"):
+                await GatewayClient.from_network(
+                    handle="alice", network_name="local", password="test-only-password",
+                    target_agent_handle="unlisted",
+                )
+
         refresh_kwargs = refresh.await_args.kwargs
         self.assertEqual(refresh_kwargs["relay_url"], relay)
         self.assertEqual(refresh_kwargs["addresses"], addresses)

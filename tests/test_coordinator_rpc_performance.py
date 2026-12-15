@@ -16,10 +16,11 @@ import os
 from statistics import median
 from time import perf_counter
 import unittest
+from unittest.mock import patch
 
 import cbor2
 
-from openagent_identity.client.login import LoginError, _rpc, device_is_active
+from openagent_identity.client.login import LoginError, _rpc, device_is_active, list_agents
 from openagent_identity.identity import Identity
 from openagent_identity.iroh_node import IrohNode, NetworkAlpn
 
@@ -80,8 +81,11 @@ class _FakeWriter:
         async def respond():
             await asyncio.sleep(node.rpc_delay)
             node.live_checks += 1
-            key = (self.connection.coordinator, request["params"]["device_pubkey"])
-            value = {"id": request["id"], "result": {"active": key not in node.revoked}}
+            if request["method"] == "list_agents":
+                value = {"id": request["id"], "result": {"agents": [{"handle": "target"}]}}
+            else:
+                key = (self.connection.coordinator, request["params"]["device_pubkey"])
+                value = {"id": request["id"], "result": {"active": key not in node.revoked}}
             if node.rpc_error:
                 value = {"id": request["id"], "error": node.rpc_error}
             payload = cbor2.dumps(value)
@@ -364,6 +368,29 @@ class CoordinatorRpcPerformanceTests(unittest.IsolatedAsyncioTestCase):
                     self.assertEqual(node.dials, 2)
                 finally:
                     await node.stop()
+
+    async def test_directory_does_not_retry_denial(self):
+        node = _FakeNode()
+        node.rpc_error = {"code": "forbidden", "message": "controlled denial"}
+        try:
+            with self.assertRaisesRegex(LoginError, "forbidden"):
+                await list_agents(node=node, coordinator_node_id="a")
+            self.assertEqual((node.dials, len(node.requests)), (1, 1))
+        finally:
+            await node.stop()
+
+    async def test_directory_recovery_is_bounded_and_does_not_cache_stale_rows(self):
+        node = _FakeNode()
+        try:
+            self.assertEqual(await list_agents(node=node, coordinator_node_id="a"), [{"handle": "target"}])
+            node.rpc_delay = 0.25
+            with patch("openagent_identity.client.login._DIRECTORY_FIRST_TIMEOUT", 0.05), \
+                 patch("openagent_identity.client.login._DIRECTORY_TIMEOUT", 0.15):
+                with self.assertRaises(TimeoutError):
+                    await list_agents(node=node, coordinator_node_id="a")
+            self.assertEqual((node.dials, len(node.requests)), (2, 3))
+        finally:
+            await node.stop()
 
     async def test_mutating_rpc_is_not_replayed_after_a_sent_request_fails(self):
         node = _FakeNode()
