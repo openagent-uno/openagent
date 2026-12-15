@@ -1,10 +1,11 @@
-"""A signed standalone client can recover its own original after a document read."""
+"""A signed standalone client receives originals and revision-bound outputs after a document read."""
 
 import ast
 import asyncio
 from contextlib import AsyncExitStack
 from hashlib import sha256
 import json
+from pathlib import Path
 from unittest.mock import AsyncMock
 
 import aiohttp
@@ -122,7 +123,7 @@ async def test_certified_owner_resends_original_attachment_after_reading_a_note(
         content, filename, mime = b"item,count\nblue,7\n", "fixture-stock.csv", "text/csv"
     note = "Synthetic filing guidance."
     derivative = tmp_path / "derived.txt"
-    derivative.write_text(note)
+    derivative.write_text("Unrelated host file")
     receipts = {}
     entered = asyncio.Event()
     resume = asyncio.Event()
@@ -150,7 +151,7 @@ async def test_certified_owner_resends_original_attachment_after_reading_a_note(
                 if run == "forget-note":
                     return call("vault", "vault_forget_note", {"path": "filing.md", "expected_revision": 1})
                 return call("vault", "vault_read_note", {"path": "filing.md"})
-            if run not in {"original", "again", "other"}:
+            if run not in {"original", "again", "other", "report"}:
                 return ModelResponse(role="assistant", content="Ready")
             seen = receipts.setdefault(run, [])
             if messages[-1].role == "tool":
@@ -168,16 +169,30 @@ async def test_certified_owner_resends_original_attachment_after_reading_a_note(
                 if len(seen) == 2:
                     return call("attachments", "resend_session_attachment", {"artifact_id": original_id})
                 return ModelResponse(role="assistant", content="Checked")
+            if run == "report":
+                if len(seen) == 1:
+                    if ingress != "stream":
+                        return call("attachments", "send_file_to_user", {"filename": derivative.name, "text": note})
+                    return call("attachments", "send_file_to_user", {"path": str(derivative)})
+                if len(seen) == 2 and ingress == "stream":
+                    assert str(derivative) not in seen[-1] and note not in seen[-1]
+                    output = Path(ast.literal_eval(seen[-1])["output_directory"])
+                    target = output / derivative.name
+                    target.write_text(note)
+                    return call("attachments", "send_file_to_user", {"path": str(target)})
+                if seen[-1].startswith("{"):
+                    result = ast.literal_eval(seen[-1])
+                    if result.get("ok"):
+                        return ModelResponse(role="assistant", content="Generated. " + result["marker"])
+                return ModelResponse(role="assistant", content="Not delivered")
             if len(seen) == 1:
-                return call("attachments", "send_file_to_user", {"path": str(derivative)})
-            if len(seen) == 2:
                 return call("attachments", "find_session_attachments", {"query": filename})
             if seen[-1].startswith("{"):
                 result = ast.literal_eval(seen[-1])
-                if len(seen) == 3 and result.get("attachments"):
+                if len(seen) == 2 and result.get("attachments"):
                     ref, = result["attachments"]
                     return call("attachments", "resend_session_attachment", {"artifact_id": ref["artifact_id"]})
-                if len(seen) == 4 and result.get("ok"):
+                if len(seen) == 3 and result.get("ok"):
                     return ModelResponse(role="assistant", content="Here is the original. " + result["marker"])
             return ModelResponse(role="assistant", content="No file returned")
 
@@ -278,14 +293,33 @@ async def test_certified_owner_resends_original_attachment_after_reading_a_note(
                 await pending
             await _send_turn(client, ingress, "again", "chat")
             for run in ("original", "again"):
-                read, denied, found, *sent = receipts[run]
+                read, found, *sent = receipts[run]
                 assert note in read
-                assert "cannot retain document-derived content" in denied
                 assert original_id in found, found
                 assert len(sent) == 1 and original_id in sent[0]
 
+            async with client.patch("/api/sessions/reports", json={"title": "Reports"}) as response:
+                assert response.status == 200
+            await _send_turn(client, ingress, "report", "reports")
+            read, *staging, publication = receipts["report"]
+            if ingress == "stream":
+                assert not Path(ast.literal_eval(staging[0])["output_directory"]).exists()
+            assert note in read
+            assert "[FILE:artifact:" in publication and str(tmp_path) not in publication, publication
+
         # A fresh client can open a conversation started through either ingress.
         async with aiohttp.ClientSession(base_url=server.make_url("/")) as client:
+            report_history = "/api/sessions/reports/messages"
+            async with client.get(report_history) as response:
+                assert response.status == 200
+                rows = (await response.json())["messages"]
+                report, = [a for m in rows if m["role"] == "assistant" for a in m["attachments"]]
+                assert report["filename"] == derivative.name
+                assert report["sha256"] == sha256(note.encode()).hexdigest()
+            # A later change to the file may never alter the published bytes.
+            derivative.write_text("New, unrelated file")
+            async with client.get(report["url"]) as response:
+                assert response.status == 200 and await response.read() == note.encode()
             outputs = await _reopen_outputs(client, ingress, history)
             for attachments in outputs:
                 ref, = attachments
@@ -303,7 +337,7 @@ async def test_certified_owner_resends_original_attachment_after_reading_a_note(
             assert original_id not in listed and filename not in listed
             assert "not available in this session" in denied
             identity = "peer"
-            for url in (history, ref["url"]):
+            for url in (history, ref["url"], report_history, report["url"]):
                 async with client.get(url) as response:
                     assert response.status == 404
                     message = await response.text()
@@ -315,6 +349,8 @@ async def test_certified_owner_resends_original_attachment_after_reading_a_note(
             async with client.patch("/api/sessions/management", json={"title": "Note maintenance"}) as response:
                 assert response.status == 200, await response.text()
             await _send_turn(client, "runtime", "forget-note", "management")
+            async with client.get(report["url"]) as response:
+                assert response.status == 404
             async with client.get(ref["url"]) as response:
                 assert response.status == 404
             async with client.patch("/api/sessions/fresh-chat", json={"title": "New report"}) as response:

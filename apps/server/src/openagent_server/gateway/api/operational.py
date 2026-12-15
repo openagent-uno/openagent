@@ -2337,7 +2337,7 @@ async def handle_session_messages(request: web.Request) -> web.Response:
         from openagent_core.memory.message_parts import canonical_parts_for_messages_on_connection
 
         attachment_map, ui_part_map, canonical_part_map = await asyncio.gather(
-            attachment_refs_for_messages_on_connection(conn, message_ids),
+            attachment_refs_for_messages_on_connection(conn, message_ids, access=access),
             _ui_parts_for_messages(
                 conn,
                 access=access,

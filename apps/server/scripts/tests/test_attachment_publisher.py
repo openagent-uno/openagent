@@ -111,6 +111,40 @@ async def t_server_attachment_publisher_content(ctx: TestContext) -> None:
                 raise AssertionError("Revoked execution published image bytes")
 
 
+@test("attachment_publisher", "source-bound publication requires the current private device and excludes channels")
+async def t_document_attachment_device(ctx: TestContext) -> None:
+    from types import MethodType
+    from openagent_core.runtime import execution_scope
+    from openagent_server.runtime_service import NativeRuntimeService
+
+    async with _fixture() as (_db, _conn, gateway, request):
+        service, context, record, _, publisher = await _setup(gateway, request)
+        service._device_owner = MethodType(NativeRuntimeService._device_owner, service)
+        with execution_scope(service.runtime, context, record.run_id):
+            await publisher.authorize_document_output(context)
+        viewer = await service.context(request("bob"), "other")
+        for invalid in (
+            replace(context, ingress_id="channel:example"),
+            replace(context, ingress_id="unknown"),
+            replace(context, audience=(context.author, viewer.author)),
+            replace(context, parent_run_id="parent"),
+            replace(context, delegation_id="delegated"),
+        ):
+            with execution_scope(service.runtime, invalid, record.run_id):
+                try:
+                    await publisher.authorize_document_output(invalid)
+                except PermissionError:
+                    continue
+                raise AssertionError("Source-bound publication escaped the current private device")
+        gateway.allowed = False
+        with execution_scope(service.runtime, context, record.run_id):
+            try:
+                await publisher.authorize_document_output(context)
+            except PermissionError:
+                return
+            raise AssertionError("Source-bound publication ignored device revocation")
+
+
 @test("attachment_publisher", "view-only, stale execution, different session and mid-read revocation cannot publish")
 async def t_server_attachment_publisher_authority(ctx: TestContext) -> None:
     from openagent_core.runtime import execution_scope

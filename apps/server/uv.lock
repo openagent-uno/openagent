@@ -2372,7 +2372,7 @@ dependencies = [
 
 [package.metadata]
 requires-dist = [
-    { name = "openagent-core", specifier = "==1.2.0b4+rich.5" },
+    { name = "openagent-core", specifier = "==1.2.0b4+rich.6" },
     { name = "openagent-identity", specifier = "==1.1.9" },
 ]
 
@@ -2392,10 +2392,10 @@ requires-dist = [{ name = "openagent-tool-protocol", specifier = "==1.0.0b2" }]
 
 [[package]]
 name = "openagent-core"
-version = "1.2.0b4+rich.5"
-source = { path = "vendor/response-runtime/openagent_core-1.2.0b4+rich.5-py3-none-any.whl" }
+version = "1.2.0b4+rich.6"
+source = { path = "vendor/response-runtime/openagent_core-1.2.0b4+rich.6-py3-none-any.whl" }
 wheels = [
-    { filename = "openagent_core-1.2.0b4+rich.5-py3-none-any.whl", hash = "sha256:d8d6a49bbbe8ff480dcbed79d42bd4922362b0727537ec259a9ef8c3f5a0af87" },
+    { filename = "openagent_core-1.2.0b4+rich.6-py3-none-any.whl", hash = "sha256:4ee333c49e5e2caa7dfb52dc0ec21cecd1e59d0ad606cb5507cc01a163ecf538" },
 ]
 
 [package.optional-dependencies]
@@ -2447,7 +2447,7 @@ requires-dist = [
     { name = "mcp", marker = "extra == 'ephemeral'", specifier = ">=1.27,<2" },
     { name = "numpy", marker = "extra == 'retrieval'", specifier = ">=1.24" },
     { name = "openagent-capability-host", marker = "extra == 'capabilities'", specifier = "==1.0.0b6" },
-    { name = "openagent-core", extras = ["subscriptions"], marker = "extra == 'subscription-host'", specifier = "==1.2.0b4+rich.5" },
+    { name = "openagent-core", extras = ["subscriptions"], marker = "extra == 'subscription-host'", specifier = "==1.2.0b4+rich.6" },
     { name = "openagent-modules", marker = "extra == 'modules'", specifier = "==1.1.0b12" },
     { name = "openai", marker = "extra == 'providers'", specifier = ">=1" },
     { name = "packaging", marker = "extra == 'engine'", specifier = ">=21" },
@@ -2478,7 +2478,7 @@ dependencies = [
 requires-dist = [
     { name = "aiohttp", specifier = ">=3.9" },
     { name = "jsonschema", specifier = ">=4.20.0" },
-    { name = "openagent-core", specifier = "==1.2.0b4+rich.5" },
+    { name = "openagent-core", specifier = "==1.2.0b4+rich.6" },
     { name = "openagent-identity", specifier = "==1.1.9" },
 ]
 
@@ -2653,17 +2653,17 @@ requires-dist = [
     { name = "openagent-channel-bridges", path = "vendor/response-runtime/openagent_channel_bridges-0.1.0b36-py3-none-any.whl" },
     { name = "openagent-client-transport", directory = "../../packages/client-transport" },
     { name = "openagent-connectors", url = "https://github.com/openagent-uno/openagent-tools/releases/download/connectors-v0.1.16/openagent_connectors-0.1.16-py3-none-any.whl?download=1" },
-    { name = "openagent-core", extras = ["engine", "subscriptions"], path = "vendor/response-runtime/openagent_core-1.2.0b4+rich.5-py3-none-any.whl" },
+    { name = "openagent-core", extras = ["engine", "subscriptions"], path = "vendor/response-runtime/openagent_core-1.2.0b4+rich.6-py3-none-any.whl" },
     { name = "openagent-dashboards", directory = "../../packages/dashboards" },
     { name = "openagent-device-tools", url = "https://github.com/openagent-uno/openagent-tools/releases/download/device-tools-v1.0.0-beta.21/openagent_device_tools-1.0.0b21-py3-none-any.whl?download=1" },
     { name = "openagent-execution", url = "https://github.com/openagent-uno/openagent-tools/releases/download/v1.0.0-beta.9/openagent_execution-1.0.0b5-py3-none-any.whl?download=1" },
-    { name = "openagent-gateway", path = "vendor/response-runtime/openagent_gateway-1.2.0b4+rich.5-py3-none-any.whl" },
+    { name = "openagent-gateway", path = "vendor/response-runtime/openagent_gateway-1.2.0b4+rich.6-py3-none-any.whl" },
     { name = "openagent-host-tools", url = "https://github.com/openagent-uno/openagent/releases/download/host-tools-python-v1.0.0b21/openagent_host_tools-1.0.0b21-py3-none-any.whl?download=1" },
     { name = "openagent-identity", directory = "../../packages/identity" },
     { name = "openagent-mcp", directory = "../mcp-bridge" },
     { name = "openagent-modules", specifier = "==1.1.0b11" },
     { name = "openagent-product-config", directory = "../../packages/product-config" },
-    { name = "openagent-storage-sqlite", path = "vendor/response-runtime/openagent_storage_sqlite-1.2.0b4+rich.5-py3-none-any.whl" },
+    { name = "openagent-storage-sqlite", path = "vendor/response-runtime/openagent_storage_sqlite-1.2.0b4+rich.6-py3-none-any.whl" },
     { name = "openagent-support-integration", directory = "../../packages/integrations/support" },
     { name = "openai", specifier = ">=1.0.0" },
     { name = "packaging", specifier = ">=21.0" },
@@ -2687,20 +2687,20 @@ provides-extras = ["telegram", "discord", "whatsapp", "slack", "acp", "voice", "
 
 [[package]]
 name = "openagent-gateway"
-version = "1.2.0b4+rich.5"
-source = { path = "vendor/response-runtime/openagent_gateway-1.2.0b4+rich.5-py3-none-any.whl" }
+version = "1.2.0b4+rich.6"
+source = { path = "vendor/response-runtime/openagent_gateway-1.2.0b4+rich.6-py3-none-any.whl" }
 dependencies = [
     { name = "aiohttp" },
     { name = "openagent-core" },
 ]
 wheels = [
-    { filename = "openagent_gateway-1.2.0b4+rich.5-py3-none-any.whl", hash = "sha256:fa8fdf5f57ad7e557a0a0bcb8c8641f0acff9b4a41b74ecbc4ad1ed1301f2f40" },
+    { filename = "openagent_gateway-1.2.0b4+rich.6-py3-none-any.whl", hash = "sha256:ca6780b5e33e1e1aaef6bb2ef644882d1d06e0e20042ae1d0641c5f0682dba73" },
 ]
 
 [package.metadata]
 requires-dist = [
     { name = "aiohttp", specifier = ">=3.10,<4" },
-    { name = "openagent-core", specifier = "==1.2.0b4+rich.5" },
+    { name = "openagent-core", specifier = "==1.2.0b4+rich.6" },
 ]
 
 [[package]]
@@ -2757,7 +2757,7 @@ requires-dist = [
     { name = "cryptography", marker = "platform_machine == 'x86_64' and sys_platform == 'darwin'", specifier = "==48.0.1" },
     { name = "cryptography", marker = "platform_machine == 'ARM64' and sys_platform == 'win32'", specifier = "==46.0.3" },
     { name = "iroh", specifier = "==0.35.0" },
-    { name = "openagent-core", specifier = "==1.2.0b4+rich.5" },
+    { name = "openagent-core", specifier = "==1.2.0b4+rich.6" },
     { name = "srptools", specifier = ">=1.0.1,<3" },
 ]
 
@@ -3092,18 +3092,18 @@ requires-dist = [{ name = "openagent-tool-protocol", specifier = "==1.0.0b2" }]
 
 [[package]]
 name = "openagent-storage-sqlite"
-version = "1.2.0b4+rich.5"
-source = { path = "vendor/response-runtime/openagent_storage_sqlite-1.2.0b4+rich.5-py3-none-any.whl" }
+version = "1.2.0b4+rich.6"
+source = { path = "vendor/response-runtime/openagent_storage_sqlite-1.2.0b4+rich.6-py3-none-any.whl" }
 dependencies = [
     { name = "openagent-core" },
 ]
 wheels = [
-    { filename = "openagent_storage_sqlite-1.2.0b4+rich.5-py3-none-any.whl", hash = "sha256:d42c1954eaedb823526e09341e4354c2dfdb63ab7c3fee8c0406dc4759c9acf3" },
+    { filename = "openagent_storage_sqlite-1.2.0b4+rich.6-py3-none-any.whl", hash = "sha256:4f5f0800238aeadcc07be338fad5726f9df4288c31d579447e011c582df45fa7" },
 ]
 
 [package.metadata]
 requires-dist = [
-    { name = "openagent-core", specifier = "==1.2.0b4+rich.5" },
+    { name = "openagent-core", specifier = "==1.2.0b4+rich.6" },
     { name = "psycopg", marker = "extra == 'postgres-migration'", specifier = ">=3.2,<4" },
 ]
 provides-extras = ["postgres-migration"]
@@ -3117,7 +3117,7 @@ dependencies = [
 ]
 
 [package.metadata]
-requires-dist = [{ name = "openagent-core", extras = ["engine"], specifier = "==1.2.0b4+rich.5" }]
+requires-dist = [{ name = "openagent-core", extras = ["engine"], specifier = "==1.2.0b4+rich.6" }]
 
 [[package]]
 name = "openagent-tool-protocol"

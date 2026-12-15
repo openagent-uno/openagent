@@ -1,4 +1,4 @@
 67c417b7889c53e2d516cddf279e7706e99c19fe3c3a5df38491ee067f21f9e8  openagent_channel_bridges-0.1.0b36-py3-none-any.whl
-d8d6a49bbbe8ff480dcbed79d42bd4922362b0727537ec259a9ef8c3f5a0af87  openagent_core-1.2.0b4+rich.5-py3-none-any.whl
-fa8fdf5f57ad7e557a0a0bcb8c8641f0acff9b4a41b74ecbc4ad1ed1301f2f40  openagent_gateway-1.2.0b4+rich.5-py3-none-any.whl
-d42c1954eaedb823526e09341e4354c2dfdb63ab7c3fee8c0406dc4759c9acf3  openagent_storage_sqlite-1.2.0b4+rich.5-py3-none-any.whl
+4ee333c49e5e2caa7dfb52dc0ec21cecd1e59d0ad606cb5507cc01a163ecf538  openagent_core-1.2.0b4+rich.6-py3-none-any.whl
+ca6780b5e33e1e1aaef6bb2ef644882d1d06e0e20042ae1d0641c5f0682dba73  openagent_gateway-1.2.0b4+rich.6-py3-none-any.whl
+4f5f0800238aeadcc07be338fad5726f9df4288c31d579447e011c582df45fa7  openagent_storage_sqlite-1.2.0b4+rich.6-py3-none-any.whl

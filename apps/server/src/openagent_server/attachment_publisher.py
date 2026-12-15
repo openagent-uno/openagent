@@ -48,6 +48,14 @@ class ServerAttachmentPublisher:
         await require_authorized(self.service.authorizer, context, "run.publish",
             ResourceRef("session", context.tenant_id, context.session_id), audience=context.audience)
 
+    async def authorize_document_output(self, context):
+        """Confine source-bound output to the authenticated private device turn."""
+        if (not context.ingress_id or str(context.ingress_id).startswith("channel:")
+                or context.parent_run_id or context.deferred or context.delegation_id
+                or await self.service._device_owner(context) != context.initiator):
+            raise PermissionError("Document output requires a private device conversation")
+        await self.authorize(context)
+
     async def publish(self, context, path):
         await self.authorize(context)
         if self.reader is None:

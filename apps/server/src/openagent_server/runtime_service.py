@@ -567,6 +567,14 @@ class NativeRuntimeService:
         from openagent_server.attachment_publisher import build_attachment_publisher
         attachment_publisher = build_attachment_publisher(self)
         registry.bind("attachments.publisher", attachment_publisher)
+        if document_backend and "vault" in profile.module_ids and attachment_publisher.reader is not None:
+            from openagent_core.artifacts import DocumentAttachmentSink
+            from openagent_core.document_attachments import read_staged_document_file
+            registry.bind(DocumentAttachmentSink, DocumentAttachmentSink(
+                repository=attachment_publisher.artifacts,
+                read_file=read_staged_document_file,
+                authorize=attachment_publisher.authorize_document_output,
+            ))
         if self.code_executor is not None:
             registry.bind(CodeExecutor, self.code_executor)
             registry.bind("code_executor", self.code_executor)
