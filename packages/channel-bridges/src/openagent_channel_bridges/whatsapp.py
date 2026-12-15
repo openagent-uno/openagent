@@ -15,12 +15,12 @@ from pathlib import Path
 from urllib.parse import urljoin, urlsplit
 
 from openagent_channel_bridges.base import BaseBridge
-from openagent_channel_bridges.contracts import BridgeContext, BridgeHistoryMessage, BridgePart
+from openagent_channel_bridges.contracts import AttachmentRejected, BridgeContext, BridgeHistoryMessage, BridgePart
 from openagent_core.media import is_blocked_attachment
 from openagent_channel_bridges.formatting import markdown_to_whatsapp
 from openagent_channel_bridges.base import elog
 from openagent_channel_bridges.commands import BRIDGE_COMMANDS, bridge_welcome_text
-from openagent_channel_bridges.media import attachment_limit_bytes, safe_attachment_filename
+from openagent_channel_bridges.media import attachment_limit_bytes, media_file_snapshot, safe_attachment_filename
 
 logger = logging.getLogger(__name__)
 
@@ -429,16 +429,26 @@ class WhatsAppBridge(BaseBridge):
         await self._send_text(chat_id, markdown_to_whatsapp(chunk))
 
     async def send_attachment(self, chat_id, att) -> None:
-        p = Path(att.path)
-        if not p.exists():
-            return
+        if str(chat_id) != self._resolve_context().conversation_id:
+            raise PermissionError("WhatsApp media target differs from context")
+        path = Path(att.path)
         try:
-            await asyncio.to_thread(
-                self._greenapi.sending.sendFileByUpload,
-                chat_id, str(p), att.filename, "",
-            )
-        except Exception as e:  # noqa: BLE001
-            logger.error("WA attachment error: %s", type(e).__name__)
+            media_file_snapshot(path, limit=attachment_limit_bytes(direction="output"))
+        except (OSError, ValueError):
+            raise AttachmentRejected("WhatsApp attachment unavailable") from None
+        try:
+            result = await asyncio.to_thread(self._greenapi.sending.sendFileByUpload,
+                                             chat_id, str(path), att.filename, "")
+        except Exception:
+            # A lost response may follow provider acceptance. Do not resubmit.
+            raise RuntimeError("WhatsApp attachment upload unconfirmed") from None
+        data = getattr(result, "data", result)
+        code = getattr(result, "code", 200)
+        if isinstance(code, int) and 400 <= code < 500 and code != 408:
+            raise AttachmentRejected("WhatsApp rejected the attachment")
+        ident = data.get("idMessage") if isinstance(data, dict) else None
+        if code != 200 or not isinstance(ident, str) or not ident.strip():
+            raise RuntimeError("WhatsApp attachment upload unconfirmed")
 
     async def _send_text(self, chat_id: str, text: str, *, context: BridgeContext | None = None) -> None:
         current = self._resolve_context(context)

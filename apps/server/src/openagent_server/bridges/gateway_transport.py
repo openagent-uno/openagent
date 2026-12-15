@@ -733,6 +733,7 @@ class GatewayBridgeTransport:
                         "attachments": True,
                         "ordered_parts": False,
                         "inline_ui": False,
+                        "response_ui": False,
                         "sidebar_ui": False,
                         "custom_ui_version": 0,
                     },

@@ -120,6 +120,18 @@ class BridgeContext:
         return self.binding_id, self.provider, self.account_id, self.event_id
 
 
+class AttachmentRejected(RuntimeError):
+    """A definite local refusal or a provider refusing an upload."""
+
+
+@dataclass(frozen=True, slots=True)
+class AttachmentDelivery:
+    """Counts for one reply. Provider acceptance is not a recipient read receipt."""
+    accepted: int
+    failed: int
+    unconfirmed: int
+
+
 @dataclass(frozen=True, slots=True)
 class BridgeAttachment:
     kind: str

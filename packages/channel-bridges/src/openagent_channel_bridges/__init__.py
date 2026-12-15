@@ -4,12 +4,12 @@ Provider SDK imports remain lazy; contracts can be used without a provider SDK o
 """
 from .contracts import (
     API_VERSION, DEFAULT_CONTEXT_MESSAGES, MAX_CONTEXT_BYTES, MAX_CONTEXT_MESSAGES, MAX_NEGOTIATED_CONTEXT_BYTES,
-    BridgeAttachment, BridgeAttachmentNotice, BridgeCapabilities, BridgeCommand, BridgeCommandDefinition,
+    AttachmentDelivery, AttachmentRejected, BridgeAttachment, BridgeAttachmentNotice, BridgeCapabilities, BridgeCommand, BridgeCommandDefinition,
     BridgeCommandResult, BridgeContext, BridgeConversation, BridgeEvent, BridgeHistoryMessage,
     BridgeMessage, BridgePart, BridgePickerOption, BridgeReply, BridgeTransport,
 )
 
-__version__ = "0.1.0b35"
+__version__ = "0.1.0b36"
 
 
 def __getattr__(name: str):

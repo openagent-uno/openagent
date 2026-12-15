@@ -12,7 +12,7 @@ from pathlib import Path
 from typing import Any, Callable, Awaitable
 
 from openagent_core.media import Attachment, parse_response_markers, split_preserving_code_blocks
-from .contracts import (BridgeAttachment, BridgeCapabilities, BridgeCommand, BridgeContext,
+from .contracts import (AttachmentDelivery, AttachmentRejected, BridgeAttachment, BridgeCapabilities, BridgeCommand, BridgeContext,
     BridgeEvent, BridgeHistoryMessage, BridgeMessage, BridgePart, BridgeReply, BridgeTransport)
 
 from .diagnostics import emit_diagnostic
@@ -681,7 +681,14 @@ class BaseBridge:
                     raise ValueError("transport returned unsupported output media")
         else:
             legacy.pop("_typed_parts")
-            legacy["attachments"] = [self._platform_attachment(p.attachment) for p in reply.parts if p.attachment is not None]
+            for part in reply.parts:
+                if part.attachment is None:
+                    continue
+                try:
+                    legacy["attachments"].append(self._platform_attachment(part.attachment))
+                except FileNotFoundError:
+                    # A missing staged file cannot invalidate the rest of a reply.
+                    legacy["_missing_attachments"] = legacy.get("_missing_attachments", 0) + 1
         return legacy
 
     def native_typing(self, target, context: BridgeContext) -> TypingSpec | None:
@@ -737,7 +744,7 @@ class BaseBridge:
 
     async def dispatch_turn(self, target, session_id: str | None, text: str, *, context: BridgeContext | None = None,
                             history: tuple[BridgeHistoryMessage, ...] = (), voice_detected=False, attachments=None, author=None,
-                            acknowledged: bool = False) -> None:
+                            acknowledged: bool = False) -> AttachmentDelivery | None:
         if type(acknowledged) is not bool:
             raise ValueError("acknowledged must be a boolean")
         current = self._resolve_context(context)
@@ -747,7 +754,7 @@ class BaseBridge:
         try:
             await self.authorize_context(current)
             processing = await self.begin_processing(target, current)
-            await self._dispatch_turn(target, session_id, text, voice_detected=voice_detected, attachments=attachments, author=author, acknowledged=acknowledged)
+            return await self._dispatch_turn(target, session_id, text, voice_detected=voice_detected, attachments=attachments, author=author, acknowledged=acknowledged)
         finally:
             await self.end_processing(processing)
             _active_history.reset(history_token)
@@ -859,9 +866,40 @@ class BaseBridge:
                 "status": result.status, "picker": {"options": options, "command": result.picker_command,
                                                        "prompt": result.picker_prompt} if options else None}
 
+    async def _reply_attachment(self, target, attachment: BridgeAttachment | Attachment) -> str:
+        """Never replay a provider submission after an ambiguous network failure."""
+        typed = isinstance(attachment, BridgeAttachment)
+        path = attachment.local_path if typed else attachment.path
+        try:
+            await self.send_attachment(target, self._platform_attachment(attachment) if typed else attachment)
+            return "accepted"
+        except PermissionError:
+            # A revoked audience must stop the rest of the reply, including any notice.
+            raise
+        except (FileNotFoundError, AttachmentRejected):
+            return "failed"
+        except Exception as exc:
+            logger.warning("%s attachment unconfirmed (%s)", self.name, type(exc).__name__)
+            return "unconfirmed"
+        finally:
+            self._cleanup_owned_temp_artifact(path)
+
+    async def _attachment_report(self, target, outcomes: list[str]) -> AttachmentDelivery | None:
+        if not outcomes:
+            return None
+        report = AttachmentDelivery(outcomes.count("accepted"), outcomes.count("failed"),
+                                    outcomes.count("unconfirmed"))
+        if report.failed or report.unconfirmed:
+            logger.warning("%s partial attachment delivery (%s)", self.name, report)
+            await self.send_response_text(target,
+                f"⚠️ Attachments: {report.accepted} accepted, {report.failed} failed, "
+                f"{report.unconfirmed} unconfirmed. Check the conversation before resending.")
+        return report
+
     async def _deliver_typed_parts(self, target, parts, *, model=None, voice_detected=False, live=None):
         # A voice note is input: the reply is the agent's text and its own
         # attachments, never a synthesized audio copy of the text.
+        outcomes = []
         text_indexes = [index for index, part in enumerate(parts) if part.text is not None]
         skip = live.posted_chars if live is not None and live.posted_any else 0
         for index, part in enumerate(parts):
@@ -874,11 +912,8 @@ class BaseBridge:
                     clean = self.append_model_feedback(clean, model)
                 await self.send_response_text(target, clean)
             elif part.attachment is not None:
-                attachment = part.attachment
-                try:
-                    await self.send_attachment(target, self._platform_attachment(attachment))
-                finally:
-                    self._cleanup_owned_temp_artifact(attachment.local_path)
+                outcomes.append(await self._reply_attachment(target, part.attachment))
+        return await self._attachment_report(target, outcomes)
 
     async def send_command(self, name: str, session_id: str | None = None, arg: str | None = None, *,
                            context: BridgeContext | None = None, confirmed: bool = False) -> str:
@@ -1070,7 +1105,7 @@ class BaseBridge:
         attachments: list[dict[str, Any]] | tuple[dict[str, Any], ...] | None = None,
         author: dict[str, Any] | None = None,
         acknowledged: bool = False,
-    ) -> None:
+    ) -> AttachmentDelivery | None:
         """Shared orchestration: post status → send_message → render reply.
 
         Lives here (not in each bridge) so the spam-coalescence
@@ -1337,11 +1372,9 @@ class BaseBridge:
                 text = "\n\n".join(part.text for part in parts if part.text is not None)
                 clean, _ = parse_response_markers(text)
                 await editable.finish(self.append_model_feedback(clean, response.get("model")))
-                await self._deliver_typed_parts(post_target, tuple(part for part in parts if part.attachment is not None))
-                return
-            await self._deliver_typed_parts(post_target, response["_typed_parts"], model=response.get("model"),
-                                            voice_detected=voice_detected, live=live)
-            return
+                return await self._deliver_typed_parts(post_target, tuple(part for part in parts if part.attachment is not None))
+            return await self._deliver_typed_parts(post_target, response["_typed_parts"], model=response.get("model"),
+                                                   voice_detected=voice_detected, live=live)
 
         outbound_attachments = self._coerce_response_attachments(
             response.get("attachments") or (),
@@ -1388,18 +1421,15 @@ class BaseBridge:
         # marker list remains as a compatibility fallback and for the locally
         # synthesised voice reply.  Send in stable order, de-duplicating a
         # marker already represented by its persisted AttachmentRef.
+        outcomes = ["failed"] * response.get("_missing_attachments", 0)
         seen: set[tuple[str, str]] = set()
         for att in [*outbound_attachments, *marker_attachments]:
             identity = (att.type, os.path.realpath(att.path))
             if identity in seen:
                 continue
             seen.add(identity)
-            try:
-                await self.send_attachment(post_target, att)
-            except Exception as e:  # noqa: BLE001
-                logger.error("%s attachment send failed (%s)", self.name, type(e).__name__)
-            finally:
-                self._cleanup_owned_temp_artifact(att.path)
+            outcomes.append(await self._reply_attachment(post_target, att))
+        return await self._attachment_report(post_target, outcomes)
 
 
     @staticmethod

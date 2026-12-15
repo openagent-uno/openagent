@@ -396,6 +396,27 @@ out"). Beta27 removes that: `BaseBridge.maybe_prepend_voice_reply` is gone and
 typed replies to a voice note no longer get a synthesized copy. An audio file
 reaches the chat only when the agent attaches one.
 
+## Native replies and attachment outcomes (beta36 candidate)
+
+Channel replies use text and attachments in the originating conversation.
+Supply the host's plain-text projection for interactive content. Bridges
+neither interpret UI blocks nor grant access to additional tools.
+
+For replies with files, `await bridge.dispatch_turn(...)` returns an
+`AttachmentDelivery` count of accepted, failed and unconfirmed submissions.
+A missing file or an explicit WhatsApp rejection counts as failed. WhatsApp
+requires a successful upload response with a nonempty `idMessage`. Missing
+confirmation or a transport exception can mean the provider already received
+the upload, so the bridge never retries automatically. Incomplete replies
+get one guarded summary without file paths or provider details. A revoked
+audience stops further delivery, including that summary. Acceptance does
+not prove recipient delivery. Host-initiated IPC delivery retains its own
+error contract below.
+
+Telegram image replies with GIF87a or GIF89a bytes use animation delivery
+even when staged under an opaque filename. An adapter without animation
+support receives the original file as a document.
+
 ## Host-initiated delivery (beta26)
 
 A host can ask an admitted binding to publish a new message, with files, in

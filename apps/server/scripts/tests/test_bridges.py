@@ -167,6 +167,9 @@ async def t_send_message_normal(ctx: TestContext) -> None:
     assert fb._sent[0]["profile"] == "batched", fb._sent[0]
     assert fb._sent[0]["speak"] is False, fb._sent[0]
     assert fb._sent[0]["coalesce_window_ms"] == 1500, fb._sent[0]
+    caps = fb._sent[0]["client_capabilities"]
+    assert caps["attachments"] is True and caps["response_ui"] is False
+    assert caps["inline_ui"] is False and caps["sidebar_ui"] is False
     assert fb._sent[1]["type"] == "text_final", fb._sent[1]
     assert fb._sent[1]["text"] == "ping", fb._sent[1]
     assert fb._sent[1]["source"] == "user_typed", fb._sent[1]
@@ -1493,11 +1496,10 @@ async def t_telegram_send_attachment_dispatch(ctx: TestContext) -> None:
     assert calls[-1] == ("document", "doc.pdf"), calls[-1]
 
 
-@test("bridges", "telegram send_attachment skips when file does not exist (no crash)")
+@test("bridges", "telegram send_attachment signals unavailable files before upload")
 async def t_telegram_send_attachment_missing_file(ctx: TestContext) -> None:
-    """A `[VOICE:/tmp/xxx.mp3]` marker can outlive the file (cleanup
-    race or full disk). The send_attachment path must skip silently
-    instead of raising and breaking the whole reply pipeline."""
+    """The dispatch layer must be able to report a missing attachment."""
+    from openagent_channel_bridges import AttachmentRejected
     from openagent_server.bridges.telegram import TelegramBridge
     from openagent_core.media import Attachment
 
@@ -1508,9 +1510,14 @@ async def t_telegram_send_attachment_missing_file(ctx: TestContext) -> None:
     class _FakeMsg:
         async def reply_voice(self, voice): calls.append("voice")
 
-    await bridge.send_attachment(_FakeMsg(), Attachment(
-        type="voice", path="/no/such/path.ogg", filename="missing.ogg",
-    ))
+    try:
+        await bridge.send_attachment(_FakeMsg(), Attachment(
+            type="voice", path="/no/such/path.ogg", filename="missing.ogg",
+        ))
+    except AttachmentRejected:
+        pass
+    else:
+        raise AssertionError("a missing file cannot count as accepted")
     assert calls == [], f"missing file should NOT call reply_*; got {calls}"
 
 

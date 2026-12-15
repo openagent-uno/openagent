@@ -15,14 +15,14 @@ from pathlib import Path
 from typing import Any
 
 from openagent_channel_bridges.base import BaseBridge
-from openagent_channel_bridges.contracts import BridgeContext, BridgeHistoryMessage, BridgePart
+from openagent_channel_bridges.contracts import AttachmentRejected, BridgeContext, BridgeHistoryMessage, BridgePart
 from openagent_channel_bridges.formatting import markdown_to_telegram_html
 from openagent_core.media import is_blocked_attachment, split_preserving_code_blocks
 from openagent_channel_bridges.commands import BRIDGE_COMMANDS, bridge_welcome_text
 from openagent_channel_bridges.media import (
     attachment_limit_bytes,
     safe_attachment_filename,
-    safe_attachment_staging_name,
+    safe_attachment_staging_name, media_file_snapshot,
 )
 
 from openagent_channel_bridges.base import elog
@@ -1716,11 +1716,23 @@ class TelegramBridge(BaseBridge):
 
     async def send_attachment(self, msg, att) -> None:
         p = Path(att.path)
-        if not p.exists():
-            return
+        try:
+            media_file_snapshot(p, limit=attachment_limit_bytes(direction="output"))
+        except (OSError, ValueError):
+            raise AttachmentRejected("Telegram attachment unavailable") from None
         with open(p, "rb") as f:
             if att.type == "image":
-                await msg.reply_photo(photo=f)
+                # A staged file may have an opaque name. The bytes survive staging.
+                header = f.read(6)
+                f.seek(0)
+                if header in (b"GIF87a", b"GIF89a"):
+                    animation = getattr(msg, "reply_animation", None)
+                    if callable(animation):
+                        await animation(animation=f, filename=att.filename)
+                    else:
+                        await msg.reply_document(document=f, filename=att.filename)
+                else:
+                    await msg.reply_photo(photo=f)
             elif att.type == "voice":
                 # Telegram's reply_voice requires OGG/Opus; MP3 (the
                 # LiteLLM default) ships via reply_audio instead —
