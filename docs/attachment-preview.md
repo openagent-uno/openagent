@@ -46,10 +46,11 @@ unavailable attachment; they cannot abort a valid text answer. Reader roots and
 revocation checks continue to apply.
 
 The standalone registers Core's optional `attachments.publisher` service for
-every runtime. It can publish authorized bytes from a tool result even when
-the server filesystem is disabled. Selecting `filesystem` in `server_host_tools`
-also lets `send_file_to_user` read an authorized server path. That reader uses
-the same `FilesystemServer` and database-parent working directory as the
+every runtime. In ordinary turns it can publish authorized tool bytes and
+inline text exports even when the server filesystem is disabled.
+Selecting `filesystem` in `server_host_tools` also lets `send_file_to_user`
+read an authorized server path in ordinary turns. The reader uses the same
+`FilesystemServer` and working directory (the database parent) as the
 server's filesystem tool. Its default scope is the OS user's access. Hosts
 that select a bounded reader retain its roots. A server path always names
 the server's own filesystem.
@@ -59,6 +60,26 @@ run, and `run.publish` permission. The publisher rechecks that authority
 around the upload through `ArtifactRepository`. The sender and transcript can
 then expose a file card or preview for the session-linked artifact. The beta52
 public-wheel installation passed the focused storage and authorization checks.
+
+### Private document exports
+
+Automatic recall can make a reply depend on protected document revisions.
+The standalone runtime registers Core's `DocumentAttachmentSink` when the
+document backend and `vault` module are active and `filesystem` is selected
+in `server_host_tools`. Core requires the canonical SQLite repository.
+Only a live private device request from the sole recipient qualifies.
+
+The sink handles short text directly. For a generated binary or larger file
+it reads from the current turn's isolated output directory. Never point the
+ordinary server reader at a protected file to work around a denial. Returning
+an eligible original upload uses its existing input link and requires no
+new export.
+
+Check the [Core delivery contract](https://github.com/openagent-uno/openagent-core/blob/main/docs/attachments.md#choosing-a-delivery-mode)
+before diagnosing a missing attachment. Confirm the final response includes
+the selected file, reopen the conversation and verify the downloaded bytes
+under current permissions. See [qualification results](qualification/chat-files-2026-12-15.md)
+for the tested paths and exclusions.
 
 ### Focused source checks (19 October 2026)
 

@@ -100,6 +100,16 @@ against an artifact already published in the session. The `response` frame
 carries the attachment reference. Use its `artifact_id` to download the
 verified bytes under the current viewer's permissions.
 
+Use the ordered `parts` for placement and the selected attachment references
+for resolution. A file that appears in both belongs on screen once. Never
+turn a marker in a tool log, a progress event or a local path into a download.
+
+After reconnecting, reload the relevant page of `GET /api/sessions/{id}/messages`.
+Resolve each visible file through `GET /api/artifacts/{id}/content`. A source
+document may have been revoked since the original response. Retire stale
+previews and download links. Keep the parts the viewer can still read, or
+clear the conversation if session access has been revoked.
+
 ## Session management
 
 The Gateway owns a `SessionManager` that enforces **one active run per client** (`client_id` = device pubkey hex) with a FIFO queue. Messages arriving while a turn is in flight get an immediate `queued` acknowledgement with position, then stream `status` events until `response` arrives. An `interrupt` command cancels the active run.
@@ -248,12 +258,23 @@ App/CLI ←→ localhost:PORT ←→ LoopbackProxy ←→ Iroh QUIC ←→ Agent
 
 The proxy presents the device cert on every Iroh stream and translates between plain HTTP/WS on the local side and authenticated Iroh streams on the remote side. This lets standard HTTP clients (fetch, curl, WebSocket browser APIs) work without Iroh integration.
 
-When connecting by name, the CLI looks up the directory again on a transport
-failure, at most once within 30 seconds. An explicitly selected agent must
-be present in that directory. The CLI never substitutes another agent for it.
+### Connection recovery
 
-The proxy may reopen a stalled stream during setup. Once HTTP bytes have been
-forwarded, a transport failure closes the socket without replaying the request.
-A client that finishes writing a complete request can still read the response.
-If a connection drops before an action returns, check its status before
-submitting it again.
+The recovery rules below describe the current source build. A disconnect
+does not establish whether an action ran. Reopen the same agent and
+conversation, check the latest run and verify any external
+effect before resubmitting. Avoid wrapping the whole turn in a retry loop.
+
+| Phase | Automatic recovery |
+| --- | --- |
+| Directory lookup by name | The read-only `list_agents` call gets up to 10 seconds on its first attempt. A stall, transport error or incomplete frame allows one more attempt within 30 seconds total. An explicit agent selection must still match. |
+| Opening a stream | The gateway and agent dialers may reopen once before forwarding HTTP bytes. Each setup attempt has 12 seconds, including the gateway certificate prefix where applicable. |
+| Forwarding a request | Once forwarding starts, a transport failure closes the socket. The proxy never replays the HTTP request. |
+| Sending a response | The server resets a stalled stream after 120 seconds without write progress. A transfer that keeps making progress can take longer. Request deadlines still apply independently. |
+
+Login, membership checks, mutations and coordinator denials are outside
+the directory retry policy. Each new request still checks membership.
+
+Closing the sending side of a complete HTTP request lets the server finish
+the response. An incomplete request or a closed WebSocket disconnects,
+including during the WebSocket upgrade or authentication.

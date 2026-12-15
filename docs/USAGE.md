@@ -194,6 +194,12 @@ single response body still hold that body in memory.
 The limit covers send progress in the server transport. Client request
 deadlines and the speed of the underlying QUIC path are independent.
 
+When investigating a timeout, identify whether it occurred during lookup,
+stream setup or an active transfer. Check the run in the original session
+before repeating any action. See [connection recovery](site/guide/gateway.md#connection-recovery)
+for the retry limits and [file publication](attachment-preview.md#private-document-exports)
+for downloads that become unavailable after a successful transfer.
+
 ## Switch agents in the App
 
 After adding an agent, use the avatar rail to the left of navigation to switch

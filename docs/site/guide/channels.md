@@ -193,13 +193,17 @@ The gateway removes its temporary staging file after upload.
 
 ### Agent → user attachments
 
-For an authorized server file, `send_file_to_user` publishes the bytes and
-returns a delivery marker. For a file already linked to the conversation,
-`resend_session_attachment(artifact_id)` prepares a marker for that artifact.
-The agent includes the returned marker in its final answer. Core resolves it
-against the current session and supplies a structured attachment reference.
-The bridge delivers the file through the provider's native media API. App
-clients download it from the authenticated `/api/artifacts/{id}/content` URL.
+In an ordinary turn, `send_file_to_user` can prepare a new text export or
+an authorized server file. For an eligible file already linked to the
+conversation, `resend_session_attachment(artifact_id)` prepares the original.
+The agent includes the returned marker in its final answer. Core checks the
+session and supplies a structured attachment reference. The bridge still
+needs the provider to accept the upload through its native media API.
+Check the delivery result before attempting a second send.
+
+New exports based on protected documents require a
+[private device chat](./chat-files.md#when-the-agent-uses-private-documents).
+A channel cannot acquire that permission by forwarding a marker or path.
 
 ## Voice Transcription
 

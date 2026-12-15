@@ -30,6 +30,7 @@ It's model-agnostic: Claude, GLM, Ollama, LM Studio, vLLM, or any OpenAI-compati
 ## Clients & operations
 
 - [Desktop App](./desktop-app.md)
+- [Files in chat](./chat-files.md) — originals, generated exports and missing downloads
 - [Architecture](./architecture.md) — component map and system flow
 - [Deployment](./deployment.md)
 - [Connector setup and recovery](./connector-operations.md)

@@ -57,6 +57,9 @@ public versioned capabilities to consumers; product-local patches are prohibited
 
 ## Reading paths
 
+- [Files in chat](site/guide/chat-files.md), [connection recovery](site/guide/gateway.md#connection-recovery)
+  and [source qualification](qualification/chat-files-2026-12-15.md).
+
 - [Automatic latest downloads](qualification/latest-downloads-2026-11-13.json):
   independent App/server/CLI discovery, all published platform packages and live site qualification.
 

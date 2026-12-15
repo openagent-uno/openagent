@@ -31,6 +31,7 @@ const guideSidebar = [
       { text: "Vault Quality System", link: "/guide/vault-quality" },
       { text: "Scheduler & Dream Mode", link: "/guide/scheduler" },
       { text: "Desktop App", link: "/guide/desktop-app" },
+      { text: "Files in chat", link: "/guide/chat-files" },
       { text: "Architecture", link: "/guide/architecture" },
       { text: "Agnostic Architecture", link: "/guide/agnosticism" },
       { text: "Components and Communication", link: "/guide/components" },

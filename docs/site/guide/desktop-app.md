@@ -141,14 +141,10 @@ conversation does not send that draft or run an action. A dated result keeps
 its original data. Use Refresh when offered to request an updated result
 in the same chat. Sort comparison rows by value without sending another turn.
 
-In a private device chat the agent can return an eligible original upload or
-generate a new attachment even after automatic document recall. The document
-backend and server filesystem capability must be enabled for protected outputs.
-New text files can be created directly. Other generated files use a private
-directory that expires at the end of the turn. A path on the host alone never
-authorizes a protected attachment. Reopening a message and downloading its
-file both require continued access to the source documents. This permission
-does not extend to external channels, shared audiences or delegated runs.
+To get an original upload or a new export, ask in the same conversation.
+If the agent used private documents, including through automatic recall,
+request the file in a private device chat. See [Files in chat](./chat-files.md)
+for examples, limits and help with downloads after reconnecting.
 
 An executable dashboard shows the latest receipt for each of your actions on
 that revision. If another device changes the data or completes the same action
