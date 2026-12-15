@@ -20,7 +20,8 @@ The gateway and agent dialers may retry opening a stream once before forwarding
 HTTP bytes. Each setup attempt has 12 seconds, including the device certificate
 prefix on the gateway protocol. The loopback proxy forwards each TCP connection
 to a single stream. A clean request-side FIN lets the server finish a complete
-request and write its response. A failed transfer stops the other pump, and
+request and write its response. A WebSocket FIN disconnects even during the
+upgrade handshake or authentication. A failed transfer stops the other pump, and
 proxy shutdown releases pending dials and accepted sockets.
 
 The deterministic transport benchmark and lifecycle regression tests run with:

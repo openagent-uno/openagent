@@ -251,7 +251,10 @@ class IrohSite(web.BaseSite):
 
 def _request_complete(protocol: RequestHandler) -> bool:
     """Distinguish a request-side FIN from an incomplete body or closed WebSocket."""
-    if getattr(protocol, "_payload_parser", None) is not None:
+    # The HTTP parser marks an upgrade before authentication and before
+    # WebSocketResponse.prepare() installs its frame parser. Neither phase
+    # can receive more frames after FIN, so both need connection_lost().
+    if getattr(protocol, "_upgraded", False) or getattr(protocol, "_payload_parser", None) is not None:
         return False
     current = getattr(protocol, "_current_request", None)
     queued = getattr(protocol, "_messages", ())
@@ -287,7 +290,15 @@ async def _serve_http_stream(
                         # response. Let aiohttp complete the queued request.
                         protocol.close()
                     else:
+                        # An upgrade still waiting on authentication has no
+                        # frame parser to wake up on connection_lost().
+                        awaiting_upgrade = (
+                            getattr(protocol, "_upgraded", False)
+                            and getattr(protocol, "_payload_parser", None) is None
+                        )
                         protocol.connection_lost(None)
+                        if awaiting_upgrade and handler is not None and not handler.done():
+                            handler.cancel()
                     return
                 protocol.data_received(chunk)
         except Exception as error:
@@ -296,9 +307,9 @@ async def _serve_http_stream(
             logger.debug("%s: receive ended (%s)", pump_name, type(error).__name__)
 
     writer.bind_write_protocol(protocol)
+    handler = getattr(protocol, "_task_handler", None)
     pump_task = asyncio.create_task(pump(), name=pump_name)
     try:
-        handler = getattr(protocol, "_task_handler", None)
         if handler is None:
             while not writer.is_closing():
                 await asyncio.sleep(0.05)

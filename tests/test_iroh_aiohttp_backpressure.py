@@ -206,3 +206,57 @@ async def test_request_fin_preserves_one_complete_post_and_its_response(alpn, ph
         assert not runner.server.connections
     finally:
         await runner.cleanup()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("alpn", _ALPNS)
+@pytest.mark.parametrize("phase", ["queued", "authenticating", "upgraded"])
+async def test_fin_during_websocket_upgrade_releases_handler(alpn, phase):
+    authenticating = asyncio.Event()
+    fin = asyncio.Event()
+    upgraded = asyncio.Event()
+
+    async def websocket(request):
+        authenticating.set()
+        if phase == "authenticating":
+            # No auth result will arrive in time to wake up this handler.
+            await asyncio.Event().wait()
+        ws = web.WebSocketResponse()
+        await ws.prepare(request)
+        upgraded.set()
+        await ws.receive()
+        return ws
+
+    class DisconnectingPeer(SlowPeer):
+        async def read(self, count):
+            if self.request:
+                return await super().read(count)
+            if phase == "authenticating":
+                await authenticating.wait()
+            elif phase == "upgraded":
+                await upgraded.wait()
+            fin.set()
+            return b""
+
+    peer = DisconnectingPeer(alpn)
+    peer.request = (
+        (b"\0\0\0\0" if alpn == NetworkAlpn.GATEWAY else b"")
+        + b"GET /ws HTTP/1.1\r\nHost: fixture\r\nUpgrade: websocket\r\n"
+        b"Connection: Upgrade\r\nSec-WebSocket-Version: 13\r\n"
+        b"Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n\r\n"
+    )
+    peer.release.set()
+    app = web.Application()
+    app.router.add_get("/ws", websocket)
+    runner = web.AppRunner(app)
+    await runner.setup()
+    site_type = aiohttp_iroh_site.IrohSite if alpn == NetworkAlpn.GATEWAY else agent_iroh_site.AgentSite
+    try:
+        site = site_type(runner, node=None)
+        await asyncio.wait_for(site._handle_one_stream("fixture", peer, peer), 0.5)
+        await asyncio.sleep(0)
+        assert fin.is_set()
+        assert upgraded.is_set() == (phase == "upgraded")
+        assert not runner.server.connections
+    finally:
+        await runner.cleanup()
