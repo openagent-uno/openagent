@@ -141,6 +141,18 @@ conversation does not send that draft or run an action. A dated result keeps
 its original data. Use Refresh when offered to request an updated result
 in the same chat. Sort comparison rows by value without sending another turn.
 
+A turn that reads protected documents, including those recalled automatically,
+can return an eligible original upload to the authorized conversation. It cannot
+turn an arbitrary file from the host into a new attachment. A local filename
+or a completed command alone does not mean that a file was delivered.
+
+An executable dashboard shows the latest receipt for each of your actions on
+that revision. If another device changes the data or completes the same action
+while a confirmation is open, the app reloads the view and asks you to review
+it. A retry after a connection failure keeps the original request key. If an
+operation has an uncertain outcome, check the destination first. Selecting
+**Run again** can repeat the effect. Reopening a view never resubmits it.
+
 The app advertises response UI on stream open. For shared chat the server
 first accepts the existing dashboard registration. An updated app upgrades
 only after the server offers the new format. Disconnection clears that grant.

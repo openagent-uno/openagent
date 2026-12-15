@@ -63,6 +63,7 @@ interface UIViewState {
     input: unknown,
     actionRevision: number,
     pinnedRefreshRevision?: number,
+    reviewed?: { view: UIView; retryUncertain?: boolean },
   ) => Promise<unknown>;
   reactivate: (viewId: string) => Promise<UIView | null>;
   ensureWs: () => void;
@@ -273,6 +274,19 @@ function normalizeActions(raw: unknown): Record<string, UIAction> {
   return out;
 }
 
+function normalizeReceipts(raw: unknown): UIView['actionReceipts'] {
+  if (raw == null) return undefined;
+  const entries: NonNullable<UIView['actionReceipts']> = Object.create(null);
+  for (const [key, value] of Object.entries(record(raw))) {
+    const { id, status, createdAt } = record(value);
+    if (typeof id !== 'string' || typeof createdAt !== 'number') continue;
+    if (status === 'running' || status === 'completed' || status === 'failed' || status === 'uncertain') {
+      entries[key] = { id, status, createdAt };
+    }
+  }
+  return entries;
+}
+
 export function normalizeUIView(raw: unknown): UIView | null {
   const wrapper = record(raw);
   const row = record(wrapper.view ?? raw);
@@ -289,6 +303,7 @@ export function normalizeUIView(raw: unknown): UIView | null {
     data: normalizeData(row.data),
     sources: normalizeSources(row.sources),
     actions: normalizeActions(row.actions),
+    actionReceipts: normalizeReceipts(row.actionReceipts),
   };
 }
 
@@ -770,11 +785,16 @@ export const useUIViews = create<UIViewState>((set, get) => ({
     };
   },
 
-  invokeAction: async (viewId, actionId, input, actionRevision, pinnedRefreshRevision) => {
+  invokeAction: async (viewId, actionId, input, actionRevision, pinnedRefreshRevision, reviewed) => {
     const latest = get().views[viewId];
-    const rendered = get().views[`${viewId}@${actionRevision}`]
-      ?? (latest?.revision === actionRevision ? latest : undefined);
-    if (rendered?.canExecute !== true) {
+    const pinned = get().views[`${viewId}@${actionRevision}`];
+    const current = pinnedRefreshRevision == null && latest?.revision === actionRevision
+      ? latest : pinned ?? (latest?.revision === actionRevision ? latest : undefined);
+    // A confirmation may outlive a live update. Send the values actually
+    // seen at the tap and let the server reject a changed snapshot.
+    const rendered = reviewed?.view ?? current;
+    if (current?.canExecute !== true || rendered?.canExecute !== true ||
+        rendered.id !== viewId || rendered.revision !== actionRevision) {
       throw new Error('This view is read-only for the current account');
     }
     const slot = JSON.stringify([get().accountId, viewId, actionRevision, actionId]);
@@ -784,18 +804,33 @@ export const useUIViews = create<UIViewState>((set, get) => ({
       throw new Error('Check the previous action before changing its input.');
     }
     if (previous?.pending) return previous.pending;
+    const receipt = rendered.actionReceipts?.[actionId];
+    const uncertain = receipt?.status === 'uncertain';
+    if (uncertain && !reviewed?.retryUncertain) {
+      throw new Error('Check the previous result and confirm before running this action again.');
+    }
     const attempt: ActionAttempt = previous ?? { key: idempotencyKey(), input: serialized };
     attempts.set(slot, attempt);
+    const refresh = () => get().loadView(
+      viewId,
+      pinnedRefreshRevision != null ? { revision: pinnedRefreshRevision, force: true } : true,
+    );
+    const observed = rendered.actionReceipts && {
+      receiptId: receipt?.id ?? null,
+      ...(uncertain && { retryUncertain: true }),
+      versions: Object.fromEntries(Object.entries(rendered.data).map(([k, v]) => [k, v.version])),
+    };
     attempt.pending = (async () => {
       try {
-        const result = await invokeUIViewAction(viewId, actionId, input, attempt.key, actionRevision);
+        const result = await invokeUIViewAction(viewId, actionId, input, attempt.key, actionRevision, observed);
         if (attempts.get(slot) !== attempt) throw new Error('Account changed');
-        await get().loadView(
-          viewId,
-          pinnedRefreshRevision != null ? { revision: pinnedRefreshRevision, force: true } : true,
-        );
+        await refresh();
         if (attempts.get(slot) !== attempt) throw new Error('Account changed');
         attempts.delete(slot);
+        const outcome = record(record(result).actionRun).status;
+        if (outcome === 'uncertain') throw new Error('Outcome unknown. Check the result before running the action again.');
+        if (outcome === 'running') throw new Error('Action still in progress. Check the latest receipt.');
+        if (outcome === 'failed') throw new Error('Action failed. Review the latest receipt before retrying.');
         return result;
       } catch (error) {
         // A definitive rejection can be corrected. Timeouts and unknown
@@ -803,6 +838,10 @@ export const useUIViews = create<UIViewState>((set, get) => ({
         const status = (error as { status?: number })?.status;
         if (status && [400, 401, 403, 404, 409, 422].includes(status) && attempts.get(slot) === attempt) {
           attempts.delete(slot);
+          if (status === 409) {
+            await refresh();
+            throw new Error('The view changed. Check the latest values and action status before trying again.');
+          }
         }
         attempt.pending = undefined;
         throw error;

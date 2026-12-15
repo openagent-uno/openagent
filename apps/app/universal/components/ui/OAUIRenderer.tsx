@@ -11,7 +11,7 @@ import {
   TextInput,
   View,
 } from 'react-native';
-import type { UIAction, UIJson, UINode, UIProp, UISpec } from '../../../common/ui-views';
+import type { UIAction, UIJson, UINode, UIProp, UISpec, UIView } from '../../../common/ui-views';
 import { canInvokeUIViewAction, resolveUIProp } from '../../../common/ui-views';
 import { apiUrl, currentAgentScope } from '../../services/api';
 import { colors, font, radius } from '../../theme';
@@ -30,7 +30,8 @@ interface RendererProps {
   spec: UISpec;
   data: Record<string, unknown>;
   actions?: Record<string, UIAction>;
-  onAction?: (actionId: string, input?: unknown) => Promise<unknown>;
+  actionReceipts?: UIView['actionReceipts'];
+  onAction?: (actionId: string, input?: unknown, retryUncertain?: boolean) => Promise<unknown>;
   canExecute?: boolean;
   compact?: boolean;
   presentationState?: 'loading' | 'empty' | 'stale' | 'error';
@@ -69,6 +70,7 @@ export default function OAUIRenderer({
   spec,
   data,
   actions = {},
+  actionReceipts,
   onAction,
   canExecute = false,
   compact = false,
@@ -83,16 +85,19 @@ export default function OAUIRenderer({
     if (!canInvokeUIViewAction(canExecute, actionId)) return false;
     if (!Object.prototype.hasOwnProperty.call(actions, actionId)) return false;
     const action = actions[actionId];
-    if (requireConfirmation || action.confirm) {
+    const retryUncertain = actionReceipts?.[actionId]?.status === 'uncertain';
+    if (requireConfirmation || action.confirm || retryUncertain) {
       const ok = await confirm({
         title: action.label || 'Confirm action',
-        message: `Run “${action.label || actionId}”?`,
-        confirmLabel: 'Run',
+        message: retryUncertain
+          ? 'The previous attempt may have completed. Check the result first. Running it again could repeat the operation.'
+          : `Run “${action.label || actionId}”?`,
+        confirmLabel: retryUncertain ? 'Run again' : 'Run',
         cancelLabel: 'Cancel',
       });
       if (!ok || scope !== currentAgentScope()) return false;
     }
-    return onAction?.(actionId, input);
+    return onAction?.(actionId, input, retryUncertain);
   };
   const bindingData = useMemo(() => ({ ...data, state: uiState }), [data, uiState]);
   const updateUIState = useCallback((name: string, value: UIJson) => {

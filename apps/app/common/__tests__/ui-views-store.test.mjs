@@ -321,6 +321,56 @@ test('action invocation is fail-closed when canExecute is absent or not a boolea
   assert.equal(normalizeUIView({ ...view(), can_execute: true, canExecute: undefined }).canExecute, true);
 });
 
+test('stale action reviews a fresh snapshot and never replays automatically', async () => {
+  const calls = [];
+  const snapshot = (version, status) => normalizeUIView({
+    ...view({ revision: 7, version }),
+    actionReceipts: status ? { submit: { id: 'other-device', status, createdAt: 12 } } : {},
+  });
+  apiMock.invokeUIViewAction = async (...args) => {
+    calls.push(args);
+    if (calls.length === 1) throw Object.assign(new Error('Stale'), { status: 409 });
+    return { actionRun: { status: 'running' } };
+  };
+  apiMock.getUIView = async () => snapshot(2, calls.length === 1 ? 'completed' : 'running');
+  useUIViews.setState({ views: { 'view-1': snapshot(1) } });
+  const act = () => useUIViews.getState().invokeAction('view-1', 'submit', {}, 7);
+  await assert.rejects(act(), /view changed/);
+  assert.equal(calls.length, 1);
+  assert.deepEqual(calls[0][5], { receiptId: null, versions: { metrics: 1 } });
+  await assert.rejects(act(), /still in progress/);
+  assert.deepEqual(calls[1][5], { receiptId: 'other-device', versions: { metrics: 2 } });
+  assert.equal(useUIViews.getState().views['view-1'].actionReceipts.submit.status, 'running');
+});
+
+test('an uncertain operation needs confirmation bound to the visible values', async () => {
+  const seen = normalizeUIView({
+    ...view({ revision: 7, version: 1 }),
+    actionReceipts: { submit: { id: 'run', status: 'uncertain', createdAt: 12 } },
+  });
+  const calls = [];
+  apiMock.invokeUIViewAction = async (...args) => {
+    calls.push(args);
+    throw Object.assign(new Error('Stale'), { status: 409 });
+  };
+  apiMock.getUIView = async () => view({ revision: 7, version: 2 });
+  useUIViews.setState({ views: { 'view-1': seen } });
+  const act = (reviewed) => useUIViews.getState().invokeAction('view-1', 'submit', {}, 7, undefined, reviewed);
+  await assert.rejects(act(), /confirm/);
+  assert.equal(calls.length, 0);
+  useUIViews.setState({ views: { 'view-1': view({ revision: 7, version: 2 }) } });
+  await assert.rejects(act({ view: seen, retryUncertain: true }), /view changed/);
+  assert.deepEqual(calls[0][5], { receiptId: 'run', versions: { metrics: 1 }, retryUncertain: true });
+});
+
+test('a replay reporting an unknown outcome cannot appear successful', async () => {
+  const stored = normalizeUIView({ ...view({ revision: 7 }), actionReceipts: {} });
+  useUIViews.setState({ views: { 'view-1': stored } });
+  apiMock.invokeUIViewAction = async () => ({ actionRun: { status: 'uncertain' } });
+  apiMock.getUIView = async () => stored;
+  await assert.rejects(useUIViews.getState().invokeAction('view-1', 'submit', {}, 7), /Outcome unknown/);
+});
+
 test('double taps share one invocation, uncertain retries retain the receipt key', async () => {
   const calls = [];
   const deferred = Promise.withResolvers();

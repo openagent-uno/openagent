@@ -130,11 +130,17 @@ export default function UIViewSurface({
         ) : view ? (
           <View style={styles.body}>
             {liveError ? <View style={styles.sourceError}><Feather name="wifi-off" size={12} color={colors.warning} /><Text style={styles.sourceErrorText}>{liveError}</Text></View> : null}
+            {view.canExecute && Object.entries(view.actionReceipts ?? {}).map(([key, receipt]) => (
+              <Text key={key} style={styles.receipt} accessibilityLiveRegion="polite">
+                {view.actions[key]?.label || key} · {receipt.status} · {new Date(receipt.createdAt).toLocaleString()}
+              </Text>
+            ))}
             <OAUIRenderer
               key={`${view.id}@${view.revision}`}
               spec={view.spec}
               data={data}
               actions={view.actions}
+              actionReceipts={view.actionReceipts}
               canExecute={view.canExecute === true}
               compact={compact}
               presentationState={presentationState}
@@ -148,12 +154,13 @@ export default function UIViewSurface({
                   ancestry={[...ancestry, cacheKey]}
                 />
               )}
-              onAction={(actionId, input) => useUIViews.getState().invokeAction(
+              onAction={(actionId, input, retryUncertain) => useUIViews.getState().invokeAction(
                 viewId,
                 actionId,
                 input,
                 view.revision,
                 pinned ? revision : undefined,
+                { view, retryUncertain },
               )}
             />
           </View>
@@ -228,5 +235,6 @@ const styles = StyleSheet.create({
   error: { flexDirection: 'row', alignItems: 'center', gap: 8, marginTop: 12, padding: 10, backgroundColor: colors.errorSoft, borderWidth: 1, borderColor: colors.errorBorder, borderRadius: radius.md },
   errorText: { flex: 1, fontFamily: font.sans, color: colors.error, fontSize: 11 },
   sourceError: { flexDirection: 'row', alignItems: 'center', gap: 7, padding: 8, marginBottom: 10, backgroundColor: colors.mutedSoft, borderRadius: radius.sm },
+  receipt: { fontFamily: font.sans, color: colors.textSecondary, fontSize: 12, marginBottom: 6 },
   sourceErrorText: { flex: 1, fontFamily: font.sans, color: colors.warning, fontSize: 10.5 },
 });

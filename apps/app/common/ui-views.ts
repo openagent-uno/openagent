@@ -116,6 +116,12 @@ export interface UIView extends UIViewSummary {
   data: Record<string, UIDataEntry>;
   sources: Record<string, UISource>;
   actions: Record<string, UIAction>;
+  /** Absent on gateways without cross-device action preconditions. */
+  actionReceipts?: Record<string, {
+    id: string;
+    status: 'completed' | 'failed' | 'running' | 'uncertain';
+    createdAt: number;
+  }>;
 }
 
 export interface UICapabilities {

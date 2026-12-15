@@ -340,12 +340,14 @@ export async function invokeUIViewAction(
   input: unknown,
   idempotencyKey: string,
   revision?: number,
+  observed?: { receiptId: string | null; versions: Record<string, number>; retryUncertain?: boolean },
 ): Promise<unknown> {
   return post(
     `/api/ui/views/${encodeURIComponent(viewId)}/actions/${encodeURIComponent(actionId)}`,
     {
       ...(input !== undefined ? { input } : {}),
       idempotencyKey,
+      ...(observed && { observed }),
       ...(revision != null ? { revision } : {}),
     },
   );
