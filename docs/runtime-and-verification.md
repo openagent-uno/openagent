@@ -1,5 +1,13 @@
 # Standalone runtime integration and qualification
 
+The agent registry isolation check is `tests/test_agent_mcp_isolation.py`.
+It starts two local runtimes with the standalone catalog service, the MCP
+module and independent stdio servers. Two authorized members install and use
+the same source name across sessions. The test restarts both runtimes and
+removes one source while checking the other remains available. The test
+supplies a deterministic executor and member policy. It exercises no external
+login or model provider.
+
 The server owns native identity, directory resolution, capabilities, catalogs,
 and provider configuration. It supplies a Runtime, SqliteRuntimeStore and
 AgentExecutor over the existing operational database. Gateway chat/stream

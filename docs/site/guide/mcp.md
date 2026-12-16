@@ -41,6 +41,18 @@ shell or connector tool remains usable independently of catalog administration.
 Configured sources with a temporary handshake failure can appear as
 `temporarily_unavailable` until an exact registration recovers.
 
+## Who shares a connection
+
+Standalone stores a custom MCP on the agent. Authorized members can use
+the same installation from different sessions. The same server name on
+another agent refers to that agent’s own configuration and credentials.
+Access is checked for each member on each call.
+
+An authorized member can ask the agent to add a server using
+`add_custom_mcp`. Check the source in the agent’s settings and use the
+new tools on the next turn. Removing the source revokes its handles on
+that agent. Reconnecting a server with the same name requires fresh discovery.
+
 ## Discovery and invocation
 
 The active catalog first returns compact, ranked pages containing names,

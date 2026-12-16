@@ -75,3 +75,42 @@ class RevisionIntegrityTests(unittest.IsolatedAsyncioTestCase):
         response=_map_error(raised.exception)
         self.assertEqual(response.status,503)
         self.assertNotIn('PRIVATE',response.body.decode())
+
+
+class DashboardIsolation(unittest.IsolatedAsyncioTestCase):
+    async def test_private_views_and_bundles_stay_in_the_agent_after_reopen(self):
+        from contextlib import asynccontextmanager
+
+        @asynccontextmanager
+        async def open_agent(key):
+            db = MemoryDB(str(root / key / "state.sqlite3"))
+
+            async def migrate(conn):
+                await ensure_custom_views_storage(conn, app_version="test")
+
+            db.add_migration(migrate)
+            await db.connect()
+            try:
+                yield CustomViewRepository(db)
+            finally:
+                await db.close()
+
+        reader = AccessContext("shared", "user:one", "user", "one", "device",
+                               frozenset({"user:one"}), frozenset({("user", "user:one")}))
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            ids = {}
+            for key in ("first", "second"):
+                (root / key).mkdir()
+                async with open_agent(key) as views:
+                    result = await views.create(
+                        reader, surface="sidebar", title="Daily", markup=f"<text>{key}</text>")
+                    ids[key] = result["id"]
+
+            for key, other in (("first", "second"), ("second", "first")):
+                async with open_agent(key) as views:
+                    self.assertEqual(1, (await views.get(ids[key], reader))["revision"])
+                    self.assertTrue(views.bundles.revision_path(ids[key], 1).is_dir())
+                    self.assertFalse(views.bundles.revision_path(ids[other], 1).exists())
+                    with self.assertRaises(CustomViewNotFound):
+                        await views.get(ids[other], reader)
