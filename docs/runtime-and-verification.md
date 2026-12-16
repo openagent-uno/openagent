@@ -8,6 +8,12 @@ removes one source while checking the other remains available. The test
 supplies a deterministic executor and member policy. It exercises no external
 login or model provider.
 
+When a model is added without metadata, the server supplies an empty object
+to Core. A provider with no catalog results can still register a model. Core
+chooses default inputs for language models. Non-object metadata remains invalid.
+The registration tests in `tests/test_model_capability_api.py` cover language,
+image, speech synthesis and transcription models.
+
 The server owns native identity, directory resolution, capabilities, catalogs,
 and provider configuration. It supplies a Runtime, SqliteRuntimeStore and
 AgentExecutor over the existing operational database. Gateway chat/stream

@@ -320,7 +320,7 @@ async def handle_create_db(request: web.Request) -> web.Response:
         created=await admin.create_model(context,dict(provider_id=provider_id,model=model,
             display_name=body.get("display_name"),tier_hint=body.get("tier_hint") or body.get("notes"),
             enabled=bool(body.get("enabled",True)),is_classifier=bool(body.get("is_classifier",False)),
-            metadata=metadata or None,kind=kind))
+            metadata=metadata,kind=kind))
         mid=created['id']
     except ValueError as e:
         return _web.json_response({"error": str(e)}, status=400)
