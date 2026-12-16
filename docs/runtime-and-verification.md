@@ -1,5 +1,24 @@
 # Standalone runtime integration and qualification
 
+## Core 1.2.0 beta 8 adoption
+
+The server and CLI source builds use the [Core beta 8 release](https://github.com/openagent-uno/openagent-core/releases/tag/v1.2.0-beta.8)
+and its module set. Keep the identity, client transport, support, dashboard
+and configuration packages in sync. The agent owns the dynamic MCP catalog.
+The standalone host does not require a separate registry per member.
+
+Local qualification on 16 December 2026 used a clean Python 3.12 environment,
+the eight product wheels, the matching Core packages and the checked-in
+channel bridge. The product and build suites passed 771 tests and 201
+subtests. The single opt-in process test passed separately with
+`OPENAGENT_TEST_DEVICE_PROCESSES=1` and the matching desktop SDK on macOS.
+The server registry passed 21 custom view, 27 operational API and 8 artifact
+checks. A separate read-only HTTP MCP check installed a public documentation
+source, queried it as a second member and verified removal after restart.
+These checks do not update the public installer or the desktop feed.
+
+## Agent-owned connections
+
 The agent registry isolation check is `tests/test_agent_mcp_isolation.py`.
 It starts two local runtimes with the standalone catalog service, the MCP
 module and independent stdio servers. Two authorized members install and use
@@ -13,6 +32,8 @@ to Core. A provider with no catalog results can still register a model. Core
 chooses default inputs for language models. Non-object metadata remains invalid.
 The registration tests in `tests/test_model_capability_api.py` cover language,
 image, speech synthesis and transcription models.
+
+## Runtime integration
 
 The server owns native identity, directory resolution, capabilities, catalogs,
 and provider configuration. It supplies a Runtime, SqliteRuntimeStore and

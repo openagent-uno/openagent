@@ -10,7 +10,7 @@ requires-python = ">=3.11"
 license = "MIT"
 dependencies = [
   "openagent-core>=1.1.0b41,<2",
-  "openagent-modules-full==1.1.0b11",
+  "openagent-modules-full==1.1.0b12",
   "pyyaml>=6",
   "Pillow>=11,<14",
 ]

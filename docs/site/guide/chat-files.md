@@ -21,7 +21,7 @@ Use a private chat on an authenticated device for exports based on those
 documents. Only the person making the request can receive the new file.
 Shared chats, external channels and delegated tasks cannot use this export path.
 
-This guide covers the source build with Core `1.2.0b4+rich.7`. Check that
+This guide covers the source build with Core `1.2.0b8`. Check that
 your server supports protected exports before relying on them.
 
 Direct text is limited to 512 KiB of UTF-8 data. Other generated files use
