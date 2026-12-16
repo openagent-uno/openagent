@@ -4,6 +4,7 @@ import asyncio
 import json
 import time
 from types import SimpleNamespace
+from unittest.mock import patch
 
 import pytest
 
@@ -108,3 +109,25 @@ async def test_background_history_becomes_ready_with_a_nullable_runtime_mirror(d
         worker.cancel()
         with pytest.raises(asyncio.CancelledError):
             await worker
+
+
+@pytest.mark.asyncio
+async def test_gateway_polls_without_revalidating_the_unchanged_index(db):
+    from openagent_core.memory.operational import search
+
+    gateway = gateway_for(db, prepared=False)
+    ready = gateway._operational_ready_event
+    with patch.object(search, "_index_has_rowid_mismatch", wraps=search._index_has_rowid_mismatch) as audit:
+        operational.start_background_maintenance(gateway, db)
+        try:
+            await asyncio.wait_for(ready.wait(), 5)
+            assert gateway._operational_search_status["ready"]
+            initial = audit.call_count
+            assert initial > 0
+            ready.clear()
+            await asyncio.wait_for(ready.wait(), 3)
+            assert audit.call_count == initial
+            assert gateway._operational_history_ready
+        finally:
+            await operational.stop_background_maintenance(gateway)
+    assert gateway._operational_bootstrap_task is None
