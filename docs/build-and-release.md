@@ -53,6 +53,11 @@ python3 -m pip install -r /tmp/resolved-requirements.txt
 python3 -m pip check
 ```
 
+Request `openagent-instances[postgres]`, `openagent-artifacts-sql` or
+`openagent-storage-mongodb` only when the host needs them. The resolver
+takes their own versions from the same Core release manifest. A missing
+requested package fails the build before installation.
+
 Retain the resolved requirements and receipt with the build. To reproduce its
 OpenAgent inputs, install those exact requirements again. First-party package
 hashes are checked against the release manifest and published asset metadata.

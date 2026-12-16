@@ -18,7 +18,8 @@ NAME = re.compile(r"openagent-[a-z0-9]+(?:-[a-z0-9]+)*")
 WHEEL = re.compile(r"(openagent_[a-z0-9_]+)-([0-9]+(?:\.[0-9]+)+(?:b[0-9]+)?)-py3-none-any\.whl")
 REQUIREMENT = re.compile(r"^\s*(openagent-[a-z0-9-]+)(\[[a-zA-Z0-9_, -]+\])?(?=\s|[=@<;>!~]|$)")
 CORE = {
-    "openagent-core", "openagent-capability-host", "openagent-gateway", "openagent-modules",
+    "openagent-core", "openagent-instances", "openagent-artifacts-sql", "openagent-storage-mongodb",
+    "openagent-capability-host", "openagent-gateway", "openagent-modules",
     "openagent-modules-full", "openagent-sdk", "openagent-storage-postgres", "openagent-storage-sqlite",
 }
 TOOLS = {

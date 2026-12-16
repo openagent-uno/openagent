@@ -75,6 +75,18 @@ class UpstreamReleaseTests(unittest.TestCase):
         resolved = requirements("httpx==0.28.1\nopenagent-core[engine]==1.1.0b9\n", {"openagent-core": wheel})
         self.assertEqual(resolved, f"httpx==0.28.1\nopenagent-core[engine] @ {wheel['url']}#sha256={wheel['sha256']}\n")
 
+    def test_optional_embedding_packages_keep_their_own_wheel_versions(self):
+        for name, version in (("openagent-instances", "0.1.0"), ("openagent-artifacts-sql", "0.1.3"),
+                              ("openagent-storage-mongodb", "1.2.0b8")):
+            with self.subTest(name=name):
+                lock = self.resolver([fixture("v1.2.0-beta.8", name, version)]).resolve({name})
+                wheel, = lock["wheels"]
+                self.assertEqual(wheel["version"], version)
+                self.assertIn("/openagent-core/releases/download/v1.2.0-beta.8/", wheel["url"])
+                extra = "[postgres]" if name == "openagent-instances" else ""
+                self.assertEqual(requirements(f"{name}{extra}=={version}\n", {name: wheel}),
+                                 f"{name}{extra} @ {wheel['url']}#sha256={wheel['sha256']}\n")
+
     def test_connectors_ignore_unrelated_and_preview_releases(self):
         fixtures = [
             fixture("media-inspector-v9.0.0", "openagent-media-inspector", "9.0.0", beta=False),
