@@ -1,5 +1,6 @@
 """The verified wheelhouse, including Core, must select the installed versions."""
 import io
+import hashlib
 import json
 from pathlib import Path
 import re
@@ -40,7 +41,7 @@ class InstallerRequirementsTests(unittest.TestCase):
                     archive.writestr('openagent_connectors-0.1.9.dist-info/METADATA',
                                      'Name: openagent-connectors\nVersion: 0.1.9\n')
                 sdk_bytes = sdk.getvalue()
-                sdk_receipt = {'sha256': __import__('hashlib').sha256(sdk_bytes).hexdigest(), 'bytes': len(sdk_bytes)}
+                sdk_receipt = {'sha256': hashlib.sha256(sdk_bytes).hexdigest(), 'bytes': len(sdk_bytes)}
                 sdk_manifest = json.dumps({'version': '0.1.9', 'source_commit': 'a'*40,
                     'dirty_snapshot': False, 'files': {sdk_name: sdk_receipt}}).encode()
                 sdk_base = 'https://github.com/openagent-uno/openagent-tools/releases/download/connector-fixture/'
@@ -52,10 +53,12 @@ class InstallerRequirementsTests(unittest.TestCase):
                 ]}).encode()
                 sdk_lock = {'version': '0.1.9', 'source_repository': 'openagent-uno/openagent-tools',
                     'source_ref': 'connector-fixture', 'source_commit': 'a'*40,
-                    'manifest_sha256': __import__('hashlib').sha256(sdk_manifest).hexdigest(),
+                    'manifest_sha256': hashlib.sha256(sdk_manifest).hexdigest(),
                     'assets': {sdk_name: sdk_receipt}}
                 for index, (repo, tag, manifest_name, _, selection) in enumerate(releases):
-                    if selection.startswith('only:'):
+                    if selection == 'installation-files':
+                        names = []
+                    elif selection.startswith('only:'):
                         prefixes = selection[5:].split(',')
                         names = [(prefix.replace('_', '-'), '1.0.0b10' if prefix == 'openagent_device_tools'
                                   else '6.1.0b8' if prefix in {'openagent_core','openagent_gateway','openagent_sdk','openagent_storage_sqlite'}
@@ -92,8 +95,18 @@ class InstallerRequirementsTests(unittest.TestCase):
                             if name == 'openagent-framework':
                                 archive.writestr('openagent_server/connectors.lock.json', json.dumps(sdk_lock))
                         data=buf.getvalue();url='https://github.com/'+repo+'/releases/download/'+tag+'/'+filename
-                        payloads[url]=data;rows.append({'file':filename,'sha256':__import__('hashlib').sha256(data).hexdigest()});assets.append({'name':filename,'browser_download_url':url})
-                    manifest=json.dumps({'artifacts':rows} if manifest_name=='upstream-ownership-manifest.json' else {'wheels':rows}).encode();digest=__import__('hashlib').sha256(manifest).hexdigest();replaced.append((repo,tag,manifest_name,digest,selection))
+                        payloads[url]=data;rows.append({'file':filename,'sha256':hashlib.sha256(data).hexdigest()});assets.append({'name':filename,'browser_download_url':url})
+                    contents = {'artifacts' if manifest_name == 'upstream-ownership-manifest.json' else 'wheels': rows}
+                    if selection == 'installation-files':
+                        helpers = contents['installation_files'] = {}
+                        for helper in ('acquire-host-tools.py', 'host-tools.lock.json'):
+                            payload = b'# fixture' if helper.endswith('.py') else b'{}'
+                            url = f'https://github.com/{repo}/releases/download/{tag}/{helper}'
+                            payloads[url] = payload
+                            assets.append({'name': helper, 'browser_download_url': url})
+                            helpers[helper] = {'sha256': hashlib.sha256(payload).hexdigest()}
+                    manifest = json.dumps(contents).encode()
+                    replaced.append((repo, tag, manifest_name, hashlib.sha256(manifest).hexdigest(), selection))
                     url='https://github.com/'+repo+'/releases/download/'+tag+'/'+manifest_name;payloads[url]=manifest;assets.append({'name':manifest_name,'browser_download_url':url})
                     payloads['https://api.github.com/repos/'+repo+'/releases/tags/'+tag]=json.dumps({'assets':assets}).encode()
                 fixture_code=re.sub(r'releases = \(.*?\n\)', 'releases = '+repr(tuple(replaced)), code, count=1, flags=re.S)
@@ -102,6 +115,9 @@ class InstallerRequirementsTests(unittest.TestCase):
                     exec(compile(fixture_code,'installer-fixture','exec'),{'__name__':'__main__'})
                 self.assertFalse((destination/'openagent_device_tools-1.0.0b8-py3-none-any.whl').exists())
                 self.assertTrue((destination/'openagent_device_tools-1.0.0b10-py3-none-any.whl').exists())
+                if any(row[-1] == 'installation-files' for row in releases):
+                    self.assertEqual((destination/'acquire-host-tools.py').read_bytes(), b'# fixture')
+                    self.assertEqual((destination/'host-tools.lock.json').read_bytes(), b'{}')
                 self.assertEqual((destination/sdk_name).read_bytes(), sdk_bytes)
                 expected=['openagent-framework[discord,slack,whatsapp]==7.2.0b9','openagent-core[engine,providers,subscriptions]==6.1.0b8'] if product=='server' else ['openagent-cli==7.2.0b9']
                 self.assertEqual((destination/'install-requirements.txt').read_text().splitlines(),expected)

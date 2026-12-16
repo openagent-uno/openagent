@@ -6,6 +6,7 @@ import json
 from pathlib import Path
 import tempfile
 import unittest
+from unittest.mock import patch
 
 SPEC = importlib.util.spec_from_file_location("product_release_recipe", Path(__file__).parents[1] / "qualify_connector_product_release.py")
 recipe = importlib.util.module_from_spec(SPEC)
@@ -84,8 +85,17 @@ class ReusedComponentProvenance(unittest.TestCase):
 class SDK18InstalledContract(unittest.TestCase):
     """Designed pure metadata fixtures; never actual provider or release evidence."""
 
+    def setUp(self):
+        # Fix the synthetic inventory independently of the public release catalog.
+        catalog_digest = patch.object(
+            recipe, "SDK18_OFFICIAL_DIGEST",
+            "5f50148debab872e4f9275da76718b0e8dba87b3f92533d1bca979590cc277c8",
+        )
+        catalog_digest.start()
+        self.addCleanup(catalog_digest.stop)
+
     def catalog(self):
-        rows = [{"id": identifier} for identifier in sorted(recipe.SDK17_IDS)]
+        rows = [{"id": f"fixture-{number}"} for number in range(22)]
         rows.append({"id": "custom-mcp", "nativeKind": "custom_mcp"})
         for provider, (_, operations) in recipe.GRAPH_READS.items():
             rows.append({"id": provider, "provider": provider, "auth": "oauth", "capability": "files",
@@ -131,6 +141,12 @@ class SDK18InstalledContract(unittest.TestCase):
         self.assertEqual(sum(recipe.verify_read_tools(identifier, self.tools(identifier))["operations"]
                              for identifier in recipe.GRAPH_READS), 12)
         self.assertEqual(len(recipe.BRANDMARK_PROVIDERS), 45)
+
+    def test_changed_legacy_identity_fails_even_if_the_inventory_size_is_unchanged(self):
+        rows = self.catalog()
+        rows[0]["id"] = "swapped"
+        with self.assertRaisesRegex(ValueError, "exact official/custom identities"):
+            recipe.verify_catalog_metadata(rows, copy.deepcopy(rows))
 
     def test_installed_catalog_cannot_borrow_different_public_bytes(self):
         rows = self.catalog()
