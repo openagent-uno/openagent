@@ -7,7 +7,7 @@ adapters call the same Runtime; the transport may detach without deleting an
 accepted run. A stable request ID reconciles a lost response. Explicit stop
 addresses that exact run.
 
-On Server `1.1.9b93+chatcatalog.2`, Core `1.1.0b144+chatcatalog.2`
+On Server `1.1.9b93+chatcatalog.3`, Core `1.1.0b144+chatcatalog.3`
 maintains the canonical history and derived search index. The server starts
 and stops one worker and publishes its readiness. An unchanged poll checks
 the journals and index file metadata. A new write or changed index triggers
@@ -15,7 +15,8 @@ reconciliation. Core also audits the full index every 60 seconds by default.
 The server exposes canonical history while the index is warming and checks
 the current outbox position before serving searches. Existing beta 93
 transport, identity, dashboard, integration and MCP packages retain their
-public versions.
+public versions. The Core dependency owns runtime session locks, compaction
+locks, event delivery locks and the bounded last-response lookup.
 
 Native principals derive from verified certificates. The identity adapter
 retains both canonical PrincipalRef keys and the existing typed ACL aliases.
