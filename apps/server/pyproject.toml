@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "openagent-framework"
-version = "1.1.9b93+chatcatalog.1"
+version = "1.1.9b93+chatcatalog.2"
 description = "Simplified LLM agent framework with MCP, memory, and multi-channel support"
 readme = "README.md"
 requires-python = ">=3.11"
@@ -18,15 +18,15 @@ dependencies = [
     "openagent-gateway==1.1.0b144",
     "openagent-modules==1.1.0b6",
     "openagent-execution==1.0.0b4",
-    "openagent-client-transport==1.1.9b93+chatcatalog.1",
-    "openagent-core[engine,subscriptions]==1.1.0b144",
-    "openagent-identity==1.1.9b93+chatcatalog.1",
-    "openagent-dashboards==1.1.9b93+chatcatalog.1",
+    "openagent-client-transport==1.1.9b93",
+    "openagent-core[engine,subscriptions]==1.1.0b144+chatcatalog.2",
+    "openagent-identity==1.1.9b93",
+    "openagent-dashboards==1.1.9b93",
     "openagent-product-config==1.1.0b28",
-    "openagent-support-integration==1.1.9b93+chatcatalog.1",
+    "openagent-support-integration==1.1.9b93",
     # Federation is part of the standard server catalog and must be present
     # in every wheel install, not only when the optional channel bundle is requested.
-    "openagent-mcp==1.1.9b93+chatcatalog.1",
+    "openagent-mcp==1.1.9b93",
     # ``[cli]`` pulls in typer: recent ``mcp`` releases import it from a
     # submodule that ``collect_submodules("mcp")`` walks at PyInstaller build
     # time, so without typer the frozen build aborts with
@@ -234,7 +234,7 @@ constraint-dependencies = [
     "openagent-modules-full @ https://github.com/openagent-uno/openagent-core/releases/download/v1.1.0-beta.110/openagent_modules_full-1.1.0b6-py3-none-any.whl?download=1#sha256=fbc9f8f8830312a6277bb948513e118baaed23dea716afd23e57a4361d7e7fee",
     "openagent-capability-host @ https://github.com/openagent-uno/openagent-core/releases/download/v1.1.0-beta.87/openagent_capability_host-1.0.0b4-py3-none-any.whl?download=1#sha256=01803c25463fe15404b13dd9f90d4aa5f3b533f1b7ef6f02e353a1d8359e9758",
     "openagent-connectors @ https://github.com/openagent-uno/openagent-tools/releases/download/connectors-v0.1.15/openagent_connectors-0.1.15-py3-none-any.whl?download=1#sha256=8f97d588289f042e33310a857cbeef1c593103e97c002a661cb4dffae21573e3",
-    "openagent-core @ https://github.com/openagent-uno/openagent-core/releases/download/v1.1.0-beta.144/openagent_core-1.1.0b144-py3-none-any.whl?download=1#sha256=fce18703bc044b4bfe36baa9c6fced2526a42f8d2b35603b155a02c82b543895",
+    "openagent-core @ https://github.com/openagent-uno/openagent-core/releases/download/chat-catalog-core-beta144-20261216/openagent_core-1.1.0b144%2Bchatcatalog.2-py3-none-any.whl?download=1#sha256=37ca4de69ba8dca828811c895eb91e6d56a9ce2442a427cf016e2c5ad104856f",
     "openagent-device-tools @ https://github.com/openagent-uno/openagent-tools/releases/download/device-tools-v1.0.0-beta.18/openagent_device_tools-1.0.0b18-py3-none-any.whl?download=1#sha256=b061071fe0098e2c0160cbc0ee13775baf6e2d7d87a50c441dfea783b6fa8f20",
     "openagent-editor @ https://github.com/openagent-uno/openagent-tools/releases/download/v1.0.0-beta.7/openagent_editor-1.0.0b3-py3-none-any.whl?download=1#sha256=45c90f0bcdf8bd428f7f1da07abab0ddb7280d10e7ec622337929ccee87a2116",
     "openagent-execution @ https://github.com/openagent-uno/openagent-tools/releases/download/v1.0.0-beta.7/openagent_execution-1.0.0b4-py3-none-any.whl?download=1#sha256=c9e7b860bd7f8d7f05a0329bf3829dbd7cd12ab91bdccc3ded2cbb6d26f3288d",
@@ -257,7 +257,7 @@ openagent-mcp = { path = "../mcp-bridge" }
 openagent-support-integration = { path = "../../packages/integrations/support" }
 openagent-product-config = { path = "../../packages/product-config" }
 
-openagent-core = { url = "https://github.com/openagent-uno/openagent-core/releases/download/v1.1.0-beta.144/openagent_core-1.1.0b144-py3-none-any.whl?download=1" }
+openagent-core = { url = "https://github.com/openagent-uno/openagent-core/releases/download/chat-catalog-core-beta144-20261216/openagent_core-1.1.0b144%2Bchatcatalog.2-py3-none-any.whl?download=1" }
 openagent-storage-sqlite = { url = "https://github.com/openagent-uno/openagent-core/releases/download/v1.1.0-beta.144/openagent_storage_sqlite-1.1.0b144-py3-none-any.whl?download=1" }
 openagent-capability-host = { url = "https://github.com/openagent-uno/openagent-core/releases/download/v1.1.0-beta.87/openagent_capability_host-1.0.0b4-py3-none-any.whl?download=1" }
 

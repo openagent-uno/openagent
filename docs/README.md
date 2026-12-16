@@ -1,4 +1,6 @@
 # OpenAgent documentation
+
+- [Server beta 93 compatibility update for bounded session resources and search](releases/chat-catalog-server-2026-12-16.md).
 - [Server beta89: bounded fresh history authorization](releases/v1.1.9-beta.89.md).
 - [App beta69: settings refresh and large graph simulation](releases/app-beta.69.md).
 - [Server beta88: nullable runtime history recovery](releases/v1.1.9-beta.88.md).
