@@ -131,6 +131,13 @@ docker buildx build --platform linux/amd64 --file apps/server/deploy/task-runner
 Qualify the interactive console with an isolated profile, a fresh viewer
 connection after inactivity and a single Enter submission. Check the image
 provenance and register the published digest with the host.
+To update the dependency lock, run from this directory:
+
+```sh
+uv pip compile browser-session.requirements.txt --generate-hashes --only-binary=:all: \
+  --python-version 3.12 --python-platform x86_64-manylinux_2_28 \
+  --no-header --output-file browser-session.lock.txt
+```
 
 ## Browser state and site access
 
