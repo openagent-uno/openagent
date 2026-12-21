@@ -116,6 +116,22 @@ as the container command, instead of `openagent-task-run`, to open the profile's
 browser with an authenticated live view so a person can sign in once through the
 caller's UI. See the Agent in Chrome README for the live-view protocol.
 
+`Dockerfile.browser-session` builds an interactive-console maintenance release
+on a digest-pinned task runner. It installs the published Device Tools console
+and its locked Node dependencies into a dedicated environment. The image
+inherits its task entry point, standalone product, Chromium and browser
+policies from the selected runner digest.
+
+```sh
+docker buildx build --platform linux/amd64 --file apps/server/deploy/task-runner/Dockerfile.browser-session \
+  --build-arg TASK_RUNNER_IMAGE='<registry>/openagent-task-runner@sha256:<base-digest>' \
+  --tag '<registry>/openagent-task-runner:<new-version>' apps/server/deploy/task-runner
+```
+
+Qualify the interactive console with an isolated profile, a fresh viewer
+connection after inactivity and a single Enter submission. Check the image
+provenance and register the published digest with the host.
+
 ## Browser state and site access
 
 A disposable agent directory gives each task a fresh browser profile. To keep

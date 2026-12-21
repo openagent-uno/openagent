@@ -1,0 +1,21 @@
+# syntax=docker/dockerfile:1.7
+# Install the released interactive console on a digest-pinned task runner.
+ARG TASK_RUNNER_IMAGE=openagent-task-runner:local
+FROM python:3.12-slim-trixie@sha256:c0f2c86bffc717a7b42cb53ff6022ff5f51f25f355ef496fca4b06b316e78fcd AS browser-session
+ARG TASK_RUNNER_IMAGE
+RUN case "$TASK_RUNNER_IMAGE" in *@sha256:*) ;; \
+      *) echo "Use a digest-pinned TASK_RUNNER_IMAGE." >&2; exit 2 ;; esac \
+ && python -m venv /opt/openagent/browser-session
+COPY browser-session.requirements.txt /tmp/browser-session.requirements.txt
+RUN /opt/openagent/browser-session/bin/python -m pip install --no-cache-dir \
+      --require-hashes -r /tmp/browser-session.requirements.txt \
+ && /opt/openagent/browser-session/bin/python -m pip check
+RUN apt-get update \
+ && apt-get install -y --no-install-recommends npm \
+ && cd "$(/opt/openagent/browser-session/bin/python -c \
+      'from openagent_device_tools.sources import sidecar_source; print(sidecar_source("agent-in-chrome"))')/host" \
+ && npm ci --omit=dev --ignore-scripts
+
+FROM ${TASK_RUNNER_IMAGE}
+COPY --link --from=browser-session /opt/openagent/browser-session /opt/openagent/browser-session
+COPY --link --from=browser-session /opt/openagent/browser-session/bin/openagent-browser-session /usr/local/bin/openagent-browser-session
