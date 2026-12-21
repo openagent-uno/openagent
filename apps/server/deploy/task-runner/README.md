@@ -132,7 +132,9 @@ Qualify the interactive console with an isolated profile, a fresh viewer
 connection after inactivity and a single Enter submission. On a static page
 verify that the viewer can request a fresh frame using the advertised
 `refresh_frame` capability, without submitting any input. Check the image
-provenance and register the published digest with the host.
+provenance and register the published digest with the host. For runners advertising `input_trace`,
+verify an opted-in gesture returns only stage, target-change and JavaScript-dialog state.
+Never replay an uncertain input or infer website acceptance from a receipt.
 Update the dependency lock from the repository root to isolate the console
 from the server project's dependency constraints:
 
