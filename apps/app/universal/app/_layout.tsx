@@ -3,7 +3,7 @@ import { useEffect, useRef } from 'react';
 import { Animated, StyleSheet } from 'react-native';
 import { ThemeProvider, type Theme } from '@react-navigation/native';
 import { useConnection, directedAccountId, rememberDirectedAccount } from '../stores/connection';
-import { useChat } from '../stores/chat';
+import { useChat, watchLateReplies } from '../stores/chat';
 import { bindShared, observeShared } from '../stores/collaboration';
 import { useNavHistory, trailHref } from '../stores/navHistory';
 import { ConfirmProvider } from '../components/ConfirmDialog';
@@ -136,6 +136,7 @@ export default function RootLayout() {
   useEffect(() => {
     if (!ws) return;
 
+    const lateReplies = watchLateReplies();
     const unsub = ws.onMessage((msg) => {
       // A warm inactive socket can still receive traffic before effect cleanup.
       if (useConnection.getState().ws !== ws) return;
@@ -197,6 +198,8 @@ export default function RootLayout() {
         useChat.getState().applyContextReport(msg.context.session_id, msg.context);
       }
 
+      if (msg.type === 'resource_event') lateReplies.onResource(msg);
+
       // A session was deleted/pruned server-side → drop it from this sidebar
       // in realtime (the events store separately handles 'created' by
       // refetching the list, which surfaces new sub-agent sessions live).
@@ -207,7 +210,7 @@ export default function RootLayout() {
 
     });
 
-    return unsub;
+    return () => { unsub(); lateReplies.dispose(); };
   }, [ws, handleServerMessage]);
 
   useEffect(() => {

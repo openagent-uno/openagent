@@ -50,6 +50,32 @@ const { appendOrPatchTool, preserveToolMetadataAcrossReplay, useChat } = await i
   `data:text/javascript;base64,${Buffer.from(bundledSource).toString('base64')}`
 );
 
+test('adjacent native response and error share a row only inside the same turn', () => {
+  const id = 'stream';
+  const frames = [
+    { type: 'text_final', session_id: id, text: 'Prompt' },
+    { type: 'response', session_id: id, text: 'Error: Interrupted' },
+    { type: 'error', session_id: id, text: 'Interrupted' },
+  ];
+  const texts = () => useChat.getState().sessions[0].messages.map(row => row.text);
+  for (const replay of [false, true]) {
+    useChat.getState().clearAll();
+    useChat.setState({ activeSessionId: id, sessions: [{ id, messages: [], isProcessing: true }] });
+    const state = useChat.getState();
+    if (replay) state.applyLiveState(id, frames, true);
+    else frames.forEach(frame => state.handleServerMessage(frame));
+    assert.deepEqual(texts(), ['Prompt', 'Error: Interrupted']);
+    state.handleServerMessage(frames[1]);
+    state.finaliseStreaming(id);
+    state.handleServerMessage(frames[2]);
+    assert.equal(texts().length, 4, 'a terminal boundary separates independent failures');
+    state.handleServerMessage(frames[1]);
+    state.handleServerMessage({ type: 'error', text: 'Interrupted' });
+    assert.equal(texts().length, 6, 'unscoped gateway errors stay visible');
+  }
+  useChat.getState().clearAll();
+});
+
 test('a new local chat has recency before its first durable history row exists', () => {
   useChat.setState({ sessions: [], activeSessionId: null, sessionsHydrated: true });
   const before = Math.floor(Date.now() / 1000);

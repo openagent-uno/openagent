@@ -6,7 +6,7 @@ import { create } from 'zustand';
 import { discardDraftFiles } from './attachmentDrafts';
 import { forgetInterrupted, reconcileInterrupted, rememberInterrupted } from './interruptedSends';
 import { resetSessionReadAccess, sessionIsRevoked, sessionReadGuard } from './sessionReadAccess';
-import { mergeSharedTranscript, reconcileSharedReplies, replySegments } from '../../common/shared-transcript';
+import { isFailureReply, mergeSharedTranscript, reconcileSharedReplies, replySegments } from '../../common/shared-transcript';
 import {
   toolPhase,
   toolDisplay,
@@ -349,9 +349,12 @@ function applyTailPage(session: ChatSession, loaded: LoadedTranscript, originalW
 // ``settleStaleTurns`` to tell a turn that is still running apart from one
 // that died with the agent — see that action for why the timestamp, and not
 // the session listing, is the signal that can answer the question.
-const lastFrameAt = new Map<string, number>();
-function noteFrame(sessionId: string | undefined): void {
-  if (sessionId) lastFrameAt.set(sessionId, Date.now());
+const lastFrame = new Map<string, { at: number; type?: ServerMessage['type'] }>();
+function noteFrame(sessionId: string | undefined, type?: ServerMessage['type']) {
+  if (!sessionId) return;
+  const previous = lastFrame.get(sessionId);
+  lastFrame.set(sessionId, { at: Date.now(), type });
+  return previous?.type;
 }
 
 // Infer a child session's label/origin from its id shape, so a stub created
@@ -528,6 +531,15 @@ function finishNativeResponse(messages: ChatMessage[], frame: Extract<ServerMess
     }
   }
   return [...prior.filter((row, index) => index < start || row.role !== 'assistant' || !row.streaming), reply];
+}
+
+// Native frames have no run ID. Only pair adjacent session-scoped frames,
+// never a global error, a prior turn, or an arbitrary historical row.
+function appendNativeFailure(messages: ChatMessage[], error: string, followsResponse: boolean): ChatMessage[] {
+  const last = messages.at(-1);
+  if (followsResponse && last?.streaming === false && !last.sharedTurnId && last.ordinal == null
+      && isFailureReply(last, error)) return messages;
+  return [...messages, { id: genId(), role: 'assistant', text: `Error: ${error}`, timestamp: Date.now() }];
 }
 
 function sameLiveStart(a: ChatMessage | undefined, b: ChatMessage | undefined): boolean {
@@ -814,7 +826,7 @@ function liveMessagesFromFrames(
     });
   };
 
-  for (const frame of frames) {
+  for (const [index, frame] of frames.entries()) {
     if (!frame || typeof frame !== 'object') continue;
     if (frame.type === 'text_final') {
       pushUser(frame.text || '', normalizedAttachments(frame.attachments), undefined);
@@ -881,12 +893,9 @@ function liveMessagesFromFrames(
       continue;
     }
     if (frame.type === 'error') {
-      messages.push({
-        id: genId(),
-        role: 'assistant',
-        text: `Error: ${frame.text}`,
-        timestamp: Date.now(),
-      });
+      const previous = frames[index - 1];
+      messages = appendNativeFailure(messages, frame.text,
+        previous?.type === 'response' && previous.session_id === frame.session_id);
       isProcessing = false;
       isReasoning = false;
       statusText = undefined;
@@ -1564,7 +1573,7 @@ export const useChat = create<ChatState>((set, get) => ({
       s = { ...s, sessions: s.sessions.map(session => session.id === sessionId
         ? { ...session, localDraft: false } : session) };
     }
-    noteFrame((msg as { session_id?: string }).session_id);
+    const previousFrame = noteFrame(sessionId, msg.type);
     // A streaming frame may arrive for a freshly-spawned child session (a
     // delegated sub-agent streaming live) a beat before the sidebar's
     // session-event refetch lands. Lazy-create a placeholder row so the frame
@@ -1842,12 +1851,7 @@ export const useChat = create<ChatState>((set, get) => ({
             statusText: undefined,
             // Turn ended (errored) — clear the reasoning shimmer (safety net).
             isReasoning: false,
-            messages: [...ses.messages, {
-              id: genId(),
-              role: 'assistant' as const,
-              text: `Error: ${msg.text}`,
-              timestamp: Date.now(),
-            }],
+            messages: appendNativeFailure(ses.messages, msg.text, previousFrame === 'response'),
           },
         ),
       };
@@ -1857,6 +1861,7 @@ export const useChat = create<ChatState>((set, get) => ({
   }),
 
   finaliseStreaming: (sessionId) => {
+    noteFrame(sessionId, 'turn_complete');
     set((s) => ({
       sessions: s.sessions.map((ses) => {
         if (ses.id !== sessionId) return ses;
@@ -1919,7 +1924,7 @@ export const useChat = create<ChatState>((set, get) => ({
       (se.isProcessing || se.isReasoning)
       && !se.sharedSnapshot?.turns.some(turn => turn.active)
       && !se.messages.some(message => message.sharedTurnId && message.streaming)
-      && (lastFrameAt.get(se.id) ?? 0) < attachedAt
+      && (lastFrame.get(se.id)?.at ?? 0) < attachedAt
     ));
     if (stale.length === 0) return;
     const staleIds = new Set(stale.map((se) => se.id));
@@ -2035,6 +2040,7 @@ export const useChat = create<ChatState>((set, get) => ({
 
   clearAll: () => {
     pendingDeltas.clear();
+    lastFrame.clear();
     resetSessionReadAccess();
     transcriptPageLoads.clear();
     latestReconciliation.clear();
@@ -2109,6 +2115,59 @@ export const useChat = create<ChatState>((set, get) => ({
   },
 }));
 
+
+/** A run can finish in history after its live observer is already closed.
+ * Refresh only the visible v2 tail. Never resubmit the user's request. */
+export function watchLateReplies() {
+  const delays = [5_000, 15_000, 40_000, 120_000, 240_000, 300_000];
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  let pending: string | undefined;
+  const visible = () => {
+    const state = useChat.getState();
+    if (state.sessionHistoryMode !== 'v2' || !state.activeSessionId) return;
+    const session = state.sessions.find(se => se.id === state.activeSessionId);
+    if (!session || session.accessRevoked || session.localDraft || session.messageWindow?.hasMoreAfter) return;
+    return session;
+  };
+  const unanswered = (session: ChatSession) => {
+    // A later turn can already have an answer. Match by run, never by text.
+    const tail = session.messages.slice(-SESSION_MESSAGE_PAGE_SIZE);
+    const answered = new Set(tail.filter(m => m.role === 'assistant' && !m.streaming).map(m => m.providerRunId));
+    return tail.findLast(m => m.role === 'user' && m.providerRunId && !answered.has(m.providerRunId))?.providerRunId;
+  };
+  const update = () => {
+    const session = visible();
+    const id = session?.id;
+    const run = session && !session.isProcessing && unanswered(session);
+    const key = run ? JSON.stringify([id, run]) : undefined;
+    if (pending === key) return;
+    pending = key;
+    clearTimeout(timer);
+    if (!id || !key) return;
+    const current = sessionReadGuard(id);
+    const schedule = (attempt: number) => {
+      if (attempt >= delays.length) return;
+      timer = setTimeout(() => {
+        if (pending !== key || !current()) return;
+        void useChat.getState().reconcileSession(id);
+        schedule(attempt + 1);
+      }, delays[attempt]);
+    };
+    schedule(0);
+  };
+  const unsubscribe = useChat.subscribe(update);
+  update();
+  return {
+    onResource({ resource, action, id }: Extract<ServerMessage, { type: 'resource_event' }>) {
+      if (resource !== 'session' || action !== 'updated' || !id) return;
+      const session = visible();
+      if (session?.id === id && unanswered(session)) {
+        void useChat.getState().reconcileSession(id);
+      }
+    },
+    dispose() { unsubscribe(); clearTimeout(timer); },
+  };
+}
 
 /** Display a typed turn before discovery/admission, then reconcile by the
  * idempotency key. Legacy transports keep their existing local echo. */

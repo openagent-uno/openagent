@@ -1,6 +1,11 @@
 import type { ChatMessage } from './types';
 import type { SharedSnapshot } from './collaboration';
 
+/** A failed turn can publish both a final answer and its error signal. */
+export function isFailureReply(message: ChatMessage | undefined, error: string): boolean {
+  return message?.role === 'assistant' && (message.text === error || message.text === `Error: ${error}`);
+}
+
 /** Reconcile by durable run identity. Equal text from different turns is distinct. */
 export function mergeSharedTranscript(previous: ChatMessage[], snapshot: SharedSnapshot): ChatMessage[] {
   const turns = new Set(snapshot.turns.map(t => t.id));
@@ -36,6 +41,9 @@ export function mergeSharedTranscript(previous: ChatMessage[], snapshot: SharedS
     const response = turn.messages.find(message => message.role === 'assistant');
     const durable = !turn.active && turn.providerRunId ? durableRuns.get(turn.providerRunId) : undefined;
     const durableReplies = durable?.filter(message => message.role === 'assistant') ?? [];
+    const error = turn.error;
+    const errorDisplayed = error && (durableReplies.length ? durableReplies : turn.messages)
+      .some(message => isFailureReply(message, error));
     const hasPositions = turn.tools?.some(tool => tool.afterText !== undefined);
     // Only reuse positions for the exact canonical answer. A protected or
     // revised answer must not recover any obsolete streamed text or cards.
@@ -72,9 +80,9 @@ export function mergeSharedTranscript(previous: ChatMessage[], snapshot: SharedS
           providerRunId: turn.providerRunId, timestamp: response.timestamp * 1000,
         });
       }
-      if (turn.error && !durableReplies.some(message => message.text === turn.error)) {
+      if (error && !errorDisplayed) {
         base.push({ id: `shared:${turn.id}:error`, sharedTurnId: turn.id,
-          providerRunId: turn.providerRunId, role: 'assistant', text: turn.error,
+          providerRunId: turn.providerRunId, role: 'assistant', text: error,
           timestamp: (turn.finishedAt || turn.startedAt) * 1000 });
       }
       continue;
@@ -85,8 +93,9 @@ export function mergeSharedTranscript(previous: ChatMessage[], snapshot: SharedS
       streaming: turn.active && message.role === 'assistant',
     });
     base.push(...toolRows);
-    if (turn.error) base.push({ id: `shared:${turn.id}:error`, sharedTurnId: turn.id,
-      role: 'assistant', text: turn.error, timestamp: (turn.finishedAt || turn.startedAt) * 1000 });
+    if (error && !errorDisplayed) base.push({ id: `shared:${turn.id}:error`, sharedTurnId: turn.id,
+      providerRunId: turn.providerRunId, role: 'assistant', text: error,
+      timestamp: (turn.finishedAt || turn.startedAt) * 1000 });
   }
   // An imported message can have an earlier timestamp than its predecessor.
   // Keep the authoritative page order when a live snapshot arrives.

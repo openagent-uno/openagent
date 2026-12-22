@@ -6,7 +6,7 @@ import { build } from '../../desktop/node_modules/esbuild/lib/main.js';
 const root = fileURLToPath(new URL('../..', import.meta.url));
 const bundle = await build({
   absWorkingDir: root, bundle: true, write: false, platform: 'node', format: 'esm',
-  stdin: { contents: `export { useChat } from './universal/stores/chat';
+  stdin: { contents: `export { useChat, watchLateReplies } from './universal/stores/chat';
     export { bindShared, observeShared } from './universal/stores/collaboration';
     export { setOutboxAccount, rememberInterrupted, reconcileInterrupted, clearInterruptedAccount } from './universal/stores/interruptedSends';
     export { CollaborationClient } from './universal/services/collaboration';`, resolveDir: root },
@@ -24,7 +24,7 @@ const bundle = await build({
     ` }));
   } }],
 });
-const { useChat, bindShared, observeShared, CollaborationClient, setOutboxAccount, rememberInterrupted,
+const { useChat, watchLateReplies, bindShared, observeShared, CollaborationClient, setOutboxAccount, rememberInterrupted,
   reconcileInterrupted, clearInterruptedAccount } = await import(
   'data:text/javascript;base64,' + Buffer.from(bundle.outputFiles[0].text).toString('base64'));
 class Socket {
@@ -199,6 +199,68 @@ test('revocation clears pagination and rejects a page started under the old gran
   resolve({ session_id: 'chat', messages: [{ id: 'old', role: 'assistant', text: 'Old page', author: { kind: 'agent' }, created_at: '2026-01-01' }] });
   await pending;
   assert.deepEqual(texts(), []);
+});
+
+test('a late history update repairs an earlier closed turn behind a later failure', async t => {
+  const { client, sockets, texts } = setup(t);
+  useChat.setState({ sessionHistoryMode: 'v2', activeSessionId: 'chat' });
+  const observer = watchLateReplies();
+  t.after(observer.dispose);
+  client.onResource = observer.onResource;
+  const updated = id => sockets[0].receive({ type: 'resource_event', resource: 'session', action: 'updated', id });
+  const row = (id, run, ordinal, role, text, time) => ({ id, run_id: run, ordinal, role, text,
+    status: 'complete', author: { kind: role === 'user' ? 'user' : 'agent' },
+    created_at: new Date(time * 1000).toISOString() });
+  const initial = [row('u1', 'first', 16, 'user', 'Question', 1),
+    { ...row('u2', 'second', 17, 'user', 'Follow-up', 661), parts: [{ kind: 'text', text: 'Question' }] }];
+  let requests = 0;
+  let page = { session_id: 'chat', revision: '1', messages: initial };
+  globalThis.__sharedPage = async () => { requests++; return page; };
+  const turns = initial.map(({ id, run_id, text }, i) => ({
+    id: 'turn-' + id, runId: run_id, providerRunId: run_id, active: false, startedAt: i ? 661 : 1,
+    messages: [{ id, text, role: 'user', timestamp: i ? 661 : 1 }],
+  }));
+  turns[1].error = 'Run failed.';
+  turns[1].finishedAt = 662;
+  turns[1].messages.push({ ...message('Error: Run failed.'), timestamp: 662 });
+  sockets[0].receive({ type: 'shared_state', session_id: 'chat', revision: 1, turns });
+  await flush();
+  const prompts = () => useChat.getState().sessions[0].messages
+    .filter(row => row.role === 'user').map(row => row.parts?.[0]?.text ?? row.text);
+  assert.deepEqual(prompts(), ['Question', 'Question'], 'pre-repair history has stale presentation parts');
+  page = { ...page, revision: '2', messages: [initial[0], { ...initial[1], parts: [] },
+    row('tool', 'first', 18, 'tool', '', 700), row('answer', 'first', 19, 'assistant', 'Late reply', 1081)] };
+  updated('other');
+  assert.equal(requests, 1);
+  updated('chat');
+  await flush();
+  assert.deepEqual(prompts(), ['Question', 'Follow-up']);
+  assert.deepEqual(texts(), ['Question', 'Follow-up', 'Error: Run failed.', '', 'Late reply']);
+  assert.equal(useChat.getState().sessions[0].messages.at(-1).ordinal, 19);
+  updated('chat');
+  t.mock.timers.tick(60_000);
+  assert.equal(requests, 2, 'no more reads after the visible reply');
+});
+
+test('lost notifications get bounded history reads, stopped on revocation', async t => {
+  const { sockets } = setup(t);
+  const input = { id: 'u', role: 'user', text: 'Question', ordinal: 1, providerRunId: 'run', timestamp: 1 };
+  useChat.setState({ sessionHistoryMode: 'v2', activeSessionId: 'chat',
+    sessions: [{ id: 'chat', isProcessing: false, messages: [input] }] });
+  let requests = 0;
+  globalThis.__sharedPage = async () => { requests++; return { session_id: 'chat', messages: [] }; };
+  const observer = watchLateReplies();
+  t.after(observer.dispose);
+  t.mock.timers.tick(5_000);
+  await flush();
+  assert.equal(requests, 1);
+  sockets[0].receive({ type: 'shared_revoked', session_id: 'chat' });
+  t.mock.timers.tick(20_000);
+  observer.onResource({ resource: 'session', action: 'updated', id: 'chat' });
+  assert.equal(requests, 1);
+  useChat.setState({ activeSessionId: 'next', sessions: [{ id: 'next', messages: [input], isProcessing: false }] });
+  for (let i = 0; i < 10; i++) { t.mock.timers.tick(300_000); await flush(); }
+  assert.equal(requests, 7);
 });
 
 test('a completed turn receives its durable fork anchor while the next turn streams', async t => {

@@ -41,6 +41,26 @@ test('a failed turn keeps its visible error after canonical user history arrives
   assert.deepEqual(mergeSharedTranscript(merged, snapshot), merged, 'repeated reconciliation must not duplicate the error');
 });
 
+test('one failure per turn through live, accepted and fully published history', () => {
+  const error = 'Run failed.';
+  const turn = { id: 'one', runId: 'one', providerRunId: 'one', active: false, startedAt: 1, finishedAt: 3,
+    error, messages: [{ id: 'user', role: 'user', text: 'Again', timestamp: 1 },
+      { id: 'answer', role: 'assistant', text: `Error: ${error}`, timestamp: 2 }] };
+  const other = { ...turn, id: 'two', runId: 'two', providerRunId: 'two', startedAt: 661, finishedAt: 663,
+    messages: turn.messages.map(row => ({ ...row, timestamp: row.timestamp + 660 })) };
+  const snapshot = { turns: [turn, other] };
+  const history = turn.messages.map((row, i) => ({ ...row, ordinal: i + 1,
+    providerRunId: 'one', timestamp: row.timestamp * 1000 }));
+  for (const previous of [[], history.slice(0, 1), history]) {
+    const merged = mergeSharedTranscript(previous, snapshot);
+    assert.deepEqual(merged.map(row => row.text), ['Again', `Error: ${error}`, 'Again', `Error: ${error}`]);
+    assert.deepEqual(mergeSharedTranscript(merged, snapshot), merged);
+  }
+  const partial = { ...turn, messages: [turn.messages[0], { ...turn.messages[1], text: 'Partial. Run failed.' }] };
+  assert.deepEqual(mergeSharedTranscript([], { turns: [partial] }).map(row => row.text),
+    ['Again', 'Partial. Run failed.', error]);
+});
+
 test('native chat sends text, commands and exact Stop through collaboration', async t => {
   const requests = [];
   t.mock.method(globalThis, 'fetch', async (url, options = {}) => {

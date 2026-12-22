@@ -47,9 +47,19 @@ within the same tab. Native keeps them in memory. Acceptance, dismissal,
 withdrawal of access and sign-out remove the corresponding recovery data.
 
 History reconciliation retains a turn's reported error when canonical history
-has arrived with only its user input. Repeated snapshots keep one error scoped
-to that turn and provider run. This is client presentation state; it does not
-insert error prose into the model's stored conversation history.
+has arrived with only its user input. If a final answer repeats that error
+verbatim or with the gateway's `Error: ` prefix, the app shows one row for that
+run. Partial replies and distinct failures remain visible. Native clients
+apply the same rule to adjacent response and error frames in a single session,
+both live and during replay. This changes presentation only.
+
+A run can finish after the live observer closes. For the selected conversation
+with v2 history, the app checks the latest page for unanswered inputs by run
+ID, even when a later turn has already answered. A session update triggers a
+fresh history read. If the gateway sends no update, the idle conversation gets
+up to six checks over twelve minutes. Checks stop when the reply appears, the
+user changes conversation, or access is withdrawn. Recovery never sends the
+prompt again. The server supplies the authoritative message content.
 
 New conversations keep their placeholder through technical commands such as
 `/model`. The first meaningful request supplies a compact word-boundary title;
