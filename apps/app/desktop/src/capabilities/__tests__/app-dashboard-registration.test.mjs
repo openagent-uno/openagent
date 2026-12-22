@@ -12,7 +12,7 @@ for (const name of ['ws', 'collaboration']) await build({entryPoints:[path.join(
 const { OpenAgentWS } = await import(pathToFileURL(path.join(temp,'ws.mjs')).href);
 const { CollaborationClient } = await import(pathToFileURL(path.join(temp,'collaboration.mjs')).href);
 class Socket {
-  static OPEN=1; static latest; readyState=1; sent=[];
+  static CONNECTING=0; static OPEN=1; static latest; readyState=Socket.CONNECTING; sent=[];
   constructor(){ Socket.latest=this; }
   send(value){ this.sent.push(JSON.parse(value)); }
   close(){this.readyState=3;this.onclose?.({code:1000,reason:''});}
@@ -21,7 +21,11 @@ class Socket {
 test('App offers dashboards without local computer consent or instance',()=>{
   const original=globalThis.WebSocket; globalThis.WebSocket=Socket;
   try {
-    const app=new OpenAgentWS('ws://fixture/ws');app.connect();const socket=Socket.latest;socket.onopen();
+    const app=new OpenAgentWS('ws://fixture/ws');app.connect();const socket=Socket.latest;
+    app.connect();
+    assert.equal(Socket.latest, socket, 'registration should reuse the connecting socket');
+    socket.readyState=Socket.OPEN;
+    socket.onopen();
     assert.equal(socket.sent.length,1);assert.equal(socket.sent[0].type,'auth');
     socket.receive({type:'auth_ok',connection_id:'verified-connection'});
     assert.deepEqual(socket.sent[1],{type:'app_capability_register',product:'openagent-app',dashboard_tools:1});

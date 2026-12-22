@@ -124,7 +124,10 @@ async function openTranscript(page, { anchor, live = false, pausedRequest, share
   gateway.sharedDelivery = sharedDelivery;
   if (sharedDelivery) await page.routeWebSocket('**/ws/collaboration', socket => {
     socket.send(JSON.stringify({ type: 'auth_ok', shared: true }));
-    socket.onMessage(() => {});
+    socket.onMessage(data => {
+      const request = JSON.parse(String(data));
+      if (request.type === 'observe' && request.sessions.includes(sessionId)) gateway.sharedSocket = socket;
+    });
   });
   gateway.pausedRequest = pausedRequest;
   const errors = [];
@@ -537,6 +540,48 @@ test('replays an active turn after disconnect and renders the completed answer o
   } finally {
     await gateway.close();
   }
+});
+
+test('a late answer replaces a partial behind a failed correction without a second error', async ({ page }) => {
+  const first = { ...messages[0], text: 'First request' };
+  const second = { ...first, ordinal: 2, id: 'follow-up', run_id: 'follow-up-run', text: 'Correction',
+    created_at: '2026-08-01T12:11:00.000Z', parts: [textPart(first.text)] };
+  const { gateway, errors } = await openTranscript(page, { rows: [first, second], sharedDelivery: true });
+  const started = Date.parse(dated) / 1000;
+  const failure = 'The sample run failed.';
+  const turn = (input, startedAt, reply) => ({
+    id: input.id, runId: input.run_id, providerRunId: input.run_id, active: false, startedAt,
+    finishedAt: startedAt + 2, messages: [
+      { id: input.id, role: 'user', text: input.text, timestamp: startedAt },
+      { id: input.id + '-reply', role: 'assistant', text: reply, timestamp: startedAt + 1 },
+    ],
+  });
+  try {
+    await expect.poll(() => !!gateway.sharedSocket).toBe(true);
+    await expect(page.getByTestId('oa-user-message')).toHaveCount(2);
+    const pages = gateway.latestRequests;
+    gateway.sharedSocket.send(JSON.stringify({
+      type: 'shared_state', session_id: sessionId, revision: 1, turns: [
+        turn(first, started, 'Draft response'),
+        { ...turn(second, started + 660, `Error: ${failure}`), error: failure },
+      ],
+    }));
+    await expect.poll(() => gateway.latestRequests).toBeGreaterThan(pages);
+    await expect(page.getByText('Draft response', { exact: true })).toBeVisible();
+    const failures = page.getByTestId('oa-assistant-message').filter({ hasText: failure });
+    await expect(failures).toHaveCount(1);
+    gateway.transcriptRows = [first, { ...second, parts: [] }, {
+      ...first, ordinal: 3, role: 'assistant', author: { kind: 'agent' }, id: 'late-answer',
+      text: 'Final response', created_at: '2026-08-01T12:18:00.000Z',
+    }];
+    gateway.sharedSocket.send(JSON.stringify({
+      type: 'resource_event', resource: 'session', action: 'updated', id: sessionId,
+    }));
+    await expectOrder(page.getByText(first.text, { exact: true }), page.getByText(second.text, { exact: true }),
+      failures, page.getByText('Final response', { exact: true }));
+    await expect(page.getByText('Draft response', { exact: true })).toHaveCount(0);
+    expect(errors).toEqual([]);
+  } finally { await gateway.close(); }
 });
 
 test('ordered rich reply keeps the attachment and drafts a follow-up only on click', async ({page}, testInfo) => {
