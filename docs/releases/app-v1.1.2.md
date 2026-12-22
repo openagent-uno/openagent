@@ -19,6 +19,13 @@ Rich replies can display authorized media, interactive maps and action
 receipts. Selecting a place keeps its marker in view. Receipts stay available
 across devices and retries when the connected server supports them.
 
+## Browser actions
+
+On devices that support compact browser observations, the agent can inspect
+the controls that appear after opening a page, clicking or filling a field in
+the same step. This can save a separate page read. Existing device consent
+and target permissions still apply.
+
 ## Updating
 
 The [desktop downloads](https://openagent.uno/downloads) and automatic update

@@ -47,11 +47,18 @@ cd apps/app
 
 ## Auto-Update
 
-The desktop app uses `electron-updater` with GitHub Releases. New coordinated
-product releases are published from
-[`openagent`](https://github.com/openagent-uno/openagent/releases). Historical
-`openagent-app` endpoints remain available only for the verified updater
-transition; they are not the source repository for new development.
+Stable desktop installations check for updates at launch. When the download
+finishes, choose **Restart Now** to install immediately or **Later** to
+install when you quit. On a beta installation, select **Help → Check for
+Updates** and **Restart Now**. Choosing **Later** on a beta leaves the
+installed version unchanged.
+
+The desktop updater reads the
+[`app-update-feed`](https://github.com/openagent-uno/openagent/releases/tag/app-update-feed)
+and downloads the matching installer from the versioned App release.
+If the installation still uses a retired feed, get the current package
+from [Downloads](../downloads.md) and replace the app in place. Keep its
+profile and agent directories. The desktop feed does not update phone apps.
 
 ## Keep sessions running
 
@@ -160,8 +167,8 @@ Older readers can use the fallback text. Stored dashboard assets are downloaded
 from their own revision. Markdown export retains captions and filenames and
 omits internal links, programs and credentials.
 
-The candidate runtime is pinned in the server lock. Verify its wheel digests
-in `apps/server/vendor/response-runtime/SHA256SUMS` and run `uv sync --locked`.
+The server pins public runtime wheel digests in `apps/server/pyproject.toml`.
+Run `uv sync --locked` in `apps/server` to verify the selected packages.
 The universal app uses the package pinned in its npm lock and requires a native
 rebuild for the share sheet and WebView dependencies. Roll back the renderer
 preference before the server and preserve the history database.
