@@ -6,7 +6,7 @@ on:
       arm64_runner:
         description: Standard macOS runner for the Apple Silicon build
         type: choice
-        options: [macos-15, macos-26]
+        options: [macos-15, macos-26, macos-latest]
         default: macos-15
       source_sha:
         description: Exact reviewed canonical main commit with sealed public dependencies
@@ -40,7 +40,10 @@ jobs:
       max-parallel: 6
       matrix:
         include: ${{ fromJSON(inputs.target == 'win32-arm64' && '[{"runner":"windows-11-arm","platform":"win32-arm64","script":"build:win","arch":"--arm64"}]' || '[{"runner":"macos-15","platform":"darwin-arm64","script":"build:mac","arch":"--arm64"},{"runner":"macos-15-intel","platform":"darwin-x64","script":"build:mac","arch":"--x64"},{"runner":"ubuntu-24.04","platform":"linux-x64","script":"build:linux","arch":"--x64"},{"runner":"ubuntu-24.04-arm","platform":"linux-arm64","script":"build:linux","arch":"--arm64"},{"runner":"windows-2022","platform":"win32-x64","script":"build:win","arch":"--x64"},{"runner":"windows-11-arm","platform":"win32-arm64","script":"build:win","arch":"--arm64"}]') }}
-    runs-on: ${{ matrix.platform == 'darwin-arm64' && inputs.arm64_runner == 'macos-26' && 'macos-26' || matrix.runner }}
+    runs-on: >-
+      ${{ matrix.platform == 'darwin-arm64' &&
+      (inputs.arm64_runner == 'macos-26' && 'macos-26' ||
+       inputs.arm64_runner == 'macos-latest' && 'macos-latest') || matrix.runner }}
     timeout-minutes: 110
     defaults:
       run:
