@@ -3,6 +3,11 @@ name: Host tools native bundles
 on:
   workflow_dispatch:
     inputs:
+      arm64_runner:
+        description: Standard macOS runner for the Apple Silicon build
+        type: choice
+        options: [macos-15, macos-26]
+        default: macos-15
       source_sha:
         description: Exact reviewed canonical main commit for the selected Host Tools version
         required: true
@@ -67,7 +72,7 @@ jobs:
           - { runner: ubuntu-24.04, platform: linux-x64 }
           - { runner: ubuntu-24.04-arm, platform: linux-arm64 }
           - { runner: windows-11-arm, platform: win32-arm64 }
-    runs-on: ${{ matrix.runner }}
+    runs-on: ${{ matrix.platform == 'darwin-arm64' && inputs.arm64_runner == 'macos-26' && 'macos-26' || matrix.runner }}
     timeout-minutes: 90
     steps:
       - uses: actions/checkout@v4

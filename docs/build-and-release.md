@@ -107,6 +107,13 @@ tickets of the applications inside the ZIP and DMG.
 The application ID, update feed URL and native helper signing identity are shared
 across the transition. See [App 1.1.0](releases/app-v1.1.0.md).
 
+Both `host-tools-bundles.yml` and `desktop-canonical-release.yml` default to
+`macos-15` for Apple Silicon. If no runner is available, dispatch a fresh
+full build with `-f arm64_runner=macos-26` at the reviewed main commit.
+Use a single successful run for all six targets. Verify the source revision,
+signatures and consumer lock before publishing. The selection leaves Intel,
+Windows and Linux builds unchanged.
+
 ## Local iOS device build
 
 The universal client can be compiled locally with Xcode and CocoaPods. Use the
