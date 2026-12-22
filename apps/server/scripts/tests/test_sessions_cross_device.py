@@ -194,6 +194,7 @@ async def t_rest_sessions_live_flag_uses_gateway_active_state(ctx: TestContext) 
         ).fetchone()
         tenant = str(tenant_row["tenant_id"])
         req["network_id"] = tenant
+        req["auth_kind"] = "device_cert"
         req["device_cert"] = SimpleNamespace(
             network_id=tenant,
             handle="alice",
@@ -304,6 +305,7 @@ async def t_rest_child_sessions_are_acl_scoped(ctx: TestContext) -> None:
             request["network_id"] = tenant
             request["user_handle"] = handle
             request["client_id"] = device
+            request["auth_kind"] = "device_cert"
             request["device_cert"] = SimpleNamespace(
                 network_id=tenant,
                 handle=handle,
