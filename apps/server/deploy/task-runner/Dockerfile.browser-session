@@ -23,3 +23,5 @@ RUN case "$TASK_RUNNER_IMAGE" in *@sha256:*) ;; \
 FROM ${TASK_RUNNER_IMAGE}
 COPY --link --from=browser-session /opt/openagent/browser-session /opt/openagent/browser-session
 COPY --link --from=browser-session /opt/openagent/browser-session/bin/openagent-browser-session /usr/local/bin/openagent-browser-session
+# Refresh the policy even when the pinned base predates interactive sessions.
+COPY --link --chmod=0644 chromium-policy.json /etc/chromium/policies/managed/openagent-no-local-files.json

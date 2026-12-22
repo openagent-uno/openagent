@@ -106,8 +106,14 @@ For a historical rebuild, pass both `OPENAGENT_RELEASE` and
 `OPENAGENT_INSTALLER_SHA256`. To use authenticated GitHub API requests, pass a
 BuildKit secret named `openagent_release_token`. Run as UID 10001 with a writable
 `TMPDIR` such as an `emptyDir`.
-Chromium carries a managed `URLBlocklist` policy for `file://*`, so no page,
-tool or extension in the image's browser loads a local file.
+Both runner images install `chromium-policy.json` in Chromium's managed policy
+directory. It blocks local files and external application protocols. A hidden
+frame attempting an application handoff can otherwise open a native confirmation
+outside the page screencast and intercept input while the stream stays live.
+The hosted browser supports web links, WebSockets, embedded documents and
+extension pages. A top-level external application link can show Chromium's
+blocked navigation page. Use Back to return to the website. Do not approve
+native prompts, repeat a click, or send Escape automatically.
 
 ## Interactive browser sessions
 
@@ -119,13 +125,22 @@ caller's UI. See the Agent in Chrome README for the live-view protocol.
 `Dockerfile.browser-session` builds an interactive-console maintenance release
 on a digest-pinned task runner. It installs the published Device Tools console
 and its locked Node dependencies into a dedicated environment. The image
-inherits its task entry point, standalone product, Chromium and browser
-policies from the selected runner digest.
+inherits its task entry point, standalone product and Chromium binary from the
+selected runner digest and installs the current hosted browser policy.
 
 ```sh
 docker buildx build --platform linux/amd64 --file apps/server/deploy/task-runner/Dockerfile.browser-session \
   --build-arg TASK_RUNNER_IMAGE='<registry>/openagent-task-runner@sha256:<base-digest>' \
   --tag '<registry>/openagent-task-runner:<new-version>' apps/server/deploy/task-runner
+```
+
+Run the external navigation check inside a disposable Linux console image.
+It uses Xvfb, a temporary profile, a loopback web page and the installed live
+WebSocket server. The check fails if a hidden frame steals the next click.
+
+```sh
+export NODE_PATH=/opt/openagent/browser-session/lib/python3.12/site-packages/openagent_device_tools/sidecars/agent-in-chrome/host/node_modules
+node verify-browser-navigation.cjs
 ```
 
 Qualify the interactive console with an isolated profile, a fresh viewer

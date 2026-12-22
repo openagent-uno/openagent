@@ -1,0 +1,8 @@
+{
+  "URLBlocklist": ["*", "file://*"],
+  "URLAllowlist": [
+    "https://*", "http://*", "ws://*", "wss://*",
+    "about:blank", "about:srcdoc", "blob:*", "data:*",
+    "chrome-extension://*"
+  ]
+}
