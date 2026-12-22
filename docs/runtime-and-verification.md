@@ -2,9 +2,15 @@
 
 ## Server and CLI 1.1.10
 
-The server and CLI pin [Core 1.2.0 beta 14](https://github.com/openagent-uno/openagent-core/releases/tag/v1.2.0-beta.14)
+The server and CLI pin [Core 1.2.0 beta 16](https://github.com/openagent-uno/openagent-core/releases/tag/v1.2.0-beta.16)
 and its modules. The product configuration package uses the matching full
 module set. The agent owns the dynamic MCP catalog across members.
+
+When one turn replaces another, Core stops tools delegated by the outgoing
+turn before releasing its session. This includes tools admitted while the
+stop is in progress. Independent jobs continue. A reader disconnect alone
+leaves the turn running. Reopen the session to check the outcome before
+retrying any external action.
 
 Use the public, checksum-pinned Channel Bridges 0.1.0b36 wheel. Its contents
 match the previously checked-in archive. The server, CLI and browser session
@@ -16,7 +22,7 @@ Follow the [product qualification procedure](build-and-release.md#python-product
 before publishing the installer.
 
 Local qualification on 22 December 2026 used the eight candidate wheels on
-Python 3.11 with a clean build of Core commit `0e45847c`. The 724 product
+Python 3.11 with published wheels from Core commit `de5e55b4`. The 724 product
 checks included two owned desktop host processes. The 49 build checks and
 30 collaboration checks passed. The server registry also passed 21 custom
 view, 27 operational API, 8 artifact and 8 cross-device session checks.
