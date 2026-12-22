@@ -150,6 +150,9 @@ routes are disabled when an embedding host supplies its own authorizer.
 Member updates advance the resource and every currently valid grant in one
 transaction. Adding, changing or removing one member preserves other members'
 access and active turns; obsolete ACL generations are never revived or listed.
+When a member loses write access, the gateway rechecks the affected writer
+and uses the authenticated owner's authority to stop that exact run. The
+runtime checks the cancellation against the current session policy.
 
 ## Host policy boundary
 

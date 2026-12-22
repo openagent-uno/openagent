@@ -359,8 +359,15 @@ class CollaborationTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(response.status, 403)
         first = asyncio.create_task(self.send("bob", "member-run"))
         await asyncio.wait_for(self.started.get(), 3)
-        response = await self.http.put(url, json={"handle": "bob", "permission": None})
+        with patch.object(self.native.runtime, "cancel", wraps=self.native.runtime.cancel) as cancel:
+            response = await self.http.put(url, json={"handle": "bob", "permission": None})
         self.assertEqual(response.status, 200)
+        cancel.assert_awaited_once()
+        run_id, context = cancel.await_args.args
+        self.assertEqual((run_id, context.session_id, context.initiator.subject_id),
+                         ("member-run", "chat", "alice"))
+        record = await self.native.runtime.get_run(run_id, context)
+        self.assertEqual(record.status, "cancelled")
         self.assertIn((await asyncio.wait_for(first, 3))[0], (200, 403))
         self.assertEqual((await self.send("bob", "denied"))[0], 403)
         response = await self.http.put(
@@ -372,6 +379,23 @@ class CollaborationTests(unittest.IsolatedAsyncioTestCase):
             url, json={"handle": "bob", "permission": "admin"}
         )
         self.assertEqual(response.status, 200)
+
+    async def test_revocation_after_reader_exit_cannot_stop_a_different_turn(self):
+        service = SimpleNamespace(
+            prepared_runs={"removed": SimpleNamespace(request=SimpleNamespace(session_id="chat"))},
+            authorizer=SimpleNamespace(context_for_identity=AsyncMock(return_value="owner-context")),
+            runtime=SimpleNamespace(cancel=AsyncMock()),
+        )
+        collaboration = Collaboration(SimpleNamespace(runtime_service=service))
+        target = {"id": "removed", "command": False}
+        successor = {"id": "next", "command": False}
+        runtime = SimpleNamespace(active=successor, session=SimpleNamespace(detach_turn_observer=AsyncMock()))
+        await collaboration._interrupt(runtime, identity="owner", target=target)
+        service.authorizer.context_for_identity.assert_awaited_once_with("owner", "chat")
+        service.runtime.cancel.assert_awaited_once_with("removed", "owner-context")
+        runtime.session.detach_turn_observer.assert_not_awaited()
+        self.assertNotIn("interrupted", successor)
+        await collaboration.close()
 
     async def test_member_changes_preserve_other_grants_without_reviving_stale_ones(self):
         url = self.server.make_url("/api/collaboration/chat/members")
@@ -412,6 +436,13 @@ class CollaborationTests(unittest.IsolatedAsyncioTestCase):
         )
         self.assertEqual(response.status, 200)
         self.assertFalse(self.gateway.agent.cancel_current.is_set())
+        with patch.object(self.native.runtime, "cancel", wraps=self.native.runtime.cancel) as cancel:
+            response = await self.http.put(
+                self.server.make_url("/api/collaboration/chat/members"),
+                json={"handle": "charlie", "permission": None},
+            )
+        self.assertEqual(response.status, 200)
+        cancel.assert_not_awaited()
         self.finish.set()
         self.assertEqual((await asyncio.wait_for(first, 3))[0], 200)
 

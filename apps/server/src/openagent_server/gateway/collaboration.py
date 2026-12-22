@@ -257,8 +257,8 @@ class Collaboration:
             raise PermissionError("Session unavailable")
         return access
 
-    async def _interrupt(self, runtime, *, cancel_execution=True, identity=None):
-        active = runtime.active
+    async def _interrupt(self, runtime, *, cancel_execution=True, identity=None, target=None):
+        active = target if target is not None else runtime.active
         if not active or active["command"]:
             return False
         service = getattr(self.gateway, "runtime_service", None)
@@ -553,6 +553,7 @@ class Collaboration:
                 "command": command is not None,
                 "interrupted": False,
                 "device_id": request.get("device_cert").device_pubkey_hex,
+                "principal": principal,
                 "request": request,
             }
             runtime.active = state

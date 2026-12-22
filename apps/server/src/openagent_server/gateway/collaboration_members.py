@@ -8,6 +8,7 @@ from aiohttp import web
 
 from openagent_identity.runtime_access import AccessContext
 
+from openagent_core.core.on_behalf_context import OnBehalfIdentity
 from openagent_core.memory.operational.access import resource_is_visible
 
 
@@ -103,6 +104,11 @@ async def handle_members(request):
             await conn.execute(
                 "UPDATE sessions_v2 SET acl_version=acl_version+1 WHERE id=?", (sid,)
             )
+            # Revocation can make the reader exit before the runtime stops.
+            # Keep the exact pre-commit turn, never a later occupant.
+            collaboration = gateway._collaboration
+            runtime = collaboration.runtimes.get(sid)
+            active = runtime.active if runtime else None
             await conn.commit()
         members = await (
             await conn.execute(
@@ -112,16 +118,24 @@ async def handle_members(request):
             )
         ).fetchall()
     if request.method == "PUT":
-        collaboration = gateway._collaboration
         collaboration.hub.wake()
-        runtime = collaboration.runtimes.get(sid)
-        if runtime:
+        if (
+            active and permission != "admin"
+            and active["principal"].tenant_id == access.tenant_id
+            and active["principal"].principal_type == "user"
+            and active["principal"].handle == handle
+        ):
             async with runtime.admission:
-                if runtime.active:
-                    try:
-                        await collaboration._check(runtime.active["request"], sid)
-                    except Exception:
-                        await collaboration._interrupt(runtime)
+                try:
+                    await collaboration._check(active["request"], sid)
+                except PermissionError:
+                    # The affected author no longer has write authority.
+                    if not await gateway._request_device_still_authorized(request, cert):
+                        return web.json_response({"error": "Authentication changed"}, status=401)
+                    owner_identity = OnBehalfIdentity.from_certificate(
+                        cert, auth_kind=str(request.get("auth_kind") or "")
+                    )
+                    await collaboration._interrupt(runtime, target=active, identity=owner_identity)
         await gateway.broadcast_resource("session", "updated", sid)
     if not await gateway._request_device_still_authorized(request, cert):
         return web.json_response({"error": "Authentication changed"}, status=401)
