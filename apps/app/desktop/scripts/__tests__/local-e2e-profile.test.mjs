@@ -164,17 +164,18 @@ test('iroh discovery override accepts local-only aliases and otherwise defaults'
   }
 });
 
-test('electron-builder includes the fail-closed NSIS PE extraction fix and noble hashes override', () => {
+test('the locked desktop builder includes the macOS keychain and NSIS extraction fixes', () => {
   const desktopRoot = path.resolve(import.meta.dirname, '../..');
   const manifest = JSON.parse(fs.readFileSync(path.join(desktopRoot, 'package.json'), 'utf8'));
   const lock = JSON.parse(fs.readFileSync(path.join(desktopRoot, 'package-lock.json'), 'utf8'));
-  // electron-builder 26.15.7 contains the v26 backport that forces an
-  // install-time-compatible 7z filter for NSIS payloads. Older 26.15.x
-  // releases could silently omit PE files, including OpenAgent.exe, on both
-  // Windows architectures: https://github.com/electron-userland/electron-builder/pull/9989
-  assert.equal(manifest.devDependencies['electron-builder'], '26.15.7');
+  // v26.16.1 uses the temporary keychain password for set-key-partition-list
+  // (#10172) and keeps the compatible NSIS PE extraction filter (#9989).
+  const builder = '26.16.1';
+  assert.equal(manifest.devDependencies['electron-builder'], builder);
+  assert.equal(lock.packages[''].devDependencies['electron-builder'], builder);
+  assert.equal(lock.packages['node_modules/electron-builder'].version, builder);
+  assert.equal(lock.packages['node_modules/electron-builder'].dependencies['app-builder-lib'], builder);
+  assert.equal(lock.packages['node_modules/app-builder-lib'].version, builder);
   assert.equal(manifest.overrides['app-builder-lib']['@noble/hashes'], '1.8.0');
-  assert.equal(lock.packages['node_modules/electron-builder'].version, '26.15.7');
-  assert.equal(lock.packages['node_modules/app-builder-lib'].version, '26.15.7');
   assert.equal(lock.packages['node_modules/@noble/hashes'].version, '1.8.0');
 });

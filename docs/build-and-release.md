@@ -107,6 +107,13 @@ tickets of the applications inside the ZIP and DMG.
 The application ID, update feed URL and native helper signing identity are shared
 across the transition. See [App 1.1.0](releases/app-v1.1.0.md).
 
+Desktop packaging pins [electron-builder 26.16.1](https://github.com/electron-userland/electron-builder/releases/tag/electron-builder%4026.16.1)
+and the matching `app-builder-lib`. This version imports the signing certificate
+with its own password and uses the temporary keychain's generated password for
+`security set-key-partition-list`. If an older build fails at this command,
+check the desktop lock before rotating credentials. A builder change requires
+a fresh six-target build.
+
 Both `host-tools-bundles.yml` and `desktop-canonical-release.yml` default to
 `macos-15` for Apple Silicon. If no runner is available, dispatch a fresh
 full build with `-f arm64_runner=macos-26` or `-f arm64_runner=macos-latest`
