@@ -228,8 +228,8 @@ mcp==1.30.0 \
     --hash=sha256:445414625fce5c295faa505bb11bacece661ab6f4028d57c935db57820b7a3e4 \
     --hash=sha256:666edb5009503e1047c9d60346a756f94b261f05cc2625f23d41c728ffc484d0
     # via openagent-tool-protocol
-openagent-device-tools @ https://github.com/openagent-uno/openagent-tools/releases/download/device-tools-v1.0.0-beta.24/openagent_device_tools-1.0.0b24-py3-none-any.whl \
-    --hash=sha256:5ffcfedfaf17eb2aea3eaac09efab3dff099dc20bd38d19f37912ceac84a81e5
+openagent-device-tools @ https://github.com/openagent-uno/openagent-tools/releases/download/device-tools-v1.0.0-beta.25/openagent_device_tools-1.0.0b25-py3-none-any.whl \
+    --hash=sha256:97a86cd2fe916d54a2e624a2b9acfcdb610de8d09fba85f59f956aec0358c03e
     # via -r apps/server/deploy/task-runner/browser-session.requirements.txt
 openagent-tool-protocol @ https://github.com/openagent-uno/openagent-tools/releases/download/v1.0.0-beta.7/openagent_tool_protocol-1.0.0b2-py3-none-any.whl \
     --hash=sha256:1e0cbdc1007ddcf96aae9538983727841228b40ebb50f481a915d2020115ea6c
