@@ -149,9 +149,13 @@ verify that the viewer can request a fresh frame using the advertised
 `refresh_frame` capability, without submitting any input. Check the image
 provenance and register the published digest with the host. For runners advertising `input_trace`,
 verify an opted-in gesture returns only stage, target-change and JavaScript-dialog state.
-Device Tools 1.0.0b25 advertises `frame_target`. Preserve the message before its
+Device Tools 1.0.0b26 preserves `frame_target`. Preserve the message before its
 image and echo the painted view number on input. Check a static page recovers
 after missing acknowledgements and a document switch rejects a stale click.
+On the agent tool interface, verify `read_page(filter="compact")` and
+`computer(action="left_click", ref=..., observe="compact")` against the same
+background tab. Expect one click and a text snapshot while the original tab
+remains active. An unavailable observation requires a separate read.
 Never replay an uncertain input or infer website acceptance from a receipt.
 Update the dependency lock from the repository root to isolate the console
 from the server project's dependency constraints:

@@ -60,3 +60,30 @@ class ProductQualification(unittest.TestCase):
             for dependency in dependencies:
                 if dependency.startswith(('openagent-core==', 'openagent-core[engine]==', 'openagent-storage-sqlite==')):
                     self.assertEqual(dependency.split('==')[1], version('openagent-core'), component)
+
+    def test_browser_and_channel_wheels_are_public_and_match_all_entrypoints(self):
+        import tomllib
+
+        contracts = {}
+        for app in ('server', 'cli'):
+            root = ROOT / 'apps' / app
+            config = tomllib.loads((root / 'pyproject.toml').read_text())
+            pins = {name: (url, digest) for name, url, digest in qualification.pinned_external_wheels(config)}
+            locked = {package['name']: package for package in tomllib.loads((root / 'uv.lock').read_text())['package']}
+            required = ['openagent-device-tools', 'openagent-host-tools']
+            if app == 'server':
+                required.append('openagent-channel-bridges')
+            for name in required:
+                with self.subTest(app=app, name=name):
+                    url, digest = pins[name]
+                    self.assertEqual(config['tool']['uv']['sources'][name], {'url': url})
+                    self.assertEqual(locked[name]['wheels'], [{'url': url, 'hash': 'sha256:' + digest}])
+                    self.assertEqual(contracts.setdefault(name, pins[name]), pins[name])
+
+        # The task runner is installed independently, outside the server lock.
+        url, digest = contracts['openagent-device-tools']
+        runner = ROOT / 'apps/server/deploy/task-runner'
+        for filename in ('browser-session.requirements.txt', 'browser-session.lock.txt'):
+            content = (runner / filename).read_text().replace('\\\n', ' ')
+            rows = [' '.join(row.split()) for row in content.splitlines() if row.startswith('openagent-device-tools @ ')]
+            self.assertEqual(rows, [f'openagent-device-tools @ {url.split("?")[0]} --hash=sha256:{digest}'])

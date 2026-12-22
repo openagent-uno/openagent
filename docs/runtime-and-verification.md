@@ -1,11 +1,29 @@
 # Standalone runtime integration and qualification
 
-## Core 1.2.0 beta 8 adoption
+## Server and CLI 1.1.10
 
-The server and CLI source builds use the [Core beta 8 release](https://github.com/openagent-uno/openagent-core/releases/tag/v1.2.0-beta.8)
-and its module set. Keep the identity, client transport, support, dashboard
-and configuration packages in sync. The agent owns the dynamic MCP catalog.
-The standalone host does not require a separate registry per member.
+The server and CLI pin [Core 1.2.0 beta 14](https://github.com/openagent-uno/openagent-core/releases/tag/v1.2.0-beta.14)
+and its modules. The product configuration package uses the matching full
+module set. The agent owns the dynamic MCP catalog across members.
+
+Use the public, checksum-pinned Channel Bridges 0.1.0b36 wheel. Its contents
+match the previously checked-in archive. The server, CLI and browser session
+runner use Device Tools 1.0.0b26. The server and CLI select Host Tools
+1.0.0b22. Run `uv lock --check` in both application directories and the tests
+in `tests/test_python_product_qualification.py` from the repository root.
+The tests compare release URLs and checksums across these entry points.
+Follow the [product qualification procedure](build-and-release.md#python-product-cohorts)
+before publishing the installer.
+
+Local qualification on 22 December 2026 used the eight candidate wheels on
+Python 3.11 with a clean build of Core commit `0e45847c`. The 724 product
+checks included two owned desktop host processes. The 49 build checks and
+30 collaboration checks passed. The server registry also passed 21 custom
+view, 27 operational API, 8 artifact and 8 cross-device session checks.
+These tests use local fixtures. Separate release checks cover public
+artifacts, native bundles and installation.
+
+## Earlier Core 1.2.0 beta 8 qualification
 
 Local qualification on 16 December 2026 used a clean Python 3.12 environment,
 the eight product wheels, the matching Core packages and the checked-in

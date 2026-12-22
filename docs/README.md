@@ -1,5 +1,7 @@
 # OpenAgent documentation
 
+- [Server and CLI 1.1.10 with late reply recovery and compact browser results](releases/v1.1.10.md).
+- [App 1.1.2 and late reply recovery](releases/app-v1.1.2.md).
 - [Server and CLI 1.1.9 and shared management for verified members](releases/v1.1.9.md).
 - [App 1.1.1 and shared agent settings](releases/app-v1.1.1.md).
 - [App 1.1.0 and the stable desktop update channel](releases/app-v1.1.0.md).
