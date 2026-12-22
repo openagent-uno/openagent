@@ -673,6 +673,53 @@ class CollaborationTests(unittest.IsolatedAsyncioTestCase):
         await self.service.revoke_device("alice-device")
         self.assertTrue((await asyncio.wait_for(first, 3))[1]["interrupted"])
 
+    async def test_failed_steer_leaves_original_running_and_notifies_its_late_finish(self):
+        ws = await self.connect()
+        await self.receive(ws, "shared_state")
+        first = asyncio.create_task(self.send("alice", "first", "Original"))
+        await asyncio.wait_for(self.started.get(), 3)
+        await self.receive(ws, "shared_state", lambda frame: bool(frame["turns"])
+                           and len(frame["turns"][-1]["messages"]) == 2)
+        # Admission succeeded, but the runtime cannot cancel the exact run.
+        # The observer cannot substitute a provider-wide stop for that refusal.
+        with patch.object(self.native.runtime, "cancel", side_effect=PermissionError()):
+            status, failed = await asyncio.wait_for(self.send("bob", "second", "Correction", "steer"), 4)
+        self.assertEqual(status, 200, failed)
+        self.assertTrue(failed["errored"])
+        self.assertTrue((await asyncio.wait_for(first, 3))[1]["interrupted"])
+        self.assertFalse(self.native.agent.cancel_current.is_set())
+        self.assertEqual(list(self.service.detached_observers), ["first"])
+        await self.receive(ws, "shared_state", lambda frame: len(frame["turns"]) == 2
+                           and not frame["turns"][-1]["active"])
+        updated = lambda frame: (frame.get("resource"), frame.get("action"), frame.get("id")) == (
+            "session", "updated", "chat")
+        await self.receive(ws, "resource_event", updated)
+        self.finish.set()
+        await self.receive(ws, "resource_event", updated)
+        previous = self.native.prepared_runs["first"]
+        record = await self.native.runtime.get_run("first", previous.context)
+        self.assertEqual(record.status, "success")
+        self.assertFalse(self.service.detached_observers)
+        self.assertEqual(self.seen, [("alice", "alice")])
+
+    async def test_detached_observation_is_unique_and_shutdown_only_stops_the_reader(self):
+        started = asyncio.Event()
+
+        async def watch(run_id, context):
+            started.set()
+            await asyncio.Event().wait()
+
+        runtime = SimpleNamespace(wait=AsyncMock(side_effect=watch), cancel=AsyncMock())
+        gateway = SimpleNamespace(runtime_service=SimpleNamespace(runtime=runtime))
+        collaboration = Collaboration(gateway)
+        collaboration._observe_detached("chat", "run", "context")
+        collaboration._observe_detached("chat", "run", "context")
+        await asyncio.wait_for(started.wait(), 2)
+        await collaboration.close()
+        runtime.wait.assert_awaited_once_with("run", "context")
+        runtime.cancel.assert_not_awaited()
+        self.assertFalse(collaboration.detached_observers)
+
     async def test_detached_observer_releases_collector_and_only_fences_direct_commands(self):
         from openagent_core.stream.channel import BatchedChannel
 

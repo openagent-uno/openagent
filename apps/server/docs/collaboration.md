@@ -77,8 +77,14 @@ Content-Type: application/json
 `delivery` is `queue` (default) or `steer`. Every message has a distinct author;
 messages from different people are never coalesced. Steering cooperatively
 interrupts generation, preserves available partial text and serializes the new
-turn. A provider that remains detached blocks replacement generation with 409.
-Missing terminal frames cannot leave the collector holding the session lock.
+turn. The runtime alone cancels the exact steering target. Releasing a stream
+reader does not stop the provider by session ID. If the old run outlives that
+reader, a bounded observer sends another `session` / `updated` notification
+after it finishes. Authorized clients can refresh history without replaying
+either input. The gateway tracks up to 128 such readers for up to one hour
+each and releases them on shutdown. A detached provider can still block direct
+commands with 409. Missing terminal frames cannot leave the collector holding
+the session lock.
 
 Commands are messages (`/compact`, `/model runtime:id`, `/model auto`, `/context`,
 `/status`, `/queue`, `/help`, `/usage`, `/stop`). They execute under the same turn lock;
@@ -169,7 +175,8 @@ host-specific tokens or user-directory synchronization is embedded here.
 `python -m unittest scripts.tests.test_collaboration -v` exercises two-account
 aiohttp sockets, SQLite ACLs, real StreamSession/BatchedChannel execution with a
 deterministic model, replay, concurrent steering/commands, revocation, exact
-queued stop, missing terminal frames, provider detachment and transport guards.
+queued stop, missing terminal frames, late completion after failed steering,
+provider detachment and transport guards.
 The model double does not write provider runs; canonical message-part projection
 is stubbed in those tests. Native stream, command, cross-device, capability and
 session-pin regression suites run separately. No paid provider is needed.

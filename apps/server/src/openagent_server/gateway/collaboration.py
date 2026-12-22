@@ -15,6 +15,7 @@ from openagent_server.bootstrap import start_stream
 import asyncio
 import contextvars
 import json
+import logging
 import time
 from dataclasses import dataclass, field
 
@@ -60,6 +61,7 @@ class Collaboration:
         self.runtimes = {}
         self.requests = {}
         self.child_observers = {}
+        self.detached_observers = {}
         self.registry_lock = asyncio.Lock()
         self.reaper = None
         self.closed = False
@@ -155,6 +157,7 @@ class Collaboration:
             self.reaper.cancel()
             await asyncio.gather(self.reaper, return_exceptions=True)
         tasks = [entry[1] for entry in self.requests.values()] + list(self.child_observers.values())
+        tasks.extend(self.detached_observers.values())
         for task in tasks:
             task.cancel()
         await asyncio.gather(*tasks, return_exceptions=True)
@@ -270,9 +273,28 @@ class Collaboration:
                     else prepared.context
                 )
                 await service.runtime.cancel(active["id"], context)
+                cancel_execution = False  # Already stopped the precise run.
+        if runtime.active is not active:
+            return True
         active["interrupted"] = True
-        async with runtime.session._dispatch_lock:
-            await runtime.session._cancel_active_turn(reason="manual")
+        if not cancel_execution:
+            # Steering and explicit stop delegate exact cancellation to the runtime.
+            # A session-wide provider stop here could hit a different run.
+            detach = getattr(runtime.session, "detach_turn_observer", None)
+            if detach is not None:
+                await detach()
+            else:
+                # Older streams only expose a session-wide interrupt. Cancel
+                # the read task alone, with cancel_on_detach already disabled.
+                async with runtime.session._dispatch_lock:
+                    observer = runtime.session._current_turn
+                    if runtime.active is active and observer and not observer.done():
+                        observer.cancel()
+                        await asyncio.wait((observer,), timeout=1)
+        else:
+            async with runtime.session._dispatch_lock:
+                if runtime.active is active:
+                    await runtime.session._cancel_active_turn(reason="manual")
         # A cancellation can interrupt the runner's final persistence await
         # before it emits TurnComplete. Once cancellation drained (or fenced
         # a detached provider), release the collector from our saved replay;
@@ -307,6 +329,30 @@ class Collaboration:
             if collector.errored
             else "Model: " + (result.get("runtime_id") or "Auto")
         )
+
+    def _observe_detached(self, sid, run_id, context):
+        """Invalidate history if the previous execution outlives its reader."""
+        observers = self.detached_observers
+        if self.closed or run_id in observers or len(observers) >= 128:
+            return
+
+        async def watch():
+            try:
+                async with asyncio.timeout(3600):
+                    record = await self.gateway.runtime_service.runtime.wait(run_id, context)
+            except (PermissionError, LookupError, TimeoutError):
+                return
+            except Exception as exc:
+                logging.getLogger(__name__).warning(
+                    "Detached turn observation failed (%s)", type(exc).__name__
+                )
+                return
+            if not self.closed and record.session_id == sid:
+                self.hub.resource("session", "updated", sid)
+
+        task = asyncio.create_task(watch(), context=contextvars.Context())
+        observers[run_id] = task
+        task.add_done_callback(lambda _: observers.pop(run_id, None))
 
     def _observe_child(self, actor, parent_run_id, session_id, run_id):
         if self.closed or run_id in self.child_observers or len(self.child_observers) >= 128:
@@ -468,10 +514,13 @@ class Collaboration:
                 )
                 prepared.cancel_on_detach = False
                 prepared.on_child = lambda parent, child, run: self._observe_child(request, parent, child, run)
-                if target is not None:
+                # A redelivery can refer to an older acceptance. Never detach
+                # a newer reader or retarget that original steering decision.
+                if target is not None and runtime.active is active and prepared.request.steer_run_id == target:
                     previous = service.prepared_runs.get(target)
                     if previous is not None:
                         previous.cancel_on_detach = False
+                        self._observe_detached(sid, target, previous.context)
                     # Runtime steering owns the exact execution cancellation;
                     # only stop the previous stream observer after acceptance.
                     stopped = await self._interrupt(runtime, cancel_execution=False)
