@@ -12,9 +12,9 @@
       "source_commit": "7bbe1e919def70327415341819034443feb06ab8"
     },
     "device": {
-      "base": "https://github.com/openagent-uno/openagent-tools/releases/download/device-tools-v1.0.0-beta.21/",
-      "source_commit": "7bbe1e919def70327415341819034443feb06ab8",
-      "manifest_sha256": "e2ff680ab3281f05a1fc72bd9c1e4467f15c9388b81c8f56da464ee096b0ae0c"
+      "base": "https://github.com/openagent-uno/openagent-tools/releases/download/device-tools-v1.0.0-beta.26/",
+      "source_commit": "e81a3210126d8f9231ebf2d2a444d8799aa56b2a",
+      "manifest_sha256": "bd0a6d8622c048fab709071b54c7e0e125e79196ac13f87e6978a0ceed35d99c"
     }
   }
 }

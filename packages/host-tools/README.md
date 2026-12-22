@@ -146,3 +146,18 @@ and CLI bundle indices use their existing release channels.
 Host Tools `1.0.0b21` pins Filesystem `1.0.0b4` and Device Tools `1.0.0b21`.
 The bundle advertises local file and managed browser download attachments and
 can report a macOS file permission denial to the currently authorized client.
+
+### Browser observations
+
+Host Tools `1.0.0b22` includes Device Tools `1.0.0b26` and the
+`agent-in-chrome` 3.1.0 catalog. When the connected target offers
+`observe: "compact"`, a `navigate`, `computer` or `form_input` call can
+return the resulting page controls and references in the same response.
+Omitting the option keeps the previous behavior. For a separate observation,
+use `read_page` with `filter: "compact"` on the same tab.
+
+Check whether the requested change took effect before repeating an action.
+If the page changes, read the current document to obtain fresh references.
+The host still applies the existing device consent and target permissions.
+Clients receive the new schema when they connect to the updated host and
+refresh their catalog.

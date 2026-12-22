@@ -42,7 +42,7 @@ def test_unsafe_locator_rejected_before_network(monkeypatch, tmp_path):
 
 def test_consumes_device_release_artifacts_inventory(monkeypatch, tmp_path):
     wheel = b'qualified-device-wheel'
-    filename = 'openagent_device_tools-1.0.0b21-py3-none-any.whl'
+    filename = 'openagent_device_tools-1.0.0b26-py3-none-any.whl'
     source = 'a' * 40
     manifest = json.dumps({
         'repository_commit': source,

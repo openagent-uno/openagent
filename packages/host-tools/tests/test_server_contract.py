@@ -38,6 +38,14 @@ async def test_manifest_lock_covers_all_builtins(tmp_path: Path):
         assert {"computer_list_displays", "computer_list_windows", "computer_capture_window"} <= {
             tool["name"] for tool in computer["tools"]
         }
+        browser = next(server for server in status["servers"] if server["name"] == "agent-in-chrome")
+        schemas = {tool["name"]: tool["input_schema"] for tool in browser["tools"]}
+        for action in ("navigate", "form_input", "computer"):
+            assert schemas[action]["properties"]["observe"]["const"] == "compact"
+            assert "observe" not in schemas[action].get("required", [])
+        assert {"all", "interactive", "compact"} <= set(
+            schemas["read_page"]["properties"]["filter"]["enum"]
+        )
         for value in lock["servers"].values():
             assert value["version"]
             assert re.fullmatch(r"[0-9a-f]{64}", value["sha256"])
