@@ -2132,7 +2132,11 @@ export function watchLateReplies() {
   const unanswered = (session: ChatSession) => {
     // A later turn can already have an answer. Match by run, never by text.
     const tail = session.messages.slice(-SESSION_MESSAGE_PAGE_SIZE);
-    const answered = new Set(tail.filter(m => m.role === 'assistant' && !m.streaming).map(m => m.providerRunId));
+    // Closing an observer also marks its last partial as non-streaming.
+    // Only the canonical reply or an explicit turn failure settles that run.
+    const failed = new Set(session.sharedSnapshot?.turns.filter(turn => turn.error).map(turn => turn.id));
+    const answered = new Set(tail.filter(m => m.role === 'assistant' && !m.streaming
+      && (!m.sharedTurnId || failed.has(m.sharedTurnId))).map(m => m.providerRunId));
     return tail.findLast(m => m.role === 'user' && m.providerRunId && !answered.has(m.providerRunId))?.providerRunId;
   };
   const update = () => {

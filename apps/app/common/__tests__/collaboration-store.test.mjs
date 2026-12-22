@@ -201,7 +201,10 @@ test('revocation clears pagination and rejects a page started under the old gran
   assert.deepEqual(texts(), []);
 });
 
-test('a late history update repairs an earlier closed turn behind a later failure', async t => {
+test('a late history update repairs an earlier closed turn behind a later failure', t => checkLateReply(t, false));
+test('a late history update replaces an interrupted partial answer', t => checkLateReply(t, true));
+
+async function checkLateReply(t, partial) {
   const { client, sockets, texts } = setup(t);
   useChat.setState({ sessionHistoryMode: 'v2', activeSessionId: 'chat' });
   const observer = watchLateReplies();
@@ -220,6 +223,7 @@ test('a late history update repairs an earlier closed turn behind a later failur
     id: 'turn-' + id, runId: run_id, providerRunId: run_id, active: false, startedAt: i ? 661 : 1,
     messages: [{ id, text, role: 'user', timestamp: i ? 661 : 1 }],
   }));
+  if (partial) turns[0].messages.push({ ...message('Working…'), timestamp: 2 });
   turns[1].error = 'Run failed.';
   turns[1].finishedAt = 662;
   turns[1].messages.push({ ...message('Error: Run failed.'), timestamp: 662 });
@@ -240,7 +244,7 @@ test('a late history update repairs an earlier closed turn behind a later failur
   updated('chat');
   t.mock.timers.tick(60_000);
   assert.equal(requests, 2, 'no more reads after the visible reply');
-});
+}
 
 test('lost notifications get bounded history reads, stopped on revocation', async t => {
   const { sockets } = setup(t);

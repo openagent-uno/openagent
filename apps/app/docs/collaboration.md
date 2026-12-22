@@ -55,8 +55,10 @@ both live and during replay. This changes presentation only.
 
 A run can finish after the live observer closes. For the selected conversation
 with v2 history, the app checks the latest page for unanswered inputs by run
-ID, even when a later turn has already answered. A session update triggers a
-fresh history read. If the gateway sends no update, the idle conversation gets
+ID, even when a later turn has already answered. A partial response from a
+closed observer remains visible while awaiting the canonical reply or an
+explicit failure. A session update triggers a fresh history read. If the
+gateway sends no update, the idle conversation gets
 up to six checks over twelve minutes. Checks stop when the reply appears, the
 user changes conversation, or access is withdrawn. Recovery never sends the
 prompt again. The server supplies the authoritative message content.
