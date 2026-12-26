@@ -447,8 +447,9 @@ class NativeRuntimeService:
                         # so progress or final attachments are not discarded.
                         terminal_seen = True
                         continue
-                    if self.owner_learning is not None:
-                        await self.owner_learning.observe(prepared.request, context, record)
+                    learning = getattr(self, "owner_learning", None)
+                    if learning is not None:
+                        await learning.observe(prepared.request, context, record)
                     if record.status != "success":
                         from openagent_server.public_run_errors import public_run_error
                         raise public_run_error(record)
