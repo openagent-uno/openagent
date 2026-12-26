@@ -1,7 +1,7 @@
 """Opt-in host binding for one qualified automatic skill on a dedicated agent."""
 
 
-def bind_automatic_skill(agent, skill, *, admit_session, matches):
+def bind_automatic_skill(agent, skill, *, admit_session, matches, on_use=None):
     """Call after server startup, before accepting requests. Returns a detach callback.
 
     The host owns the skill library, session grants and execution predicate.
@@ -25,7 +25,10 @@ def bind_automatic_skill(agent, skill, *, admit_session, matches):
             blocks = tuple(previous.prompt_blocks(context)) if previous is not None else ()
             if not attached():
                 return blocks
-            return blocks + tuple(automatic.prompt_blocks(context))
+            selected = tuple(automatic.prompt_blocks(context))
+            if selected and on_use is not None:
+                on_use(context, int(selected[0].revision))
+            return blocks + selected
 
     provider = CombinedProvider()
 
@@ -34,7 +37,13 @@ def bind_automatic_skill(agent, skill, *, admit_session, matches):
                 and getattr(agent, "host_prompt_provider", None) is provider and enabled())
 
     async def receive(*, parent_session_id, review_session_id, proposal, usage):
-        if not attached() or not parent_session_id or admit_session(parent_session_id) is not True:
+        if not attached() or not parent_session_id:
+            return None
+        import inspect
+        admitted = admit_session(parent_session_id)
+        if inspect.isawaitable(admitted):
+            admitted = await admitted
+        if not attached() or admitted is not True:
             return None
         # The selected catalog entry is a complete replacement. Replay it
         # against the current head even if the review began on an older one.

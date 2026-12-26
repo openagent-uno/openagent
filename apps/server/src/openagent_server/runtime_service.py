@@ -242,6 +242,7 @@ class NativeRuntimeService:
         self._lent_devices: dict[str, dict] = {}
         self._lent_sources: dict[str, str] = {}
         self.runtime = None
+        self.owner_learning = None
         self.prepared_runs: dict[str, PreparedRun] = {}
         self.dashboards = None
         self.code_executor = None
@@ -446,6 +447,8 @@ class NativeRuntimeService:
                         # so progress or final attachments are not discarded.
                         terminal_seen = True
                         continue
+                    if self.owner_learning is not None:
+                        await self.owner_learning.observe(prepared.request, context, record)
                     if record.status != "success":
                         from openagent_server.public_run_errors import public_run_error
                         raise public_run_error(record)
@@ -643,6 +646,14 @@ class NativeRuntimeService:
             install_local_privacy(self.official_connectors, self.runtime)
             self.official_connectors.privacy_processor.covered_surfaces = await qualify_local_coverage(
                 self.official_connectors, self.runtime, dashboards=self.dashboards)
+        if environment.get("OPENAGENT_OWNER_REPORT_LEARNING") == "1":
+            from openagent_server.owner_learning import configured_learning
+
+            if executor.request_scope is not None:
+                raise ValueError("Owner reports require a dedicated request scope")
+            self.owner_learning = configured_learning(
+                self.agent, self.directory, self.authorizer, environment)
+            executor.request_scope = self.owner_learning.request_scope
         await self.runtime.start()
         await self.official_connectors.attach_sources()
         mcp_service = self.runtime.service("mcp.service")
@@ -678,6 +689,9 @@ class NativeRuntimeService:
             if self.runtime is not None:
                 await self.runtime.close()
         finally:
+            if self.owner_learning is not None:
+                self.owner_learning.close()
+                self.owner_learning = None
             if getattr(self, "document_vault", None) is not None:
                 await self.document_vault.engine.dispose()
                 self.document_vault = None
