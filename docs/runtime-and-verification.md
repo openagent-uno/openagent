@@ -1,8 +1,31 @@
 # Standalone runtime integration and qualification
 
-## Server and CLI 1.1.10
+## Source checkout
 
-The server and CLI pin [Core 1.2.0 beta 16](https://github.com/openagent-uno/openagent-core/releases/tag/v1.2.0-beta.16)
+The identity directory reads users and memberships in a single SQLite snapshot
+per refresh. No cache invalidation is required when access changes.
+
+### Automatic skill qualification
+
+On a dedicated agent with skills and review enabled in `propose` mode, call
+`openagent_server.automatic_skill.bind_automatic_skill(agent, skill,
+admit_session=..., matches=...)` after startup and before accepting traffic.
+Use a Core `AutomaticSkill` with a dedicated scope and service actor. Grant
+activation only for that scope. Supply a trusted local catalog, a selector
+returning catalog keys and deterministic regression checks. The host must
+authenticate both the parent session at receipt and the current request
+when matching. Never derive grants or replay checks from a model reply.
+
+An approved catalog entry is selected automatically only when every check
+passes and at least one improves. Record actual uses and outcomes through
+`ReviewWorkflow.record_use` and `outcome` so corrections, reopened requests
+and failures retire that version. Disabling review or detaching the binding
+stops prompt selection and pending deliveries. Call the returned detach
+function on shutdown. No binding is installed by default.
+
+## Runtime dependencies
+
+The server and CLI pin [Core 1.2.0 beta 22](https://github.com/openagent-uno/openagent-core/releases/tag/v1.2.0-beta.22)
 and its modules. The product configuration package uses the matching full
 module set. The agent owns the dynamic MCP catalog across members.
 
