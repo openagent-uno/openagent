@@ -325,3 +325,28 @@ as `checkForUpdates` and `downloadUpdate`. Two complete runs pass in 1.9 and
 `app.asar` remain unchanged. The installed user application was inspected
 separately and remains valid, signed, notarized and unchanged. Platform-specific
 updater chains outside macOS ARM64 remain open.
+
+### Optional owner report formatting
+
+A dedicated native server can remember one fixed report format. This is
+disabled by default. Provision an empty owner-only directory outside the
+agent workspace, then set OPENAGENT_REPORT_DIRECTORY to its absolute path,
+OPENAGENT_REPORT_OWNER to the registered owner handle, OPENAGENT_REPORT_TENANT
+to the network ID and OPENAGENT_OWNER_REPORT_LEARNING to 1 in the trusted
+host environment. Enable skills and proposal review. This mode requires
+a dedicated executor without project task routing. Include the separate
+reports.sqlite database in the host backup and retention policy.
+
+Only private owner requests named “metrics report” or “report metriche”
+(optionally followed by a colon and details) qualify. The observer checks
+the current owner, active identity and session authorization at qualification.
+A completed answer with Period and Source lines (also Periodo and Fonte)
+selects a single host-authored instruction for subsequent reports. The check
+covers format only. It cannot verify the measurements or prove accuracy.
+Model proposals cannot supply the instruction. A failed or incomplete
+observed result using the instruction retires the version. An authenticated
+host result adapter can submit corrected or reopened outcomes through
+OwnerLearning.feedback for runs that used the version. The initial qualifying
+example is not a use. Disconnects before terminal observation may leave a
+result unassessed. The server exposes no feedback tool to the model.
+Remove the enable flag and restart to detach. Keep the directory private.
