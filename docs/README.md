@@ -87,7 +87,7 @@ public versioned capabilities to consumers; product-local patches are prohibited
 - [Skills in the app and agent tools](USAGE.md#skills).
 - Public guides: [site](site/index.md), [client capabilities](site/guide/client-capabilities.md), [channels](site/guide/channels.md), [MCP Apps](site/guide/mcp-apps.md).
 - Connectors: [operations](site/guide/connector-operations.md), [status and remaining gates](site/guide/connector-status.md), [privacy](site/privacy.md).
-- Distribution: [build/release](build-and-release.md), [runtime qualification](runtime-and-verification.md), [repository/updater transition](repository-transition.md).
+- Distribution: [build/release](build-and-release.md), [runtime qualification](runtime-and-verification.md), [automatic skills](runtime-and-verification.md#automatic-skill-qualification), [repository/updater transition](repository-transition.md).
 - Receipts and releases: `qualification/`, `releases/`, and the [previous release index](INDEX-HISTORY-2026-11-02.md).
 
 ## Maintenance

@@ -25,6 +25,24 @@ class DirectoryTests(unittest.IsolatedAsyncioTestCase):
         self.coordinator=CoordinatorService(store=self.store,coordinator_key=Ed25519PrivateKey.generate(),network_id='network',network_name='test')
         self.directory=NativeRuntimeDirectory(SimpleNamespace(),SimpleNamespace(memory_db=self.db))
 
+    async def test_directory_is_one_fresh_projection(self):
+        statements = []
+        await self.db._conn.set_trace_callback(statements.append)
+        try:
+            snapshot = await self.store.runtime_directory()
+        finally:
+            await self.db._conn.set_trace_callback(None)
+        self.assertEqual(len(statements), 1)
+        self.assertNotIn("pake_record", statements[0].lower())
+        self.assertEqual(snapshot["users"], ["alice", "bob"])
+        self.assertEqual(snapshot["agents"], [a.handle for a in await self.store.list_agents()])
+        self.assertEqual({d["device_id"] for d in snapshot["devices"]},
+                         {(b"a"*32).hex(), (b"b"*32).hex()})
+        await self.store.set_user_status("bob", "suspended")
+        updated = await self.store.runtime_directory()
+        self.assertEqual(updated["users"], ["alice"])
+        self.assertEqual([d["handle"] for d in updated["devices"]], ["alice"])
+
     async def asyncTearDown(self):
         await self.db.close()
         self.temp.cleanup()
