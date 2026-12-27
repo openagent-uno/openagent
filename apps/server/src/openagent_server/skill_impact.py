@@ -46,7 +46,10 @@ def measure(flow, record, evidence, report_ok=None, *, eligible=False):
             ):
                 steps, _, style = parsed
                 if lib.db.execute(
-                    "SELECT 1 FROM owner_skill_readings WHERE scope=? AND ref=? AND edition>0",
+                    """SELECT 1 FROM owner_skill_readings h JOIN review_uses u USING(scope,ref)
+                       JOIN review_versions v USING(scope,name,version)
+                       JOIN owner_skill_editions e USING(scope,name,version,edition)
+                       WHERE h.scope=? AND h.ref=? AND e.body!=v.body""",
                     (flow.scope, record.run_id),
                 ).fetchone():
                     prose_sample = True

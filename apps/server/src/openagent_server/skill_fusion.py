@@ -8,6 +8,7 @@ from collections import Counter
 
 from openagent_core.core.config import skills_settings
 
+from openagent_server import skill_prose
 from openagent_server import procedure_learning as proc
 from openagent_server import skill_reviewer
 
@@ -162,10 +163,7 @@ def member(flow, name):
     if (
         not head
         or proc.healthy(flow, name) != head
-        or lib.db.execute(
-            "SELECT 1 FROM owner_skill_editions WHERE scope=? AND name=? AND version=?",
-            (flow.scope, name, head[0]),
-        ).fetchone()
+        or skill_prose.custom(flow, name, head[0])
     ):
         return
     if lib.db.execute(

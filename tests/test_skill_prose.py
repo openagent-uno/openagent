@@ -210,3 +210,65 @@ def runtime_registry(monkeypatch):
         lambda: SimpleNamespace(settings=SimpleNamespace(environment={})),
         raising=False,
     )
+
+
+async def test_old_session_cannot_retire_revision(owner, provider):
+    await prepare(owner, provider)
+    b, a, d, c = owner
+    await turn(owner, "first", TASK, trace(*BASE))
+    other = (b, a, d, replace(c, session_id="other"))
+    provider.return_value.content = json.dumps({"body": "New procedure"})
+    await turn(other, "replace", EDIT)
+    await turn(owner, "stop", "Stop using this procedure", trace())
+    assert state(owner) == (1, 2, "New procedure")
+    from openagent_core.contracts import RunRecord
+    from unittest.mock import AsyncMock
+
+    rec = RunRecord("first", c.session_id, c.tenant_id, "success", "digest", "done")
+    assert not await b.feedback(
+        SimpleNamespace(get_run=AsyncMock(return_value=rec)),
+        c,
+        "first",
+        "stale",
+        "corrected",
+    )
+    assert state(owner) == (1, 2, "New procedure")
+
+
+async def test_channel_failure_cannot_retire_revision(owner, provider):
+    await prepare(owner, provider)
+    b, a, d, c = owner
+    channel = (b, a, d, replace(c, ingress_id="channel:external"))
+    await turn(channel, "failure", TASK, trace("!read"), "failed")
+    await turn(
+        channel,
+        "style",
+        "Always compare campaigns in bullets",
+        trace(),
+        output="- a\n- b",
+    )
+    assert state(owner) == (1, 1, TEXT)
+
+
+async def test_reset_restores_scoring(owner, provider):
+    await prepare(owner, provider)
+    f = owner[0].workflow
+    await turn(owner, "undo", "Restore skill " + NAME + " r0")
+    assert (await turn(owner, "again", TASK, trace(*BASE))) == [healthy(f, NAME)[1]]
+    assert f.library.db.execute(
+        "SELECT outcome FROM owner_skill_results WHERE ref='again'"
+    ).fetchone() == ("matched",)
+    from openagent_server.skill_fusion import member
+
+    assert member(f, NAME) == healthy(f, NAME)
+
+
+async def test_fallback_inspect_and_restore(owner, provider):
+    await prepare(owner, provider)
+    f = owner[0].workflow
+    seed(f, steps=["read", "compare"])
+    f.library.feedback(f.scope, f.actor, NAME, 2, "bad", "failed")
+    assert TEXT in str((await turn(owner, "prior", TASK))[0])
+    assert "r1" in str(await turn(owner, "inspect", "Show skill " + NAME))
+    await turn(owner, "undo", "Restore skill " + NAME + " r0")
+    assert state(owner) == (1, 2, healthy(f, NAME)[1])

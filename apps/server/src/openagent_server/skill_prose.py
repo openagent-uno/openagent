@@ -62,6 +62,29 @@ def edition(flow, name, version):
     ).fetchone()
 
 
+def number(flow, name, version):
+    if not version:
+        return 0
+    return (edition(flow, name, version) or (0,))[0]
+
+
+def custom(flow, name, version):
+    row = edition(flow, name, version)
+    return bool(
+        row and row[1] != flow.library.read(flow.scope, flow.actor, name, version)[1]
+    )
+
+
+def stale(flow, ref, usage):
+    if not usage or not usage[0].startswith("procedure-"):
+        return False
+    seen = flow.library.db.execute(
+        "SELECT edition FROM owner_skill_readings WHERE scope=? AND ref=?",
+        (flow.scope, ref),
+    ).fetchone()
+    return (seen[0] if seen else 0) != number(flow, *usage)
+
+
 def read(flow, name, version, ref, original):
     lib = flow.library
     with lib._write(flow.scope, flow.actor, "use"):
@@ -79,7 +102,7 @@ def read(flow, name, version, ref, original):
             != n
         ):
             return None
-        if not row:
+        if not row or row[1] == original:
             return original
         return (
             proc.PREFIX
@@ -90,8 +113,8 @@ def read(flow, name, version, ref, original):
 
 def snapshot(flow, name):
     lib = flow.library
-    head = lib.read(flow.scope, flow.actor, name)
-    if not head or proc.healthy(flow, name) != head:
+    head = proc.healthy(flow, name)
+    if not head:
         return
     n, body = edition(flow, name, head[0]) or (0, head[1])
     return head[0], n, body
@@ -167,6 +190,7 @@ async def edit(
 ):
     f = host.workflow
     sid = ctx.session_id
+    expected_head = f.library._head(f.scope, name)
 
     async def current():
         if host.closed or not await host.allowed(ctx):
@@ -179,6 +203,7 @@ async def edit(
             and config.review_mode == "propose"
             and host.recent.get(sid) is marker
             and not (getattr(ctx, "ingress_id", None) or "").startswith("channel:")
+            and f.library._head(f.scope, name) == expected_head
             and snapshot(f, name) == base
         )
 

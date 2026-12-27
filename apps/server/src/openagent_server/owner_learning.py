@@ -61,6 +61,7 @@ class Turn:
     needs_review: bool = False
     previous: str | None = None
     receipt: str | None = None
+    edition: int = 0
 
 
 def report_request(request):
@@ -190,7 +191,7 @@ class OwnerLearning:
             if turn.correction or turn.needs_review:
                 return ()
             row = procedures.healthy(self.workflow, turn.name)
-            if not row:
+            if not row or not self.unchanged(turn):
                 return ()
             body = skill_fusion.resolve(self.workflow, turn.name, row)
             self.workflow.record_use(turn.name, row[0], turn.run)
@@ -262,7 +263,7 @@ class OwnerLearning:
         self.pending.pop(turn.run, None)
         if (
             turn.healthy_version
-            and skill_prose.edition(flow, turn.name, turn.healthy_version)
+            and skill_prose.custom(flow, turn.name, turn.healthy_version)
             and not turn.style
         ):
             return
@@ -295,10 +296,16 @@ class OwnerLearning:
 
     def unchanged(self, turn):
         used = self.workflow._usage(turn.run)
-        return self.versions(turn.name) == (
-            turn.base_version,
-            turn.healthy_version,
-        ) and (not used or used == (turn.name, turn.healthy_version))
+        return (
+            turn.edition
+            == skill_prose.number(self.workflow, turn.name, turn.healthy_version)
+            and self.versions(turn.name)
+            == (
+                turn.base_version,
+                turn.healthy_version,
+            )
+            and (not used or used == (turn.name, turn.healthy_version))
+        )
 
     def remember(self, turn):
         if self.recent.get(turn.context.session_id) is not turn:
@@ -327,6 +334,7 @@ class OwnerLearning:
                 turn.complete = False
                 return
         turn.last_version, turn.healthy_version = head, healthy
+        turn.edition = skill_prose.number(self.workflow, turn.name, healthy)
         if not turn.complete:
             turn.correct_until = time.monotonic() + 600
         turn.complete = True
@@ -412,7 +420,7 @@ class OwnerLearning:
             or config.review_mode != "propose"
             or self.recent.get(turn.context.session_id) is not turn
             or time.monotonic() > turn.expires
-            or self.versions(turn.name) != (turn.base_version, turn.healthy_version)
+            or not self.unchanged(turn)
             or not rule.confirmed(record.output, evidence)
         ):
             return
@@ -468,7 +476,7 @@ class OwnerLearning:
         )
         used = self.workflow._usage(record.run_id)
         if used:
-            if used[0] != turn.name:
+            if used[0] != turn.name or not self.unchanged(turn):
                 return
             if evidence.failed and record.status != "cancelled":
                 self.workflow.outcome(turn.run, "result:" + turn.run, "failed")
@@ -545,7 +553,7 @@ class OwnerLearning:
                         and self.workflow._usage(record.run_id)
                         == (tracked.name, tracked.healthy_version)
                     ):
-                        if not skill_prose.edition(
+                        if not skill_prose.custom(
                             self.workflow, tracked.name, tracked.healthy_version
                         ):
                             skill_fusion.launch(self, tracked, request)
@@ -607,11 +615,17 @@ class OwnerLearning:
             ),
         ).fetchone()
         if learned:
+            if self.learn_procedures and skill_prose.number(flow, *learned):
+                return False
             return lib.feedback(
                 flow.scope, flow.actor, *learned, "feedback:" + event_id, outcome
             )
         if waiting and not flow._usage(run_id):
             return True
+        if self.learn_procedures and skill_prose.stale(
+            flow, run_id, flow._usage(run_id)
+        ):
+            return False
         changed = flow.outcome(run_id, "feedback:" + event_id, outcome)
         if changed and self.learn_procedures and outcome in ("corrected", "reopened"):
             skill_impact.corrected(flow, run_id)
@@ -728,6 +742,10 @@ class OwnerLearning:
                         and prior.correct_until > now
                         and prior.run != request.run_id
                         and prior.context.scopes == context.scopes
+                        and prior.edition
+                        == skill_prose.number(
+                            self.workflow, prior.name, prior.healthy_version
+                        )
                         and self.versions(prior.name)
                         == (prior.last_version, prior.healthy_version)
                     ):
@@ -737,6 +755,10 @@ class OwnerLearning:
                     if not channel and not rule and not review:
                         skill_care.maintain(self.workflow, name)
                     head, healthy = self.versions(name)
+                    edition = skill_prose.number(self.workflow, name, healthy)
+                    if channel and edition:
+                        name = None
+                if enabled and name and self.recent.get(sid) is marker:
                     turn = Turn(
                         context,
                         request.run_id,
@@ -746,6 +768,7 @@ class OwnerLearning:
                         previous=prior.run if rule or review else None,
                         base_version=head,
                         healthy_version=healthy,
+                        edition=edition,
                         correction=rule,
                     )
                     if len(self.pending) >= 128:
