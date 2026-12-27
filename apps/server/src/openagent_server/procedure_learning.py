@@ -312,6 +312,9 @@ def healthy(flow, name):
           AND o.name=v.name AND o.version>=v.version AND o.event LIKE 'withdraw:%')
         AND NOT EXISTS (SELECT 1 FROM review_outcomes o WHERE o.scope=v.scope
           AND o.name=v.name AND o.version=v.version AND o.outcome IN ('corrected','reopened','failed'))
+        AND NOT EXISTS (SELECT 1 FROM review_versions newer WHERE newer.scope=v.scope
+          AND newer.name=v.name AND newer.version>v.version AND newer.body=v.body
+          AND newer.actor=v.actor AND newer.restored IS NULL AND v.restored IS NULL)
         AND NOT EXISTS (SELECT 1 FROM owner_skill_maintenance m WHERE m.scope=v.scope
           AND m.name=v.name AND (m.version=v.version OR (m.reason='paused' AND m.version>v.version)))
         ORDER BY version DESC LIMIT 1

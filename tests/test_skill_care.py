@@ -180,3 +180,32 @@ async def test_channel_does_not_trigger(owner):
     assert not f.library.db.execute(
         "SELECT * FROM owner_skill_samples WHERE ref='channel'"
     ).fetchall()
+
+
+async def test_channel_cannot_reactivate_paused_preference(owner):
+    b, a, d, c = owner
+    f = b.workflow
+    version(f)
+    samples(f, "n" * 10)
+    care.maintain(f, NAME)
+    await turn(
+        (b, a, d, replace(c, ingress_id="channel:test")),
+        "external",
+        STYLE,
+        trace(),
+        output=TABLE,
+    )
+    assert not healthy(f, NAME)
+    assert f.library.read(f.scope, f.actor, NAME)[0] == 1
+
+
+def test_retired_before_first_consolidation(owner):
+    f = owner[0].workflow
+    version(f)
+    version(f, "brief")
+    version(f)
+    for i in [3, 2]:
+        f.library.feedback(f.scope, f.actor, NAME, i, str(i), "corrected")
+    assert healthy(f, NAME) is None
+    care.maintain(f, NAME)
+    assert healthy(f, NAME) is None

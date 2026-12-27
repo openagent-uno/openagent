@@ -244,6 +244,16 @@ class OwnerLearning:
         ):
             return
         self.pending.pop(turn.run, None)
+        # Forwarded content cannot lift an automatic pause.
+        if (
+            (getattr(turn.context, "ingress_id", None) or "").startswith("channel:")
+            and not turn.healthy_version
+            and flow.library.db.execute(
+                "SELECT 1 FROM owner_skill_maintenance WHERE scope=? AND name=? AND reason='paused'",
+                (flow.scope, turn.name),
+            ).fetchone()
+        ):
+            return
         await procedures.qualify(
             flow,
             turn.name,
