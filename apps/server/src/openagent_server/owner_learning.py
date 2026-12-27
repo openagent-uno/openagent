@@ -1,11 +1,17 @@
-"""Private owner report guidance. Only host-authored text can reach prompts."""
+"""Private owner guidance and version-bound procedure editing."""
 
 from contextlib import asynccontextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass
 import time
 import asyncio
-from openagent_server import skill_impact, skill_reviewer, skill_care, skill_fusion
+from openagent_server import (
+    skill_impact,
+    skill_reviewer,
+    skill_care,
+    skill_fusion,
+    skill_prose,
+)
 from openagent_server import owner_corrections
 import hashlib
 from openagent_server import procedure_learning as procedures
@@ -54,6 +60,8 @@ class Turn:
     correct_until: float = 0
     needs_review: bool = False
     previous: str | None = None
+    receipt: str | None = None
+    edition: int = 0
 
 
 def report_request(request):
@@ -176,15 +184,23 @@ class OwnerLearning:
             return ()
         turn = self.turn.get()
         try:
+            if turn.receipt is not None:
+                return (PromptBlock("host.skill_editor", "1", turn.receipt, "host"),)
             if turn.name == "impact":
                 return skill_impact.block(self.workflow)
             if turn.correction or turn.needs_review:
                 return ()
             row = procedures.healthy(self.workflow, turn.name)
-            if not row:
+            if not row or not self.unchanged(turn):
                 return ()
             body = skill_fusion.resolve(self.workflow, turn.name, row)
             self.workflow.record_use(turn.name, row[0], turn.run)
+            if not (getattr(ctx, "ingress_id", None) or "").startswith("channel:"):
+                body = skill_prose.read(
+                    self.workflow, turn.name, row[0], turn.run, body
+                )
+                if body is None:
+                    return ()
             return (PromptBlock("host.automatic_skill", str(row[0]), body, "host"),)
         except Exception as error:
             logging.getLogger(__name__).warning(
@@ -245,6 +261,12 @@ class OwnerLearning:
         ):
             return
         self.pending.pop(turn.run, None)
+        if (
+            turn.healthy_version
+            and skill_prose.custom(flow, turn.name, turn.healthy_version)
+            and not turn.style
+        ):
+            return
         # Forwarded content cannot lift an automatic pause.
         if (
             (getattr(turn.context, "ingress_id", None) or "").startswith("channel:")
@@ -274,10 +296,16 @@ class OwnerLearning:
 
     def unchanged(self, turn):
         used = self.workflow._usage(turn.run)
-        return self.versions(turn.name) == (
-            turn.base_version,
-            turn.healthy_version,
-        ) and (not used or used == (turn.name, turn.healthy_version))
+        return (
+            turn.edition
+            == skill_prose.number(self.workflow, turn.name, turn.healthy_version)
+            and self.versions(turn.name)
+            == (
+                turn.base_version,
+                turn.healthy_version,
+            )
+            and (not used or used == (turn.name, turn.healthy_version))
+        )
 
     def remember(self, turn):
         if self.recent.get(turn.context.session_id) is not turn:
@@ -306,6 +334,7 @@ class OwnerLearning:
                 turn.complete = False
                 return
         turn.last_version, turn.healthy_version = head, healthy
+        turn.edition = skill_prose.number(self.workflow, turn.name, healthy)
         if not turn.complete:
             turn.correct_until = time.monotonic() + 600
         turn.complete = True
@@ -391,7 +420,7 @@ class OwnerLearning:
             or config.review_mode != "propose"
             or self.recent.get(turn.context.session_id) is not turn
             or time.monotonic() > turn.expires
-            or self.versions(turn.name) != (turn.base_version, turn.healthy_version)
+            or not self.unchanged(turn)
             or not rule.confirmed(record.output, evidence)
         ):
             return
@@ -447,7 +476,7 @@ class OwnerLearning:
         )
         used = self.workflow._usage(record.run_id)
         if used:
-            if used[0] != turn.name:
+            if used[0] != turn.name or not self.unchanged(turn):
                 return
             if evidence.failed and record.status != "cancelled":
                 self.workflow.outcome(turn.run, "result:" + turn.run, "failed")
@@ -524,7 +553,11 @@ class OwnerLearning:
                         and self.workflow._usage(record.run_id)
                         == (tracked.name, tracked.healthy_version)
                     ):
-                        skill_fusion.launch(self, tracked, request)
+                        if not skill_prose.custom(
+                            self.workflow, tracked.name, tracked.healthy_version
+                        ):
+                            skill_fusion.launch(self, tracked, request)
+                        skill_prose.launch(self, tracked, request)
                 return
             if not await self.allowed(context):
                 return
@@ -582,11 +615,17 @@ class OwnerLearning:
             ),
         ).fetchone()
         if learned:
+            if self.learn_procedures and skill_prose.number(flow, *learned):
+                return False
             return lib.feedback(
                 flow.scope, flow.actor, *learned, "feedback:" + event_id, outcome
             )
         if waiting and not flow._usage(run_id):
             return True
+        if self.learn_procedures and skill_prose.stale(
+            flow, run_id, flow._usage(run_id)
+        ):
+            return False
         changed = flow.outcome(run_id, "feedback:" + event_id, outcome)
         if changed and self.learn_procedures and outcome in ("corrected", "reopened"):
             skill_impact.corrected(flow, run_id)
@@ -653,8 +692,21 @@ class OwnerLearning:
             channel = (getattr(context, "ingress_id", None) or "").startswith(
                 "channel:"
             )
-            rule = owner_corrections.parse(request)
-            name = procedures.intent(request)
+            command = skill_prose.command(request) if enabled else None
+            if command and not channel and self.recent.get(sid) is marker:
+                try:
+                    receipt = await skill_prose.manage(
+                        self, context, marker, request, command
+                    )
+                except Exception as error:
+                    logging.getLogger(__name__).warning(
+                        "Skill editor unavailable (%s)", type(error).__name__
+                    )
+                    receipt = "Editor unavailable. Do not claim a new revision."
+                if self.recent.get(sid) is marker and await self.allowed(context):
+                    turn = Turn(context, request.run_id, name="editor", receipt=receipt)
+            rule = None if command else owner_corrections.parse(request)
+            name = None if command else procedures.intent(request)
             if (
                 enabled
                 and not channel
@@ -666,7 +718,8 @@ class OwnerLearning:
             ):
                 turn = Turn(context, request.run_id, name="impact")
             review = (
-                not rule
+                not command
+                and not rule
                 and not name
                 and not channel
                 and skill_reviewer.candidate(request)
@@ -689,6 +742,10 @@ class OwnerLearning:
                         and prior.correct_until > now
                         and prior.run != request.run_id
                         and prior.context.scopes == context.scopes
+                        and prior.edition
+                        == skill_prose.number(
+                            self.workflow, prior.name, prior.healthy_version
+                        )
                         and self.versions(prior.name)
                         == (prior.last_version, prior.healthy_version)
                     ):
@@ -698,6 +755,10 @@ class OwnerLearning:
                     if not channel and not rule and not review:
                         skill_care.maintain(self.workflow, name)
                     head, healthy = self.versions(name)
+                    edition = skill_prose.number(self.workflow, name, healthy)
+                    if channel and edition:
+                        name = None
+                if enabled and name and self.recent.get(sid) is marker:
                     turn = Turn(
                         context,
                         request.run_id,
@@ -707,6 +768,7 @@ class OwnerLearning:
                         previous=prior.run if rule or review else None,
                         base_version=head,
                         healthy_version=healthy,
+                        edition=edition,
                         correction=rule,
                     )
                     if len(self.pending) >= 128:

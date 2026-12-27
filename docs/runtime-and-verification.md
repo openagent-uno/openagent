@@ -485,3 +485,30 @@ branch, with exact reconstruction required. Version changes or retirement
 invalidate the link. Historical decisions remain visible via Skill effectiveness.
 No owner text, provider identifiers, tool arguments or model prose are stored
 in the route or pair tables. No scheduled task or permission changes.
+
+### Free-form private skill editing
+
+A private owner can ask for a complete Markdown replacement of an active
+learned procedure. Use its identifier from the effectiveness report.
+
+- `Mostra skill procedure-compare-campaigns` shows the current prompt.
+- `Riscrivi skill procedure-compare-campaigns Parti dalle eccezioni e aggiungi esempi`
+  requests a complete rewrite. An empty instruction asks for general improvement.
+- `Ripristina skill procedure-compare-campaigns r0` copies the original into a new revision.
+  Use r1, r2 etc. to restore another revision on the same base version.
+- English verbs are show, rewrite and restore.
+
+Private owner turns can trigger an asynchronous edit every third eligible use
+of an edition, with at least three eligible observations in 30 days. Active
+consolidation has priority. The configured model receives the prior skill,
+abstract observations and an explicit editing instruction if supplied.
+Inference uses the owner's existing model grant and usage accounting. A valid
+nonempty Markdown body up to 32,000 characters is automatically activated
+without manual approval. The editor cannot execute tools. The generated
+instructions can change the behavior of future turns within existing grants.
+They are guidance, never an authorization. The private library retains each
+edition against its exact task and version. Withdrawal or a new base version
+supersedes those editions. Explicit feedback and structural corrections still
+apply. Free-form responses count as unscored rather than being judged against
+the original fixed step order. Fixed report templates, external channels and
+scheduled jobs do not receive private Markdown.

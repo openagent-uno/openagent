@@ -2,6 +2,7 @@
 
 import logging
 import time
+from openagent_server import skill_prose
 from openagent_server import skill_fusion
 
 from openagent_server.procedure_learning import ACTIONS, TOPICS, healthy
@@ -37,6 +38,8 @@ def maintain(flow, name, now=None):
         if not current:
             return
         version, body = current
+        if skill_prose.custom(flow, name, version):
+            return
         if not lib.db.execute(
             """SELECT 1 FROM review_versions
            WHERE scope=? AND name=? AND version=? AND restored IS NULL AND actor=?""",
