@@ -1,4 +1,4 @@
-"""One private, stateless classification. Free text is never installed."""
+"""Stateless owner inference with model authorization and usage accounting."""
 
 import asyncio
 import json
@@ -143,9 +143,26 @@ async def classify(
 ):
     if not options or not model_id:
         return None
+    content = await infer(
+        agent,
+        ctx,
+        authorizer,
+        model_id,
+        pin,
+        text,
+        current,
+        instructions=instructions,
+        timeout=16,
+    )
+    return options.get(content.strip()) if isinstance(content, str) else None
+
+
+async def infer(
+    agent, ctx, authorizer, model_id, pin, text, current, *, instructions, timeout=40
+):
     dispatcher = agent.model
     db = agent.memory_db
-    async with asyncio.timeout(16):
+    async with asyncio.timeout(timeout):
         config = await db.materialise_providers_config()
         await dispatcher._require_run_model(model_id)
         if not await authorizer.authorize(
@@ -188,8 +205,4 @@ async def classify(
             )
         if dispatcher.budget_guard:
             dispatcher.budget_guard.schedule_refresh()
-    return (
-        options.get(response.content.strip())
-        if isinstance(response.content, str)
-        else None
-    )
+    return response.content

@@ -3,7 +3,7 @@
 import time
 import re
 from openagent_server.procedure_learning import decode, matches_format
-from openagent_server import skill_care, skill_fusion
+from openagent_server import skill_care, skill_fusion, skill_prose
 from openagent_core.prompts import PromptBlock
 
 
@@ -14,6 +14,7 @@ def install(db):
         FOREIGN KEY(scope,ref) REFERENCES review_uses(scope,ref))""")
 
     skill_care.install(db)
+    skill_prose.install(db)
 
 
 def measure(flow, record, evidence, report_ok=None, *, eligible=False):
@@ -23,6 +24,7 @@ def measure(flow, record, evidence, report_ok=None, *, eligible=False):
     lib = flow.library
     name, version = use
     status = "unscored"
+    prose_sample = False
     if record.status == "failed":
         status = "error"
     elif record.status == "success" and not getattr(record, "cancel_requested", False):
@@ -43,7 +45,13 @@ def measure(flow, record, evidence, report_ok=None, *, eligible=False):
                 re.I,
             ):
                 steps, _, style = parsed
-                if not steps or evidence.seen:
+                if lib.db.execute(
+                    "SELECT 1 FROM owner_skill_readings WHERE scope=? AND ref=? AND edition>0",
+                    (flow.scope, record.run_id),
+                ).fetchone():
+                    prose_sample = True
+                    style = None
+                elif not steps or evidence.seen:
                     ok = (not steps or steps == evidence.steps) and (
                         not style or matches_format(style, record.output)
                     )
@@ -57,7 +65,7 @@ def measure(flow, record, evidence, report_ok=None, *, eligible=False):
             inserted.rowcount
             and eligible
             and name in skill_care.NAMES
-            and status in ("matched", "missed")
+            and (prose_sample or status in ("matched", "missed"))
         ):
             lib.db.execute(
                 "INSERT INTO owner_skill_samples VALUES(?,?)",
@@ -109,7 +117,7 @@ def block(flow):
         lines.append("No measured uses yet.")
     if len(rows) > 50:
         lines.append("More groups omitted. Showing 50 most recent.")
-    actions = skill_care.history(flow)
+    actions = skill_prose.history(flow) + skill_care.history(flow)
     if actions:
         lines.extend(
             [

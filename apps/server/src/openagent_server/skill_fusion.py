@@ -159,7 +159,14 @@ def recipe(left, right):
 def member(flow, name):
     lib = flow.library
     head = lib.read(flow.scope, flow.actor, name)
-    if not head or proc.healthy(flow, name) != head:
+    if (
+        not head
+        or proc.healthy(flow, name) != head
+        or lib.db.execute(
+            "SELECT 1 FROM owner_skill_editions WHERE scope=? AND name=? AND version=?",
+            (flow.scope, name, head[0]),
+        ).fetchone()
+    ):
         return
     if lib.db.execute(
         """SELECT 1 FROM review_versions WHERE scope=? AND name=?

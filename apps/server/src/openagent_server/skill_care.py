@@ -37,6 +37,11 @@ def maintain(flow, name, now=None):
         if not current:
             return
         version, body = current
+        if lib.db.execute(
+            "SELECT 1 FROM owner_skill_editions WHERE scope=? AND name=? AND version=?",
+            (scope, name, version),
+        ).fetchone():
+            return
         if not lib.db.execute(
             """SELECT 1 FROM review_versions
            WHERE scope=? AND name=? AND version=? AND restored IS NULL AND actor=?""",
