@@ -312,6 +312,11 @@ def healthy(flow, name):
           AND o.name=v.name AND o.version>=v.version AND o.event LIKE 'withdraw:%')
         AND NOT EXISTS (SELECT 1 FROM review_outcomes o WHERE o.scope=v.scope
           AND o.name=v.name AND o.version=v.version AND o.outcome IN ('corrected','reopened','failed'))
+        AND NOT EXISTS (SELECT 1 FROM review_versions newer WHERE newer.scope=v.scope
+          AND newer.name=v.name AND newer.version>v.version AND newer.body=v.body
+          AND newer.actor=v.actor AND newer.restored IS NULL AND v.restored IS NULL)
+        AND NOT EXISTS (SELECT 1 FROM owner_skill_maintenance m WHERE m.scope=v.scope
+          AND m.name=v.name AND (m.version=v.version OR (m.reason='paused' AND m.version>v.version)))
         ORDER BY version DESC LIMIT 1
     """,
         (flow.scope, name),
@@ -331,6 +336,17 @@ async def qualify(
     ):
         return
     prior = healthy(flow, name)
+    # After a pause, only a new standing preference or explicit correction may restart learning.
+    if (
+        not prior
+        and not style
+        and not explicit
+        and flow.library.db.execute(
+            "SELECT 1 FROM owner_skill_maintenance WHERE scope=? AND name=? AND reason='paused'",
+            (flow.scope, name),
+        ).fetchone()
+    ):
+        return
     # A withdrawal also hides older versions. Do not silently relearn the
     # procedure from ordinary successful turns after an explicit opt-out.
     if (

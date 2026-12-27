@@ -440,3 +440,22 @@ Corrections can overlap matches. These observations measure structural adherence
 not factual correctness, time saved or improvement caused by the skill.
 Run tests/test_skill_impact.py for the local HTTP provider test and lifecycle
 and measurement regressions. Provider responses in these tests are scripted.
+
+### Private learned procedure maintenance
+
+With procedure learning enabled in propose mode, the next matching private owner
+request checks its topic before prompt selection. No scheduler, inference or
+external action is required. In the existing owner library, owner_skill_samples
+links new eligible uses to results. Older results, channel traffic, recognized
+temporary requests, corrected results, failures and unscored uses do not count.
+The latest ten scored uses of the same version in 30 days must span at least
+24 hours. Eight or more structural misses pause that version and prevent fallback
+to older instructions. A new standing preference or explicit correction can
+teach a new version. A match does not establish factual accuracy.
+
+Only exact previous copies of the active body within the same owner and task
+class are consolidated. Version records and all individual measurements stay
+intact. Restored versions and fixed report templates are outside automatic
+maintenance. The private “Efficacia skill” or “Skill effectiveness” query includes
+up to twenty recent maintenance events. Pauses are historical events, not proof
+that a later version is also paused.

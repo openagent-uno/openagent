@@ -5,7 +5,7 @@ from contextvars import ContextVar
 from dataclasses import dataclass
 import time
 import asyncio
-from openagent_server import skill_impact, skill_reviewer
+from openagent_server import skill_impact, skill_reviewer, skill_care
 from openagent_server import owner_corrections
 import hashlib
 from openagent_server import procedure_learning as procedures
@@ -244,6 +244,16 @@ class OwnerLearning:
         ):
             return
         self.pending.pop(turn.run, None)
+        # Forwarded content cannot lift an automatic pause.
+        if (
+            (getattr(turn.context, "ingress_id", None) or "").startswith("channel:")
+            and not turn.healthy_version
+            and flow.library.db.execute(
+                "SELECT 1 FROM owner_skill_maintenance WHERE scope=? AND name=? AND reason='paused'",
+                (flow.scope, turn.name),
+            ).fetchone()
+        ):
+            return
         await procedures.qualify(
             flow,
             turn.name,
@@ -477,8 +487,21 @@ class OwnerLearning:
                 and await self.allowed(context)
             ):
                 try:
+                    tracked = self.pending.get(record.run_id)
                     skill_impact.measure(
-                        self.workflow, record, evidence, complete_report(record.output)
+                        self.workflow,
+                        record,
+                        evidence,
+                        complete_report(record.output),
+                        eligible=bool(
+                            tracked
+                            and tracked.context == context
+                            and not (
+                                getattr(context, "ingress_id", None) or ""
+                            ).startswith("channel:")
+                            and tracked.name == procedures.intent(request)
+                            and not procedures.temporary(request.input)
+                        ),
                     )
                 except Exception as error:
                     logging.getLogger(__name__).warning(
@@ -653,6 +676,8 @@ class OwnerLearning:
                         name = prior.name
                         self.pending.pop(prior.run, None)
                 if enabled and name and self.recent.get(sid) is marker:
+                    if not channel and not rule and not review:
+                        skill_care.maintain(self.workflow, name)
                     head, healthy = self.versions(name)
                     turn = Turn(
                         context,

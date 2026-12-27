@@ -3,6 +3,7 @@
 import time
 import re
 from openagent_server.procedure_learning import decode, matches_format
+from openagent_server import skill_care
 from openagent_core.prompts import PromptBlock
 
 
@@ -12,8 +13,10 @@ def install(db):
         corrected INTEGER NOT NULL DEFAULT 0, PRIMARY KEY(scope,ref),
         FOREIGN KEY(scope,ref) REFERENCES review_uses(scope,ref))""")
 
+    skill_care.install(db)
 
-def measure(flow, record, evidence, report_ok=None):
+
+def measure(flow, record, evidence, report_ok=None, *, eligible=False):
     use = flow._usage(record.run_id)
     if not use:
         return
@@ -46,10 +49,20 @@ def measure(flow, record, evidence, report_ok=None):
                     )
                     status = "matched" if ok else "missed"
     with lib._write(flow.scope, flow.actor, "feedback"):
-        lib.db.execute(
+        inserted = lib.db.execute(
             "INSERT INTO owner_skill_results(scope,ref,outcome) VALUES(?,?,?) ON CONFLICT DO NOTHING",
             (flow.scope, record.run_id, status),
         )
+        if (
+            inserted.rowcount
+            and eligible
+            and name in skill_care.NAMES
+            and status in ("matched", "missed")
+        ):
+            lib.db.execute(
+                "INSERT INTO owner_skill_samples VALUES(?,?)",
+                (flow.scope, record.run_id),
+            )
 
 
 def corrected(flow, ref):
@@ -93,4 +106,12 @@ def block(flow):
         lines.append("No measured uses yet.")
     if len(rows) > 50:
         lines.append("More groups omitted. Showing 50 most recent.")
+    actions = skill_care.history(flow)
+    if actions:
+        lines.extend(
+            [
+                "Recent automatic maintenance history (versions retained, later versions may supersede pauses). A new standing preference can relearn a paused procedure.",
+                *actions,
+            ]
+        )
     return (PromptBlock("host.skill_impact", "1", "\n".join(lines), "host"),)
