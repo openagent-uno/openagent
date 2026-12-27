@@ -4,6 +4,8 @@ from contextlib import asynccontextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass
 import time
+import asyncio
+from openagent_server import skill_impact, skill_reviewer
 from openagent_server import owner_corrections
 import hashlib
 from openagent_server import procedure_learning as procedures
@@ -50,6 +52,8 @@ class Turn:
     last_version: int = 0
     healthy_version: int = 0
     correct_until: float = 0
+    needs_review: bool = False
+    previous: str | None = None
 
 
 def report_request(request):
@@ -99,6 +103,9 @@ class OwnerLearning:
             connection, lambda s, a, op: not self.closed and (s, a) == (scope, actor)
         )
         self.workflow = ReviewWorkflow(library, scope, actor)
+        self.reviews = set()
+        if self.learn_procedures:
+            skill_impact.install(connection)
         skill = AutomaticSkill(
             self.workflow,
             name="report",
@@ -169,7 +176,9 @@ class OwnerLearning:
             return ()
         turn = self.turn.get()
         try:
-            if turn.correction:
+            if turn.name == "impact":
+                return skill_impact.block(self.workflow)
+            if turn.correction or turn.needs_review:
                 return ()
             row = procedures.healthy(self.workflow, turn.name)
             if not row:
@@ -186,6 +195,7 @@ class OwnerLearning:
         turn = self.turn.get()
         if (
             turn.correction
+            or turn.needs_review
             or not review
             or not isinstance(proposal, str)
             or not proposal.strip()
@@ -288,6 +298,76 @@ class OwnerLearning:
             turn.correct_until = time.monotonic() + 600
         turn.complete = True
 
+    async def review(self, turn, record, evidence, text, model_id, pin, options):
+        try:
+            async with asyncio.timeout(25):
+
+                async def current():
+                    from openagent_core.core.config import skills_settings
+
+                    settings = skills_settings(self.agent.config)
+                    return (
+                        settings.enabled
+                        and settings.review_enabled
+                        and settings.review_mode == "propose"
+                        and await self.allowed(turn.context)
+                        and not self.closed
+                        and self.recent.get(turn.context.session_id) is turn
+                        and self.pending.get(turn.run) is turn
+                        and time.monotonic() < turn.expires
+                        and self.unchanged(turn)
+                    )
+
+                if not await current():
+                    return
+                rule = await skill_reviewer.classify(
+                    self.agent,
+                    turn.context,
+                    self.authorizer,
+                    model_id,
+                    pin,
+                    text,
+                    options,
+                    current,
+                )
+                if rule and await current():
+                    turn.correction = rule
+                    await self.correct(turn, record, evidence)
+        except Exception as error:
+            logging.getLogger(__name__).warning(
+                "Owner classifier unavailable (%s)", type(error).__name__
+            )
+        finally:
+            if self.pending.get(turn.run) is turn:
+                self.pending.pop(turn.run, None)
+
+    def launch_review(self, turn, record, evidence, request):
+        if self.reviews or turn.used or self.recent.get(request.session_id) is not turn:
+            return
+        turn.used = True
+        options = skill_reviewer.proposal(request.input, record.output, evidence)
+        model = getattr(self.agent, "model", None)
+        if not options or not model:
+            return
+        model_id = skill_reviewer.resolved_model(
+            model, request.session_id, request.model_ref
+        )
+        if not model_id:
+            return
+        task = asyncio.create_task(
+            self.review(
+                turn,
+                record,
+                evidence,
+                request.input,
+                model_id,
+                request.model_ref,
+                options,
+            )
+        )
+        self.reviews.add(task)
+        task.add_done_callback(self.reviews.discard)
+
     async def correct(self, turn, record, evidence):
         from openagent_core.core.config import skills_settings
 
@@ -314,6 +394,7 @@ class OwnerLearning:
                     "withdraw:" + hashlib.sha256(turn.run.encode()).hexdigest(),
                     "corrected",
                 )
+                skill_impact.corrected(flow, turn.previous)
             return
         # A style correction cannot silently replace the observed workflow.
         await procedures.qualify(
@@ -327,6 +408,8 @@ class OwnerLearning:
             explicit=True,
         )
         self.remember(turn)
+        if turn.complete and turn.last_version > turn.base_version:
+            skill_impact.corrected(flow, turn.previous)
 
     async def observe_procedure(self, request, context, record, evidence):
         turn = self.pending.get(record.run_id)
@@ -334,7 +417,9 @@ class OwnerLearning:
             not turn
             or turn.context != context
             or (
-                turn.correction != owner_corrections.parse(request)
+                not skill_reviewer.candidate(request)
+                if turn.needs_review
+                else turn.correction != owner_corrections.parse(request)
                 if turn.correction
                 else turn.name != procedures.intent(request)
             )
@@ -356,6 +441,9 @@ class OwnerLearning:
                 self.workflow.outcome(turn.run, "result:" + turn.run, "failed")
         if not passed or evidence.invalid or evidence.failed:
             self.pending.pop(turn.run, None)
+            return
+        if turn.needs_review:
+            self.launch_review(turn, record, evidence, request)
             return
         if turn.correction:
             self.pending.pop(turn.run, None)
@@ -383,6 +471,19 @@ class OwnerLearning:
         ):
             return
         try:
+            if (
+                self.learn_procedures
+                and not getattr(record, "parent_run_id", None)
+                and await self.allowed(context)
+            ):
+                try:
+                    skill_impact.measure(
+                        self.workflow, record, evidence, complete_report(record.output)
+                    )
+                except Exception as error:
+                    logging.getLogger(__name__).warning(
+                        "Skill measurement unavailable (%s)", type(error).__name__
+                    )
             if not report_request(request):
                 if self.learn_procedures and evidence is not None:
                     await self.observe_procedure(request, context, record, evidence)
@@ -444,7 +545,10 @@ class OwnerLearning:
             )
         if waiting and not flow._usage(run_id):
             return True
-        return flow.outcome(run_id, "feedback:" + event_id, outcome)
+        changed = flow.outcome(run_id, "feedback:" + event_id, outcome)
+        if changed and self.learn_procedures and outcome in ("corrected", "reopened"):
+            skill_impact.corrected(flow, run_id)
+        return changed
 
     def in_scope(self, ctx):
         turn = self.turn.get()
@@ -509,8 +613,24 @@ class OwnerLearning:
             )
             rule = owner_corrections.parse(request)
             name = procedures.intent(request)
+            if (
+                enabled
+                and not channel
+                and not request.attachments
+                and not request.steer_run_id
+                and request.input.strip().casefold()
+                in ("efficacia skill", "skill effectiveness", "efficacia delle skill")
+                and self.recent.get(sid) is marker
+            ):
+                turn = Turn(context, request.run_id, name="impact")
+            review = (
+                not rule
+                and not name
+                and not channel
+                and skill_reviewer.candidate(request)
+            )
             try:
-                if rule:
+                if rule or review:
                     name = None
                     if (
                         not channel
@@ -519,7 +639,8 @@ class OwnerLearning:
                             getattr(prior.context, "ingress_id", None) or ""
                         ).startswith("channel:")
                         and (
-                            not rule.semantic
+                            review
+                            or not rule.semantic
                             or procedures.matches_topic(request.input, prior.name)
                         )
                         and prior.complete
@@ -537,7 +658,9 @@ class OwnerLearning:
                         context,
                         request.run_id,
                         name=name,
-                        expires=now + 1800,
+                        expires=prior.correct_until if review else now + 1800,
+                        needs_review=review,
+                        previous=prior.run if rule or review else None,
                         base_version=head,
                         healthy_version=healthy,
                         correction=rule,
@@ -561,6 +684,8 @@ class OwnerLearning:
     def close(self):
         if not self.closed:
             self.closed = True
+            for task in self.reviews:
+                task.cancel()
             self.pending.clear()
             self.recent.clear()
             self.detach()

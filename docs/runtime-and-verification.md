@@ -415,3 +415,28 @@ lines with no prose outside them. Brief replies must be 3–55 words and
 up to 600 characters. These checks address form, not factual accuracy.
 Use tests/test_semantic_corrections.py alongside the owner and procedure
 tests. The same owner scope, ten-minute window and withdrawal rules apply.
+
+### Private language review and skill results
+
+The private procedure grant enables one optional classifier after a successful
+native owner follow-up that the local parser could not resolve. An explicit
+lasting preference, a recognized vocabulary, a recent same-session task and
+verifiable output or tool evidence are required. The stateless inference call
+uses the resolved model and budget gate. It receives the normalized correction
+only, without previous messages, answer, tools or results. The only accepted
+reply is a format and/or ordered operations independently supported by host
+evidence. The model cannot retire guidance, write prompt text or grant access.
+Timeout, conflicting evidence, another turn, revoked permission or a busy
+reviewer leave the correction unapplied. There is one background slot per
+agent, with no deferred queue. The provider may charge for that call.
+
+In a private native owner chat, ask **Efficacia skill** or **Skill effectiveness**.
+The host supplies aggregates for the last seven days, preceding seven days
+and older uses by skill and version. At most 50 recent groups are displayed.
+The private reports.sqlite library adds owner_skill_results keyed to review_uses.
+No prior uses are backfilled. Adherence means the fraction of scored uses with
+matching format and ordered steps. Errors and unscored uses are separate.
+Corrections can overlap matches. These observations measure structural adherence,
+not factual correctness, time saved or improvement caused by the skill.
+Run tests/test_skill_impact.py for the local HTTP provider test and lifecycle
+and measurement regressions. Provider responses in these tests are scripted.
