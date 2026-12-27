@@ -536,3 +536,29 @@ messages enter the cache. Only children of the corresponding scheduled
 operation can receive a hint. Changed definitions and grants do not match.
 No replay, retry or change to access rights is performed. The private
 `Efficacia skill` report lists aggregate scheduled patterns separately.
+
+### Member conversations and scheduled capacity
+
+With procedure learning enabled, authenticated non-owner members can learn
+from successful, observed native turns addressed only to themselves. The
+binding rechecks access, context and request fingerprint at completion.
+The private SQLite library stores hashes, a classified intent, fixed step
+and format labels and a timestamp. It does not store messages or tool data.
+Two matching recorded sequences on an intent within 30 days provide optional
+guidance for that member. An explicit standing format preference requires
+a matching response. The 30-day window governs retrieval, not deletion.
+Team runner rows, customer channels, shared audiences, delegated runs and
+historical transcripts are excluded. This path does not edit owner skills.
+
+On a host with this binding, operators can set
+`OPENAGENT_SCHEDULED_RESERVES=provider:primary=other:standby` (comma-separated
+pairs). A scheduled child with the same active grant and pin can use the
+reserve when the last qualifying primary outcome within 24 hours was account
+unavailability. A successful primary clears the signal. Reserve events never
+extend it. This selects once before inference, without retrying any operation
+or rewriting task definitions. Manual requests, dry runs and strict-local
+execution are excluded. Both models must pass authorization and budget checks.
+The private effectiveness report separates scheduler budget skips from other
+successes when `OPENAGENT_TASK_SKIP_MARKER` names the host's structured
+skip marker. The summary covers scheduled occurrences over 24 hours, excluding
+retries. Scheduler status alone cannot confirm a customer outcome.
