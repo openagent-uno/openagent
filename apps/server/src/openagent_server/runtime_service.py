@@ -349,6 +349,8 @@ class NativeRuntimeService:
         completed_frame = False
         terminal_seen = False
         poll_delay = _RUN_OBSERVER_MIN_POLL_SECONDS
+        from openagent_server.procedure_learning import Evidence
+        evidence = Evidence()
         tool_statuses = {}
         provider_calls = {}
         child_links = {}
@@ -378,6 +380,11 @@ class NativeRuntimeService:
                 page = await self.runtime.events_page(identifier, cursor, context, limit=128)
                 cursor = page.cursor
                 for event in page.events:
+                    if event.kind == "tool.completed":
+                        if getattr(event, "run_id", None) == identifier:
+                            evidence.add(event.payload)
+                        else:
+                            evidence.invalid = True
                     if event.kind == "run.stream":
                         payload = dict(event.payload)
                         if payload.get("kind") == "done" and child_observers:
@@ -449,7 +456,7 @@ class NativeRuntimeService:
                         continue
                     learning = getattr(self, "owner_learning", None)
                     if learning is not None:
-                        await learning.observe(prepared.request, context, record)
+                        await learning.observe(prepared.request, context, record, evidence)
                     if record.status != "success":
                         from openagent_server.public_run_errors import public_run_error
                         raise public_run_error(record)

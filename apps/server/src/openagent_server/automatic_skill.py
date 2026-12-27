@@ -1,7 +1,7 @@
 """Opt-in host binding for one qualified automatic skill on a dedicated agent."""
 
 
-def bind_automatic_skill(agent, skill, *, admit_session, matches, on_use=None):
+def bind_automatic_skill(agent, skill, *, admit_session, matches, on_use=None, additional=None):
     """Call after server startup, before accepting requests. Returns a detach callback.
 
     The host owns the skill library, session grants and execution predicate.
@@ -28,6 +28,8 @@ def bind_automatic_skill(agent, skill, *, admit_session, matches, on_use=None):
             selected = tuple(automatic.prompt_blocks(context))
             if selected and on_use is not None:
                 on_use(context, int(selected[0].revision))
+            if additional and not selected:
+                return blocks + additional.blocks(context)
             return blocks + selected
 
     provider = CombinedProvider()
@@ -39,6 +41,8 @@ def bind_automatic_skill(agent, skill, *, admit_session, matches, on_use=None):
     async def receive(*, parent_session_id, review_session_id, proposal, usage):
         if not attached() or not parent_session_id:
             return None
+        if additional and additional.procedure_turn():
+            return await additional.nominate(parent_session_id, review_session_id, proposal)
         import inspect
         admitted = admit_session(parent_session_id)
         if inspect.isawaitable(admitted):

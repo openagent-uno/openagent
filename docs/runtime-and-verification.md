@@ -352,3 +352,26 @@ OwnerLearning.feedback for runs that used the version. The initial qualifying
 example is not a use. Disconnects before terminal observation may leave a
 result unassessed. The server exposes no feedback tool to the model.
 Remove the enable flag and restart to detach. Keep the directory private.
+
+### Private procedure learning
+
+On a dedicated host with the private report grant, enable
+`OPENAGENT_PROCEDURE_LEARNING=1` and proposal-only skill review. Omit
+the flag to stop both procedure learning and reuse. No schema migration.
+Only unrestricted private native owner requests are eligible. Ambiguous
+or unsupported combinations of action and topic in English or Italian
+are skipped. A procedure is scoped to the tenant, owner, agent and task
+class. The existing report slot is separate.
+
+A successful turn can teach three distinct recognized operations, a
+recovered lookup, or a confirmed explicit standing format preference.
+Two operations need corroboration by the background reviewer within
+30 minutes and within the last 128 pending turns. Only host vocabulary
+can become guidance. Names classify operations, they do not prove tool
+semantics. No recorded arguments, free-form instructions or executable
+actions are installed. Replay checks structure, order and format, not
+the factual accuracy of an answer. Instructions remain optional and
+do not expand permissions. A failed operation can retire guidance.
+The trusted host feedback API can retire a learned version or a version
+used in a later run. Ordinary chat corrections are not feedback events.
+Verify with pytest tests/test_procedure_learning.py tests/test_owner_learning.py.

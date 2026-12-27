@@ -2,7 +2,11 @@
 from contextlib import asynccontextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass
+import time
 import hashlib
+from openagent_server import procedure_learning as procedures
+from openagent_core.prompts import PromptBlock
+from openagent_core.tool_scope import current_tool_allowlist
 import json
 import os
 import re
@@ -31,6 +35,12 @@ class Turn:
     run: str
     used: bool = False
     active: bool = True
+    name: str = "report"
+    evidence: object = None
+    style: str | None = None
+    nomination: object = None
+    expires: float = 0
+    base_version: int = 0
 
 
 def report_request(request):
@@ -47,12 +57,14 @@ def select(proposal):
 
 
 class OwnerLearning:
-    def __init__(self, agent, directory, authorizer, tenant, owner, connection):
+    def __init__(self, agent, directory, authorizer, tenant, owner, connection, *, learn_procedures=False):
         self.agent, self.directory = agent, directory
         self.authorizer = authorizer
         self.tenant, self.owner = tenant, owner
         self.turn = ContextVar("owner_report_turn", default=None)
         self.closed = False
+        self.learn_procedures = learn_procedures
+        self.pending = {}
         self.completed_review = ContextVar("completed_report", default=None)
         scope = hashlib.sha256(json.dumps([tenant, owner, agent.name]).encode()).hexdigest()
         actor = "owner-report-review"
@@ -62,7 +74,7 @@ class OwnerLearning:
                                checks=[lambda s: s == REPORT, lambda s: "Source:" in s,
                                        lambda s: "Period:" in s, lambda s: "Never infer" in s])
         self.detach = bind_automatic_skill(agent, skill, admit_session=self.admit,
-                                           matches=self.matches, on_use=self.used)
+                                           matches=self.matches, on_use=self.used, additional=self)
 
     async def allowed(self, ctx):
         p = ctx.author
@@ -70,7 +82,7 @@ class OwnerLearning:
                 or (p.tenant_id, p.subject_id) != (self.tenant, self.owner)
                 or ctx.agent_id != self.agent.name or ctx.authority != p or ctx.initiator != p
                 or ctx.audience != (p,) or ctx.parent_run_id or ctx.deferred or ctx.delegation_id
-                or ctx.capabilities):
+                or ctx.capabilities or getattr(ctx,"catalog_partition",None)):
             return False
         try:
             return (await self.directory.owner_handle() == self.owner
@@ -85,13 +97,92 @@ class OwnerLearning:
         ctx = self.completed_review.get()
         return bool(ctx and ctx.session_id == sid and await self.allowed(ctx))
 
-    async def observe(self, request, context, record):
-        """Learn only a fixed format from an authorized, successful report."""
-        if (self.closed or not report_request(request) or record.run_id != request.run_id
+    def procedure_turn(self):
+        turn = self.turn.get()
+        return turn is not None and turn.name != "report"
+
+    def blocks(self, ctx):
+        if not self.procedure_turn() or not self.in_scope(ctx) or current_tool_allowlist() is not None:
+            return ()
+        turn = self.turn.get()
+        try:
+            row = procedures.healthy(self.workflow, turn.name)
+            if not row:
+                return ()
+            self.workflow.record_use(turn.name, row[0], turn.run)
+            return (PromptBlock("host.automatic_skill", str(row[0]), row[1], "host"),)
+        except Exception as error:
+            logging.getLogger(__name__).warning("Procedure lookup unavailable (%s)", type(error).__name__)
+            return ()
+
+    async def nominate(self, session, review, proposal):
+        turn = self.turn.get()
+        if (not review or not isinstance(proposal, str) or not proposal.strip()
+                or turn.context.session_id != session or self.pending.get(turn.run) is not turn):
+            return
+        # The Core background fork can flag a useful procedure but cannot
+        # supply any of the instructions that will be installed.
+        turn.nomination = procedures.nomination(proposal)
+        await self.promote(turn)
+
+    async def promote(self, turn):
+        if not turn.evidence or not await self.allowed(turn.context):
+            return
+        if self.pending.get(turn.run) is not turn or time.monotonic() > turn.expires:
+            return
+        from openagent_core.core.config import skills_settings
+        config = skills_settings(self.agent.config)
+        if not config.enabled or not config.review_enabled or config.review_mode != "propose":
+            return
+        flow = self.workflow
+        used=flow._usage(turn.run)
+        if used and set(flow.library.outcomes(flow.scope,flow.actor,*used)) & {"corrected","reopened","failed"}:
+            self.pending.pop(turn.run,None)
+            return
+        head = flow.library.read(flow.scope, flow.actor, turn.name)
+        if (head[0] if head else 0) != turn.base_version:
+            return
+        nominated = bool(turn.nomination and set(turn.evidence.steps) <= turn.nomination)
+        if not (nominated or turn.style or turn.evidence.recovered or len(set(turn.evidence.steps)) >= 3):
+            return
+        self.pending.pop(turn.run, None)
+        await procedures.qualify(flow, turn.name, turn.evidence, turn.style, turn.run,
+                                 turn.context.session_id, nominated)
+
+    async def observe_procedure(self, request, context, record, evidence):
+        turn = self.pending.get(record.run_id)
+        if (not turn or turn.context != context or turn.name != procedures.intent(request)
+                or getattr(record, "parent_run_id", None) or not await self.allowed(context)):
+            return
+        passed = (record.status == "success" and not getattr(record, "cancel_requested", False)
+                  and isinstance(record.output, str) and bool(record.output.strip()))
+        used = self.workflow._usage(record.run_id)
+        if used:
+            if used[0] != turn.name:
+                return
+            if evidence.failed and record.status != "cancelled":
+                self.workflow.outcome(turn.run, "result:" + turn.run, "failed")
+        if not passed or evidence.invalid or evidence.failed:
+            self.pending.pop(turn.run, None)
+            return
+        turn.style = procedures.preference(request.input, record.output)
+        if not turn.style and not evidence.recovered and len(set(evidence.steps)) < 2:
+            self.pending.pop(turn.run,None)
+            return
+        turn.evidence = evidence
+        await self.promote(turn)
+
+    async def observe(self, request, context, record, evidence=None):
+        """Join terminal evidence with the private owner turn."""
+        if (self.closed or record.run_id != request.run_id
                 or record.session_id != context.session_id or request.session_id != context.session_id
                 or record.tenant_id != context.tenant_id):
             return
         try:
+            if not report_request(request):
+                if self.learn_procedures and evidence is not None:
+                    await self.observe_procedure(request, context, record, evidence)
+                return
             if not await self.allowed(context):
                 return
             passed = record.status == "success" and complete_report(record.output)
@@ -117,11 +208,28 @@ class OwnerLearning:
         if (record.session_id != context.session_id or record.tenant_id != self.tenant
                 or record.run_id != run_id or not record.terminal or not await self.allowed(context)):
             raise PermissionError("Result is outside the authorized session")
-        return self.workflow.outcome(run_id, "feedback:" + event_id, outcome)
+        waiting=self.pending.pop(run_id,None)
+        flow=self.workflow
+        lib=flow.library
+        lib._check(flow.scope,flow.actor,"feedback")
+        learned=lib.db.execute("""
+            SELECT v.name,v.version FROM review_versions v JOIN review_drafts d
+            ON v.scope=d.scope AND v.proposal=d.id WHERE v.scope=? AND d.source=?
+            AND v.name LIKE 'procedure-%'
+        """,(flow.scope,hashlib.sha256(run_id.encode()).hexdigest())).fetchone()
+        if learned:
+            return lib.feedback(flow.scope,flow.actor,*learned,"feedback:"+event_id,outcome)
+        if waiting and not flow._usage(run_id):
+            return True
+        return flow.outcome(run_id, "feedback:" + event_id, outcome)
+
+    def in_scope(self, ctx):
+        turn = self.turn.get()
+        return bool(turn and turn.active and turn.context == ctx and turn.run == current_run_id())
 
     def matches(self, ctx):
         turn = self.turn.get()
-        return bool(turn and turn.active and turn.context == ctx and turn.run == current_run_id())
+        return bool(turn and turn.name == "report" and turn.active and turn.context == ctx and turn.run == current_run_id())
 
     def used(self, ctx, version):
         turn = self.turn.get()
@@ -132,6 +240,20 @@ class OwnerLearning:
     @asynccontextmanager
     async def request_scope(self, request, context, runtime):
         turn = Turn(context, request.run_id) if report_request(request) and await self.allowed(context) else None
+        if (turn is None and current_tool_allowlist() is None and self.learn_procedures and request.session_id == context.session_id
+                and (name := procedures.intent(request)) and await self.allowed(context)):
+            now = time.monotonic()
+            self.pending = {k: v for k, v in self.pending.items() if v.expires > now}
+            if len(self.pending) >= 128:
+                self.pending.pop(next(iter(self.pending)))
+            try:
+                flow = self.workflow
+                head = flow.library.read(flow.scope, flow.actor, name)
+                turn = Turn(context, request.run_id, name=name, expires=now + 1800,
+                            base_version=head[0] if head else 0)
+                self.pending[turn.run] = turn
+            except sqlite3.Error as error:
+                logging.getLogger(__name__).warning("Procedure library unavailable (%s)", type(error).__name__)
         token = self.turn.set(turn)
         try:
             yield request
@@ -143,6 +265,7 @@ class OwnerLearning:
     def close(self):
         if not self.closed:
             self.closed = True
+            self.pending.clear()
             self.detach()
             self.workflow.library.db.close()
 
@@ -166,10 +289,10 @@ def configured_learning(agent, directory, authorizer, environment):
             raise ValueError("Unsafe report library")
     finally:
         os.close(fd)
-    conn = sqlite3.connect(path)
+    conn = sqlite3.connect(path, timeout=0.05)
     try:
         conn.execute("PRAGMA trusted_schema=OFF")
-        return OwnerLearning(agent, directory, authorizer, tenant, owner, conn)
+        return OwnerLearning(agent, directory, authorizer, tenant, owner, conn, learn_procedures=environment.get("OPENAGENT_PROCEDURE_LEARNING") == "1")
     except BaseException:
         conn.close()
         raise
