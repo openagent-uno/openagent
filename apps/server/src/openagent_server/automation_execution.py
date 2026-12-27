@@ -171,6 +171,8 @@ class NativeAutomationExecution:
             await task_learning.begin(
                 learning, identifier, context, canonical["id"], definition_digest(kind, canonical)
             )
+            if canonical.get("model") in learning.reserves:
+                learning.scheduled_parents[identifier] = (context, canonical["model"])
         try:
             await self.service.runtime.execute_operation(
                 request, context, _Operation(operation)
@@ -194,6 +196,7 @@ class NativeAutomationExecution:
         finally:
             if learning and scheduled:
                 learning.task_hints.pop(identifier, None)
+                learning.scheduled_parents.pop(identifier, None)
             if submitted and kind == "task":
                 from openagent_core.memory.schedule import is_one_shot_expression
 

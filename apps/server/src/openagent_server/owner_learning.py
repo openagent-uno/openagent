@@ -12,6 +12,8 @@ from openagent_server import (
     skill_fusion,
     skill_prose,
     task_learning,
+    member_learning,
+    scheduled_reserve,
 )
 from openagent_server import owner_corrections
 import hashlib
@@ -94,6 +96,8 @@ class OwnerLearning:
         connection,
         *,
         learn_procedures=False,
+        reserves=None,
+        skip_marker=None,
     ):
         self.agent, self.directory = agent, directory
         self.authorizer = authorizer
@@ -102,6 +106,10 @@ class OwnerLearning:
         self.closed = False
         self.learn_procedures = learn_procedures
         self.task_hints = {}
+        self.member_pending = {}
+        self.scheduled_parents = {}
+        self.reserves = reserves or {}
+        self.skip_marker = skip_marker
         self.refreshing = False
         self.pending = {}
         self.recent = {}
@@ -118,6 +126,7 @@ class OwnerLearning:
         if self.learn_procedures:
             skill_impact.install(connection)
             task_learning.install(connection)
+            member_learning.install(connection)
         skill = AutomaticSkill(
             self.workflow,
             name="report",
@@ -192,10 +201,15 @@ class OwnerLearning:
             return ()
         turn = self.turn.get()
         try:
+            if turn.name == "member":
+                return (PromptBlock("host.member_pattern", "1", turn.receipt, "host"),)
+            if turn.name == "impact":
+                blocks = skill_impact.block(self.workflow)
+                if turn.receipt:
+                    blocks += (PromptBlock("host.task_activity", "1", turn.receipt, "host"),)
+                return blocks
             if turn.receipt is not None:
                 return (PromptBlock("host.skill_editor", "1", turn.receipt, "host"),)
-            if turn.name == "impact":
-                return skill_impact.block(self.workflow)
             if turn.correction or turn.needs_review:
                 return ()
             row = procedures.healthy(self.workflow, turn.name)
@@ -510,7 +524,7 @@ class OwnerLearning:
         await self.promote(turn)
 
     async def observe(self, request, context, record, evidence=None):
-        """Join terminal evidence with the private owner turn."""
+        """Join terminal evidence only to the verified turn that requested it."""
         if (
             self.closed
             or record.run_id != request.run_id
@@ -518,6 +532,9 @@ class OwnerLearning:
             or request.session_id != context.session_id
             or record.tenant_id != context.tenant_id
         ):
+            return
+        if context.author.subject_id != self.owner:
+            await member_learning.observe(self, request, context, record, evidence)
             return
         try:
             if (
@@ -724,7 +741,9 @@ class OwnerLearning:
                 in ("efficacia skill", "skill effectiveness", "efficacia delle skill")
                 and self.recent.get(sid) is marker
             ):
-                turn = Turn(context, request.run_id, name="impact")
+                activity = await scheduled_reserve.report(self)
+                if self.recent.get(sid) is marker and await self.allowed(context):
+                    turn = Turn(context, request.run_id, name="impact", receipt=activity)
             review = (
                 not command
                 and not rule
@@ -787,9 +806,13 @@ class OwnerLearning:
                 logging.getLogger(__name__).warning(
                     "Procedure library unavailable (%s)", type(error).__name__
                 )
+        if turn is None and self.learn_procedures:
+            hint = await member_learning.prepare(self, request, context)
+            if hint:
+                turn = Turn(context, request.run_id, name="member", receipt=hint)
         token = self.turn.set(turn)
         try:
-            yield request
+            yield await scheduled_reserve.select(self, request, context, runtime) if self.reserves else request
         finally:
             if turn:
                 turn.active = False
@@ -800,6 +823,8 @@ class OwnerLearning:
             self.closed = True
             for task in self.reviews:
                 task.cancel()
+            self.member_pending.clear()
+            self.scheduled_parents.clear()
             self.pending.clear()
             self.recent.clear()
             self.detach()
@@ -854,6 +879,8 @@ def configured_learning(agent, directory, authorizer, environment):
             owner,
             conn,
             learn_procedures=environment.get("OPENAGENT_PROCEDURE_LEARNING") == "1",
+            reserves=scheduled_reserve.policy(environment),
+            skip_marker=environment.get("OPENAGENT_TASK_SKIP_MARKER"),
         )
     except BaseException:
         conn.close()
