@@ -5,7 +5,7 @@ from contextvars import ContextVar
 from dataclasses import dataclass
 import time
 import asyncio
-from openagent_server import skill_impact, skill_reviewer, skill_care
+from openagent_server import skill_impact, skill_reviewer, skill_care, skill_fusion
 from openagent_server import owner_corrections
 import hashlib
 from openagent_server import procedure_learning as procedures
@@ -183,8 +183,9 @@ class OwnerLearning:
             row = procedures.healthy(self.workflow, turn.name)
             if not row:
                 return ()
+            body = skill_fusion.resolve(self.workflow, turn.name, row)
             self.workflow.record_use(turn.name, row[0], turn.run)
-            return (PromptBlock("host.automatic_skill", str(row[0]), row[1], "host"),)
+            return (PromptBlock("host.automatic_skill", str(row[0]), body, "host"),)
         except Exception as error:
             logging.getLogger(__name__).warning(
                 "Procedure lookup unavailable (%s)", type(error).__name__
@@ -292,13 +293,14 @@ class OwnerLearning:
                 """
                 SELECT 1 FROM review_versions v JOIN review_drafts d
                 ON v.scope=d.scope AND v.proposal=d.id
-                WHERE v.scope=? AND v.name=? AND v.version=? AND d.source=?
+                WHERE v.scope=? AND v.name=? AND v.version=? AND d.source IN (?,?)
             """,
                 (
                     flow.scope,
                     turn.name,
                     head,
                     hashlib.sha256(turn.run.encode()).hexdigest(),
+                    "auto:" + hashlib.sha256(turn.run.encode()).hexdigest(),
                 ),
             ).fetchone():
                 turn.complete = False
@@ -509,7 +511,20 @@ class OwnerLearning:
                     )
             if not report_request(request):
                 if self.learn_procedures and evidence is not None:
+                    tracked = self.pending.get(record.run_id)
                     await self.observe_procedure(request, context, record, evidence)
+                    if (
+                        tracked
+                        and tracked.context == context
+                        and record.status == "success"
+                        and not getattr(record, "cancel_requested", False)
+                        and not evidence.invalid
+                        and not evidence.failed
+                        and not procedures.temporary(request.input)
+                        and self.workflow._usage(record.run_id)
+                        == (tracked.name, tracked.healthy_version)
+                    ):
+                        skill_fusion.launch(self, tracked, request)
                 return
             if not await self.allowed(context):
                 return
@@ -557,10 +572,14 @@ class OwnerLearning:
         learned = lib.db.execute(
             """
             SELECT v.name,v.version FROM review_versions v JOIN review_drafts d
-            ON v.scope=d.scope AND v.proposal=d.id WHERE v.scope=? AND d.source=?
+            ON v.scope=d.scope AND v.proposal=d.id WHERE v.scope=? AND d.source IN (?,?)
             AND v.name LIKE 'procedure-%'
         """,
-            (flow.scope, hashlib.sha256(run_id.encode()).hexdigest()),
+            (
+                flow.scope,
+                hashlib.sha256(run_id.encode()).hexdigest(),
+                "auto:" + hashlib.sha256(run_id.encode()).hexdigest(),
+            ),
         ).fetchone()
         if learned:
             return lib.feedback(
