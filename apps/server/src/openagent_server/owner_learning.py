@@ -11,6 +11,7 @@ from openagent_server import (
     skill_care,
     skill_fusion,
     skill_prose,
+    task_learning,
 )
 from openagent_server import owner_corrections
 import hashlib
@@ -100,6 +101,8 @@ class OwnerLearning:
         self.turn = ContextVar("owner_report_turn", default=None)
         self.closed = False
         self.learn_procedures = learn_procedures
+        self.task_hints = {}
+        self.refreshing = False
         self.pending = {}
         self.recent = {}
         self.completed_review = ContextVar("completed_report", default=None)
@@ -114,6 +117,7 @@ class OwnerLearning:
         self.reviews = set()
         if self.learn_procedures:
             skill_impact.install(connection)
+            task_learning.install(connection)
         skill = AutomaticSkill(
             self.workflow,
             name="report",
@@ -176,6 +180,10 @@ class OwnerLearning:
         return turn is not None and turn.name != "report"
 
     def blocks(self, ctx):
+        if self.learn_procedures and self.task_hints:
+            hint = task_learning.guidance(self, ctx)
+            if hint:
+                return (PromptBlock("host.task_observation", "1", hint, "host"),)
         if (
             not self.procedure_turn()
             or not self.in_scope(ctx)

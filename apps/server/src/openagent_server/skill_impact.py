@@ -49,7 +49,9 @@ def measure(flow, record, evidence, report_ok=None, *, eligible=False):
                     """SELECT 1 FROM owner_skill_readings h JOIN review_uses u USING(scope,ref)
                        JOIN review_versions v USING(scope,name,version)
                        JOIN owner_skill_editions e USING(scope,name,version,edition)
-                       WHERE h.scope=? AND h.ref=? AND e.body!=v.body""",
+                       WHERE h.scope=? AND h.ref=? AND (e.body!=v.body OR EXISTS (
+                        SELECT 1 FROM owner_skill_files a WHERE a.scope=e.scope AND a.name=e.name
+                        AND a.version=e.version AND a.edition=e.edition))""",
                     (flow.scope, record.run_id),
                 ).fetchone():
                     prose_sample = True
