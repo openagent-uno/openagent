@@ -459,3 +459,29 @@ intact. Restored versions and fixed report templates are outside automatic
 maintenance. The private “Efficacia skill” or “Skill effectiveness” query includes
 up to twenty recent maintenance events. Pauses are historical events, not proof
 that a later version is also paused.
+
+### Rewriting and semantic consolidation
+
+The private procedure library stores only canonical operation categories for
+eligible, unrecovered observations that match the requested presentation. The
+existing pause threshold still applies. After pausing, a newly tagged automatic
+route can be rewritten once if at least eight of those ten uses show the same
+route with one extra read, filter or verification. Replay preserves all earlier
+steps, order, recovery and presentation. A previously seen target, explicit
+preference, untagged historical version, restored version or rewrite is excluded.
+A failed replay leaves the pause in place. A later negative outcome disables
+the replacement without reviving the suspended version.
+
+The class-level consolidation criterion is adapted from [Hermes Agent's Curator](https://github.com/NousResearch/hermes-agent/blob/95e707d1a2d73f8624480957e192a7bdb4cb6e5b/agent/curator.py)
+under MIT (notice in skill_fusion.py). The host uses typed SQLite variants in
+place of filesystem edits. Two current procedures for the same action need
+three matched eligible uses each in 30 days and at least two common operations
+in consistent order covering two thirds of each route. An asynchronous,
+tool-free model call sees only canonical task classes and abstract operations.
+The model may accept or skip a pair. This uses the configured model grant and
+usage accounting. A positive decision stores one shared recipe with per-task
+insertions, presentation and recovery. Each prompt still selects only its own
+branch, with exact reconstruction required. Version changes or retirement
+invalidate the link. Historical decisions remain visible via Skill effectiveness.
+No owner text, provider identifiers, tool arguments or model prose are stored
+in the route or pair tables. No scheduled task or permission changes.

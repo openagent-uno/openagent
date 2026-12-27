@@ -1,6 +1,8 @@
 """Reversible maintenance of private learned procedures, with no background jobs."""
 
+import logging
 import time
+from openagent_server import skill_fusion
 
 from openagent_server.procedure_learning import ACTIONS, TOPICS, healthy
 
@@ -18,6 +20,8 @@ def install(db):
         successor INTEGER, misses INTEGER, created REAL NOT NULL,
         PRIMARY KEY(scope,name,version),
         FOREIGN KEY(scope,name,version) REFERENCES review_versions(scope,name,version))""")
+
+    skill_fusion.install(db)
 
 
 def maintain(flow, name, now=None):
@@ -49,9 +53,9 @@ def maintain(flow, name, now=None):
             (version, now, scope, name, version, body, actor),
         )
         rows = lib.db.execute(
-            """SELECT u.created,r.outcome FROM review_uses u
+            """SELECT u.created,r.outcome,t.route FROM review_uses u
           JOIN owner_skill_results r USING(scope,ref)
-          JOIN owner_skill_samples s USING(scope,ref)
+          JOIN owner_skill_samples s USING(scope,ref) LEFT JOIN owner_skill_routes t USING(scope,ref)
           WHERE u.scope=? AND u.name=? AND u.version=? AND u.created BETWEEN ? AND ?
           AND r.outcome IN ('matched','missed') AND r.corrected=0
           ORDER BY u.created DESC,u.ref DESC LIMIT 10""",
@@ -64,6 +68,15 @@ def maintain(flow, name, now=None):
                 VALUES(?,?,?,'paused',NULL,?,?)""",
                 (scope, name, version, misses, now),
             )
+        else:
+            return
+    # The pause is durable even if proposal replay or activation fails.
+    try:
+        skill_fusion.rewrite(flow, name, version, body, rows)
+    except Exception as error:  # noqa: BLE001 - the owner request must survive failed replay
+        logging.getLogger(__name__).warning(
+            "Procedure rewrite unavailable (%s)", type(error).__name__
+        )
 
 
 def history(flow):
@@ -74,7 +87,7 @@ def history(flow):
       FROM owner_skill_maintenance WHERE scope=? ORDER BY created DESC,version DESC LIMIT 20""",
         (flow.scope,),
     ).fetchall()
-    return [
+    return skill_fusion.history(flow) + [
         f"{name} v{v} "
         + (
             f"paused ({missed}/10 missed)"

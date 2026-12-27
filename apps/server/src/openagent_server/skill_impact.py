@@ -3,7 +3,7 @@
 import time
 import re
 from openagent_server.procedure_learning import decode, matches_format
-from openagent_server import skill_care
+from openagent_server import skill_care, skill_fusion
 from openagent_core.prompts import PromptBlock
 
 
@@ -62,6 +62,9 @@ def measure(flow, record, evidence, report_ok=None, *, eligible=False):
             lib.db.execute(
                 "INSERT INTO owner_skill_samples VALUES(?,?)",
                 (flow.scope, record.run_id),
+            )
+            skill_fusion.observe(
+                lib.db, flow.scope, record.run_id, evidence, style, record.output
             )
 
 

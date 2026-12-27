@@ -129,7 +129,18 @@ def proposal(text, output, evidence):
     return {style + "|none": Correction(style=style, semantic=True)} if style else {}
 
 
-async def classify(agent, ctx, authorizer, model_id, pin, text, options, current):
+async def classify(
+    agent,
+    ctx,
+    authorizer,
+    model_id,
+    pin,
+    text,
+    options,
+    current,
+    *,
+    instructions=PROMPT,
+):
     if not options or not model_id:
         return None
     dispatcher = agent.model
@@ -155,11 +166,14 @@ async def classify(agent, ctx, authorizer, model_id, pin, text, options, current
                 {
                     "role": "user",
                     "content": json.dumps(
-                        {"correction": text.casefold()}, ensure_ascii=False
+                        {"correction": text.casefold()}
+                        if isinstance(text, str)
+                        else text,
+                        ensure_ascii=False,
                     ),
                 },
             ),
-            instructions=PROMPT,
+            instructions=instructions,
         )
         response = await StatelessInference(provider).complete(request)
     incoming, outgoing = response.input_tokens, response.output_tokens

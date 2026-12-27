@@ -401,7 +401,8 @@ async def qualify(
         actor,
         name,
         body,
-        hashlib.sha256(run.encode()).hexdigest(),
+        ("" if explicit or style else "auto:")
+        + hashlib.sha256(run.encode()).hexdigest(),
         expected=head[0] if head else 0,
     )
     replay = flow.evaluate(key, checks)
