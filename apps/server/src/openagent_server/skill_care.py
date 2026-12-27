@@ -1,5 +1,6 @@
 """Reversible maintenance of private learned procedures, with no background jobs."""
 
+import logging
 import time
 from openagent_server import skill_fusion
 
@@ -70,7 +71,12 @@ def maintain(flow, name, now=None):
         else:
             return
     # The pause is durable even if proposal replay or activation fails.
-    skill_fusion.rewrite(flow, name, version, body, rows)
+    try:
+        skill_fusion.rewrite(flow, name, version, body, rows)
+    except Exception as error:  # noqa: BLE001 - the owner request must survive failed replay
+        logging.getLogger(__name__).warning(
+            "Procedure rewrite unavailable (%s)", type(error).__name__
+        )
 
 
 def history(flow):

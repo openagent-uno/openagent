@@ -117,14 +117,18 @@ def rewrite(flow, name, version, body, rows):
     key = lib.submit(
         scope, actor, name, candidate, "rewrite:" + str(version), expected=version
     )
-    replay = flow.evaluate(
-        key,
-        [
-            lambda x: proc.decode(x) is not None,
-            lambda x: proc.decode(x)[1:] == (recovery, style),
-            lambda x: proc.decode(x)[0] == steps,
-        ],
-    )
+    try:
+        replay = flow.evaluate(
+            key,
+            [
+                lambda x: proc.decode(x) is not None,
+                lambda x: proc.decode(x)[1:] == (recovery, style),
+                lambda x: proc.decode(x)[0] == steps,
+            ],
+        )
+    except Exception:
+        lib.decide(scope, actor, key, accept=False)
+        raise
     lib.decide(scope, actor, key, accept=bool(replay.improved and not replay.failed))
 
 
@@ -198,13 +202,15 @@ def proposal(flow, name):
     if not left:
         return
 
+    now = time.time()
+
     def qualified(n, v):
         return db.execute(
             """SELECT 1 FROM review_uses u JOIN owner_skill_samples s USING(scope,ref)
             JOIN owner_skill_results r USING(scope,ref)
             WHERE u.scope=? AND u.name=? AND u.version=? AND r.outcome='matched'
-              AND r.corrected=0 AND u.created>=? LIMIT 1 OFFSET 2""",
-            (scope, n, v, time.time() - 30 * 86400),
+              AND r.corrected=0 AND u.created BETWEEN ? AND ? LIMIT 1 OFFSET 2""",
+            (scope, n, v, now - 30 * 86400, now),
         ).fetchone()
 
     if not qualified(name, left[0]):
@@ -307,6 +313,7 @@ def launch(host, turn, request):
 
 
 def history(flow):
+    flow.library._check(flow.scope, flow.actor, "read")
     db = flow.library.db
     rows = db.execute(
         """SELECT name,version,created FROM review_versions v

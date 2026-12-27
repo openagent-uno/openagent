@@ -200,3 +200,30 @@ async def test_midflight(owner, provider, issue):
 )
 def test_unrelated_or_conflicting(right):
     assert not fusion.recipe(render(BASE, False, None), render(right, False, None))
+
+
+@pytest.mark.parametrize("shift", [-100, 100])
+def test_clock_skew(owner, shift):
+    f = owner[0].workflow
+    pair(f)
+    with f.library._write(f.scope, f.actor, "feedback"):
+        f.library.db.execute(
+            "UPDATE review_uses SET created=created+? WHERE name=?", (shift * 86400, B)
+        )
+    assert fusion.proposal(f, NAME) is None
+
+
+async def test_replay_failure_keeps_pause_and_does_not_break_owner_request(
+    owner, monkeypatch
+):
+    f = owner[0].workflow
+    seed(f)
+    evidence(f)
+
+    def broken(*args, **kwargs):
+        raise ValueError("unavailable")
+
+    monkeypatch.setattr(f, "evaluate", broken)
+    assert not await turn(owner, "check", TASK)
+    assert not healthy(f, NAME)
+    assert not f.library.pending(f.scope, f.actor)
