@@ -373,5 +373,25 @@ actions are installed. Replay checks structure, order and format, not
 the factual accuracy of an answer. Instructions remain optional and
 do not expand permissions. A failed operation can retire guidance.
 The trusted host feedback API can retire a learned version or a version
-used in a later run. Ordinary chat corrections are not feedback events.
+used in a later run. Supported follow-ups are described below.
 Verify with pytest tests/test_procedure_learning.py tests/test_owner_learning.py.
+
+### Corrections in private owner chat
+
+With private procedure learning enabled, a successful recognized task can
+receive one direct follow-up in the same native private session, within
+ten minutes. The link lives in memory, expires on restart or intervening
+requests and is bounded to 128 sessions. Corrections can themselves be
+corrected. The host checks owner, scopes, version and successful completion
+again. Channel messages cannot create or consume this link. Reply wrappers,
+quoted tasks and translation requests are excluded from task matching.
+
+Examples include "No, in tabella", "Too verbose" and "No, prima cerca poi
+leggi". Format changes require a matching output. Ordered steps require
+matching successful operations. This is a bounded Italian and English
+grammar. It cannot verify factual accuracy or infer arbitrary preferences.
+"Stop using this procedure" withdraws the version and suppresses older
+variants and implicit relearning until new explicit guidance. No new
+schema, raw correction text, extra model call, permission or tool is
+required by this adapter. Stored guidance remains scoped to the task
+class across the same owner's sessions.

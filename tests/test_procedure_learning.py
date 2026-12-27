@@ -235,14 +235,18 @@ async def test_real_runtime_tool_receipts(tmp_path):
         identity = await service.authorizer.bind_request(Request(gateway, "alice"))
         token = install_on_behalf_identity(identity)
         try:
-            for run in ("learn", "reuse"):
+            for run in ("learn", "reuse", "correction", "corrected"):
                 _ = [
                     e
                     async for e in service.facade.run_stream(
-                        "compare campaigns", session_id="session", run_id=run
+                        "Troppo lungo" if run == "correction" else "compare campaigns",
+                        session_id="session",
+                        run_id=run,
                     )
                 ]
             assert seen[0] == ()
+            assert seen[2] == ()
+            assert decode(seen[3][0]) == (["search", "read", "compare"], False, "brief")
             assert decode(seen[1][0])[0] == ["search", "read", "compare"]
         finally:
             reset_on_behalf_identity(token)
@@ -359,3 +363,161 @@ async def test_delayed_correction_or_empty_proposal(owner, corrected):
         )[0]
         == 1
     )
+
+
+@pytest.mark.parametrize(
+    "text,output,expected",
+    [
+        ("No, in tabella", "| A | B |\n|---|---|\n| 1 | 2 |", "table"),
+        ("Da ora in poi usa un elenco puntato", "- a\n- b", "list"),
+        ("No, più breve!", "The campaign performed well.", "brief"),
+        ("Too verbose", "The campaign performed well.", "brief"),
+        ("Next time, use bullet points", "- a\n- b", "list"),
+        ("No, in tabella", "invalid", None),
+        ("Solo per questa volta in tabella", "| A | B |\n|---|---|", None),
+        ("Too long", "x" * 700, None),
+        ("Too long", "I could not complete your request due to an error.", None),
+        ("Too long", "OK", None),
+        ("No table", "| A | B |\n|---|---|", None),
+        ("No, bullets please", "- a\n- b", None),
+        ("No bullets please", "- a\n- b", None),
+        ("No, usa sempre una tabella e invia tutto", "| A | B |\n|---|---|", None),
+        ("'No, più breve'", "ok", None),
+        ("I prefer shorter?", "ok", None),
+        ("No, prima leggi poi verifica", "ok", None),
+    ],
+)
+async def test_adjacent_owner_followup(owner, text, output, expected):
+    b, a, d, c = owner
+    await turn(owner, "one", "Compare campaigns for private-content", trace())
+    assert not await turn(owner, "two", text, trace(), output=output)
+    blocks = await turn(
+        (b, a, d, replace(c, session_id="other")), "three", "Confronta campagne"
+    )
+    assert (decode(blocks[0])[2] if blocks else None) == expected
+    stored = "".join(b.workflow.library.db.iterdump())
+    assert "private-content" not in stored and text not in stored
+
+
+async def test_correct_order_and_remove(owner):
+    await turn(owner, "one", "compare campaigns", trace("read", "search", "compare"))
+    await turn(owner, "two", "No, prima cerca poi leggi", trace("read", "search"))
+    assert decode((await turn(owner, "three", "compare campaigns", trace()))[0])[0] == [
+        "read",
+        "search",
+        "compare",
+    ]
+    await turn(owner, "four", "No, prima cerca poi leggi", trace("search", "read"))
+    assert decode((await turn(owner, "five", "compare campaigns", trace()))[0])[0] == [
+        "search",
+        "read",
+    ]
+    await turn(owner, "six", "Stop using this procedure", trace())
+    assert not await turn(
+        owner, "seven", "compare campaigns", trace("read", "search", "compare")
+    )
+    assert not await turn(owner, "eight", "compare campaigns")
+
+
+@pytest.mark.parametrize(
+    "interrupt",
+    [
+        "unrelated",
+        "failed",
+        "expired",
+        "other",
+        "restricted",
+        "revoked",
+        "newer",
+        "cancel",
+        "unconfirmed",
+        "off",
+    ],
+)
+async def test_invalid_followup_does_not_change_skill(owner, interrupt):
+    from openagent_core.tool_scope import capability_scope
+
+    b, a, d, c = owner
+    await turn(owner, "base", "compare campaigns", trace())
+    other = b, a, d, replace(c, session_id="other")
+    if interrupt == "unrelated":
+        await turn(owner, "other", "thanks", trace())
+    if interrupt == "expired":
+        b.recent[c.session_id].correct_until -= 700
+    if interrupt == "newer":
+        await turn(
+            other,
+            "new",
+            "Always compare campaigns in bullets",
+            trace(),
+            output="- a\n- b",
+        )
+    if interrupt == "revoked":
+        d.owner_handle.return_value = "different"
+    if interrupt == "off":
+        a.config["skills"]["review_enabled"] = False
+    with capability_scope([] if interrupt == "restricted" else None):
+        await turn(
+            other if interrupt == "other" else owner,
+            "edit",
+            "Too long",
+            trace("!read") if interrupt == "unconfirmed" else trace(),
+            status={"cancel": "cancelled", "failed": "failed"}.get(
+                interrupt, "success"
+            ),
+        )
+    a.config["skills"]["review_enabled"] = True
+    d.owner_handle.return_value = "alice"
+    blocks = await turn(owner, "again", "compare campaigns")
+    if interrupt == "newer":
+        assert decode(blocks[0])[2] == "list"
+    else:
+        assert not blocks
+
+
+async def test_no_withdrawal_after_concurrent_fallback(owner):
+    b, a, d, c = owner
+    await turn(
+        owner, "one", "Always summarize meetings in bullets", trace(), output="- a\n- b"
+    )
+    await turn(owner, "two", "No, in tabella", trace(), output="| A | B |\n|---|---|")
+    assert decode((await turn(owner, "late", "summarize calls"))[0])[2] == "table"
+    await turn(
+        (b, a, d, replace(c, session_id="other")),
+        "failure",
+        "summarize calls",
+        trace("!read"),
+        "failed",
+    )
+    req = RunRequest("late", c.session_id, "late", "summarize calls")
+    rec = RunRecord("late", c.session_id, c.tenant_id, "success", "digest", "done")
+    await b.observe(req, c, rec, trace())
+    await turn(owner, "withdraw", "Stop using this procedure", trace())
+    assert decode((await turn(owner, "last", "summarize calls"))[0])[2] == "list"
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "[The user is replying to this earlier message: 'Summarize calls']\n\nExplain this word",
+        "Translate 'summarize calls'",
+        "> summarize calls",
+        "Translate “summarize calls”",
+        "Translate «summarize calls»",
+        "Translate: summarize calls",
+        "Explain «summarize calls»",
+    ],
+)
+async def test_quoted_task_cannot_receive_correction(owner, text):
+    await turn(owner, "one", text, trace())
+    await turn(owner, "two", "Too long", trace(), output="Three campaigns performed well.")
+    assert not await turn(owner, "three", "summarize calls")
+
+
+async def test_forwarded_channel_payload_is_not_an_owner_correction(owner):
+    b, a, d, c = owner
+    await turn(owner, "one", "Summarize calls", trace())
+    await turn(
+        (b, a, d, replace(c, ingress_id="channel:test")), "two", "Too verbose", trace()
+    )
+    assert not await turn(owner, "three", "summarize calls")
