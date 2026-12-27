@@ -25,8 +25,10 @@ function on shutdown. No binding is installed by default.
 
 ## Runtime dependencies
 
-The server and CLI pin [Core 1.2.0 beta 22](https://github.com/openagent-uno/openagent-core/releases/tag/v1.2.0-beta.22)
-and its modules. The product configuration package uses the matching full
+The server and CLI pin [Core 1.2.0 beta 25](https://github.com/openagent-uno/openagent-core/releases/tag/v1.2.0-beta.25)
+and its modules. Recurring schedules become visible to an existing worker only
+after missed slots have been advanced. Pending retries remain queued.
+The product configuration package uses the matching full
 module set. The agent owns the dynamic MCP catalog across members.
 
 When one turn replaces another, Core stops tools delegated by the outgoing
