@@ -120,7 +120,7 @@ class NativeAutomationExecution:
 
     async def _execute(
         self, kind, definition, occurrence, operation, payload=None,
-        *, projection_run_id=None,
+        *, projection_run_id=None, scheduled=False,
     ):
         canonical = await self.service.automations.definition(kind, definition["id"])
         identifier = str(
@@ -164,6 +164,13 @@ class NativeAutomationExecution:
             deadline_seconds=timeout,
         )
         submitted = False
+        learning = getattr(self.service, "owner_learning", None)
+        if scheduled and kind == "task" and not parent and learning:
+            from openagent_server import task_learning
+
+            await task_learning.begin(
+                learning, identifier, context, canonical["id"], definition_digest(kind, canonical)
+            )
         try:
             await self.service.runtime.execute_operation(
                 request, context, _Operation(operation)
@@ -185,6 +192,8 @@ class NativeAutomationExecution:
                 raise RuntimeError(f"Automation run ended with status {record.status}")
             return record.output
         finally:
+            if learning and scheduled:
+                learning.task_hints.pop(identifier, None)
             if submitted and kind == "task":
                 from openagent_core.memory.schedule import is_one_shot_expression
 
@@ -259,7 +268,7 @@ class NativeAutomationExecution:
 
         return await self._execute(
             "task", task, occurrence, operation, payload,
-            projection_run_id=run_id,
+            projection_run_id=run_id, scheduled=trigger == "schedule" and not task.get("_manual_request_id"),
         )
 
     async def run_workflow(

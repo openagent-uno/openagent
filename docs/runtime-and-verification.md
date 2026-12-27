@@ -512,3 +512,27 @@ supersedes those editions. Explicit feedback and structural corrections still
 apply. Free-form responses count as unscored rather than being judged against
 the original fixed step order. Fixed report templates, external channels and
 scheduled jobs do not receive private Markdown.
+
+### Private skill packages and scheduled observations
+
+An edit can supply a complete `files` object mapping relative names in
+`references/`, `templates/` and `scripts/` to text. Omission retains existing
+resources, an empty object clears them for the new edition, and restore
+copies both body and files. Up to eight files are allowed, 8,000 characters
+each and 16,000 total. Storage is transactional in the same private library.
+References and templates accompany the selected procedure. Script source
+is for inspection only. No files are materialized or run by this feature.
+Use `Mostra skill procedure-compare-campaigns` for the index and append a
+path such as `templates/report.md` to inspect one item.
+
+With owner procedure learning enabled, startup and scheduled tasks refresh
+a separate cache of read phases from up to 1,000 successful scheduled runs
+in seven days (25,000 invocation rows) across the tenant’s active task delegations,
+including those with a different initiator from the owner. A phase or adjacent pair needs
+two distinct successes for the same task and active delegation. Failures
+and unknown tools break adjacency. The cache stores a scoped fingerprint,
+fixed labels and counts. No task text, tool arguments, results or customer
+messages enter the cache. Only children of the corresponding scheduled
+operation can receive a hint. Changed definitions and grants do not match.
+No replay, retry or change to access rights is performed. The private
+`Efficacia skill` report lists aggregate scheduled patterns separately.

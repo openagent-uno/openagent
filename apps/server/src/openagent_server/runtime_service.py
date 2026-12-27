@@ -662,6 +662,9 @@ class NativeRuntimeService:
             self.owner_learning = configured_learning(
                 self.agent, self.directory, self.authorizer, environment)
             executor.request_scope = self.owner_learning.request_scope
+            from openagent_server import task_learning
+
+            await task_learning.refresh(self.owner_learning)
         await self.runtime.start()
         await self.official_connectors.attach_sources()
         mcp_service = self.runtime.service("mcp.service")
