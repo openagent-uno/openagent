@@ -395,3 +395,23 @@ variants and implicit relearning until new explicit guidance. No new
 schema, raw correction text, extra model call, permission or tool is
 required by this adapter. Stored guidance remains scoped to the task
 class across the same owner's sessions.
+
+### Interpreting owner preferences
+
+The native private follow-up adapter also parses English and Italian
+phrases into local semantic roles. It resolves the preferred and rejected
+formats separately and normalizes prerequisites to execution order.
+For example, "I prefer a grid over paragraphs" selects table guidance.
+"From now on compare only after reading the sources" requires evidence
+of read followed by compare. No extra inference service, prompt text
+or embedding store is used. Only the existing host guidance is saved.
+Vocabulary and combinations are bounded. Unknown words, conflicting
+topics and unsupported actions cause the semantic interpretation to
+abstain. A bare wish such as "I want a summary" is not a lasting preference.
+
+Table evidence requires a Markdown header, separator and populated data
+with consistent column counts. Bullet evidence requires distinct bullet
+lines with no prose outside them. Brief replies must be 3–55 words and
+up to 600 characters. These checks address form, not factual accuracy.
+Use tests/test_semantic_corrections.py alongside the owner and procedure
+tests. The same owner scope, ten-minute window and withdrawal rules apply.

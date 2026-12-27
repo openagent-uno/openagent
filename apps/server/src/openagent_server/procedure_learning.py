@@ -165,6 +165,58 @@ def intent(request):
     return f"procedure-{action}-{topic}"
 
 
+def temporary(text):
+    return bool(
+        re.search(
+            r"\?|\b(?:this time|this once|this reply|this response|for now|today|temporarily|just once|one off|questa volta|stavolta|per ora|oggi|per una volta|solo qui|temporaneamente|questa risposta)\b",
+            text,
+            re.I,
+        )
+    )
+
+
+def matches_topic(text, name):
+    words = set(re.findall(r"[^\W\d_]+", text.casefold()))
+    topics = {
+        topic for topic, terms in TOPICS.items() if words.intersection(terms.split())
+    }
+    return not topics or topics == {name.rsplit("-", 1)[-1]}
+
+
+def matches_format(style, output):
+    if (
+        not output
+        or len(output) > 20000
+        or re.search(
+            r"\b(?:error|failed|unable|cannot|can't|could not|couldn't|sorry|errore|impossibile|non posso|non riesco|mi dispiace)\b",
+            output,
+            re.I,
+        )
+    ):
+        return False
+    if style == "brief":
+        return len(output) <= 600 and 3 <= len(output.split()) <= 55
+    lines = [line.strip() for line in output.splitlines() if line.strip()]
+    if style == "list":
+        return len(lines) >= 2 and all(
+            re.fullmatch(r"[-*] +\S.*", line) for line in lines
+        )
+    if (
+        style != "table"
+        or len(lines) < 3
+        or not all(line.startswith("|") and line.endswith("|") for line in lines)
+    ):
+        return False
+    rows = [[cell.strip() for cell in line[1:-1].split("|")] for line in lines]
+    return (
+        len(rows[0]) >= 2
+        and all(len(row) == len(rows[0]) for row in rows)
+        and all(rows[0])
+        and all(re.fullmatch(r":?-{3,}:?", cell) for cell in rows[1])
+        and all(any(re.search(r"\w", cell) for cell in row) for row in rows[2:])
+    )
+
+
 def preference(text, output):
     # A one-off formatting request is not a lasting preference.
     if not re.match(
@@ -175,8 +227,12 @@ def preference(text, output):
         return None
     if re.search(r"\b(?:non|mai|not|never|avoid|senza|without)\b", text, re.I):
         return None
+    if temporary(text) or re.search(
+        r"\b(?:instead|rather than|invece|anziché|no|or|oppure)\b", text, re.I
+    ):
+        return None
     style = classify(text, {k: v[0] for k, v in FORMAT.items()})
-    return style if style and re.search(FORMAT[style][2], output) else None
+    return style if style and matches_format(style, output) else None
 
 
 @dataclass

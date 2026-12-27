@@ -362,6 +362,9 @@ class OwnerLearning:
             await self.correct(turn, record, evidence)
             return
         self.remember(turn)
+        if procedures.temporary(request.input):
+            self.pending.pop(turn.run, None)
+            return
         turn.style = procedures.preference(request.input, record.output)
         if not turn.style and not evidence.recovered and len(set(evidence.steps)) < 2:
             self.pending.pop(turn.run, None)
@@ -515,6 +518,10 @@ class OwnerLearning:
                         and not (
                             getattr(prior.context, "ingress_id", None) or ""
                         ).startswith("channel:")
+                        and (
+                            not rule.semantic
+                            or procedures.matches_topic(request.input, prior.name)
+                        )
                         and prior.complete
                         and prior.correct_until > now
                         and prior.run != request.run_id

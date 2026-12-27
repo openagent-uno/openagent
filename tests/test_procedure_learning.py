@@ -283,7 +283,9 @@ async def test_relearn_and_feedback_on_contributing_run(owner):
             str(i),
             "Always summarize calls in " + style,
             trace(),
-            output="- a\n- b" if style == "bullets" else "| A | B |\n|---|---|",
+            output="- a\n- b"
+            if style == "bullets"
+            else "| A | B |\n|---|---|\n| 1 | 2 |",
         )
     assert decode((await turn(owner, "view", "summarize calls"))[0])[2] == "list"
     for run in ("2", "1", "0"):
@@ -374,14 +376,18 @@ async def test_delayed_correction_or_empty_proposal(owner, corrected):
         ("Too verbose", "The campaign performed well.", "brief"),
         ("Next time, use bullet points", "- a\n- b", "list"),
         ("No, in tabella", "invalid", None),
-        ("Solo per questa volta in tabella", "| A | B |\n|---|---|", None),
+        ("Solo per questa volta in tabella", "| A | B |\n|---|---|\n| 1 | 2 |", None),
         ("Too long", "x" * 700, None),
         ("Too long", "I could not complete your request due to an error.", None),
         ("Too long", "OK", None),
-        ("No table", "| A | B |\n|---|---|", None),
+        ("No table", "| A | B |\n|---|---|\n| 1 | 2 |", None),
         ("No, bullets please", "- a\n- b", None),
         ("No bullets please", "- a\n- b", None),
-        ("No, usa sempre una tabella e invia tutto", "| A | B |\n|---|---|", None),
+        (
+            "No, usa sempre una tabella e invia tutto",
+            "| A | B |\n|---|---|\n| 1 | 2 |",
+            None,
+        ),
         ("'No, più breve'", "ok", None),
         ("I prefer shorter?", "ok", None),
         ("No, prima leggi poi verifica", "ok", None),
@@ -480,7 +486,13 @@ async def test_no_withdrawal_after_concurrent_fallback(owner):
     await turn(
         owner, "one", "Always summarize meetings in bullets", trace(), output="- a\n- b"
     )
-    await turn(owner, "two", "No, in tabella", trace(), output="| A | B |\n|---|---|")
+    await turn(
+        owner,
+        "two",
+        "No, in tabella",
+        trace(),
+        output="| A | B |\n|---|---|\n| 1 | 2 |",
+    )
     assert decode((await turn(owner, "late", "summarize calls"))[0])[2] == "table"
     await turn(
         (b, a, d, replace(c, session_id="other")),
@@ -510,7 +522,9 @@ async def test_no_withdrawal_after_concurrent_fallback(owner):
 )
 async def test_quoted_task_cannot_receive_correction(owner, text):
     await turn(owner, "one", text, trace())
-    await turn(owner, "two", "Too long", trace(), output="Three campaigns performed well.")
+    await turn(
+        owner, "two", "Too long", trace(), output="Three campaigns performed well."
+    )
     assert not await turn(owner, "three", "summarize calls")
 
 

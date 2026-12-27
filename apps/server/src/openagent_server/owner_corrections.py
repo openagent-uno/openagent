@@ -2,7 +2,8 @@
 
 from dataclasses import dataclass
 import re
-from openagent_server.procedure_learning import FORMAT
+from openagent_server.semantic_corrections import interpret
+from openagent_server.procedure_learning import FORMAT, matches_format
 
 
 @dataclass(frozen=True)
@@ -10,22 +11,27 @@ class Correction:
     style: str | None = None
     steps: tuple[str, ...] = ()
     withdraw: bool = False
+    semantic: bool = False
+    excluded: str | None = None
 
     def confirmed(self, output, evidence):
         if self.withdraw:
             return not evidence.seen
         if self.steps:
-            return tuple(evidence.steps) == self.steps and not evidence.recovered
-        if self.style == "brief" and (
-            len(output.split()) < 3
-            or re.search(
-                r"\b(?:error|failed|unable|cannot|can't|could not|couldn't|sorry|errore|impossibile|non posso|non riesco|mi dispiace)\b",
-                output,
-                re.I,
+            return (
+                tuple(evidence.steps) == self.steps
+                and not evidence.recovered
+                and not re.search(
+                    r"\b(?:error|failed|unable|cannot|sorry|errore|impossibile|non posso|non riesco|mi dispiace)\b",
+                    output,
+                    re.I,
+                )
             )
+        if self.excluded in ("table", "list") and re.search(
+            FORMAT[self.excluded][2], output
         ):
             return False
-        return bool(re.search(FORMAT[self.style][2], output))
+        return matches_format(self.style, output)
 
 
 STYLES = {
@@ -47,6 +53,21 @@ PREFIX = r"(?:no[,:]|invece|correzione|correction|actually|next time|la prossima
 
 
 def parse(request):
+    rule = exact(request)
+    if rule or request.attachments or request.steer_run_id:
+        return rule
+    meaning = interpret(request.input)
+    if meaning:
+        return Correction(
+            style=meaning.style,
+            steps=meaning.steps,
+            semantic=True,
+            excluded=meaning.excluded,
+        )
+    return None
+
+
+def exact(request):
     if request.attachments or request.steer_run_id or len(request.input) > 180:
         return None
     text = request.input.strip().casefold().replace("’", "'")
