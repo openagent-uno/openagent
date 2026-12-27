@@ -7,6 +7,7 @@ No tool argument, result, tool name, model text or user text is persisted here.
 from collections.abc import Mapping
 from dataclasses import dataclass, field
 import hashlib
+import unicodedata
 import re
 
 import json
@@ -145,6 +146,19 @@ def intent(request):
     ):
         return None
     text = request.input.strip().casefold()
+    # A reply wrapper, quote or pasted transcript can name a different task.
+    if len(text.splitlines()) != 1 or re.search(r"""[<>\[\]"“”‘`]|(?<!\w)['’]""", text):
+        return None
+    if any(
+        unicodedata.category(char) in {"Pi", "Pf"}
+        for char in re.sub(r"(?<=\w)’(?=\w)", "", text)
+    ):
+        return None
+    if re.search(
+        r"\b(?:translate|traduci|translation|traduzione|quote|citazione|forwarded|inoltrato)\b",
+        text,
+    ):
+        return None
     action, topic = classify(text, ACTIONS), classify(text, TOPICS)
     if not action or not topic:
         return None
@@ -239,6 +253,8 @@ def healthy(flow, name):
         """
         SELECT version,body FROM review_versions v WHERE scope=? AND name=?
         AND NOT EXISTS (SELECT 1 FROM review_outcomes o WHERE o.scope=v.scope
+          AND o.name=v.name AND o.version>=v.version AND o.event LIKE 'withdraw:%')
+        AND NOT EXISTS (SELECT 1 FROM review_outcomes o WHERE o.scope=v.scope
           AND o.name=v.name AND o.version=v.version AND o.outcome IN ('corrected','reopened','failed'))
         ORDER BY version DESC LIMIT 1
     """,
@@ -247,7 +263,9 @@ def healthy(flow, name):
     return row if row and decode(row[1]) else None
 
 
-async def qualify(flow, name, evidence, style, run, session, nominated):
+async def qualify(
+    flow, name, evidence, style, run, session, nominated, *, explicit=False
+):
     if evidence.invalid or evidence.failed:
         return
     steps = evidence.steps
@@ -257,6 +275,18 @@ async def qualify(flow, name, evidence, style, run, session, nominated):
     ):
         return
     prior = healthy(flow, name)
+    # A withdrawal also hides older versions. Do not silently relearn the
+    # procedure from ordinary successful turns after an explicit opt-out.
+    if (
+        not prior
+        and not style
+        and not explicit
+        and flow.library.db.execute(
+            "SELECT 1 FROM review_outcomes WHERE scope=? AND name=? AND event LIKE 'withdraw:%'",
+            (flow.scope, name),
+        ).fetchone()
+    ):
+        return
     old_steps, recovered, old_style = decode(prior[1]) if prior else ([], False, None)
     if not substantive:
         steps = old_steps
@@ -281,6 +311,7 @@ async def qualify(flow, name, evidence, style, run, session, nominated):
     head = lib.read(scope, actor, name)
     if (
         not style
+        and not explicit
         and lib.db.execute(
             """
         SELECT 1 FROM review_versions v JOIN review_outcomes o USING(scope,name,version)
