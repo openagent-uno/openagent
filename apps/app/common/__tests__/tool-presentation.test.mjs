@@ -219,3 +219,9 @@ test('raw normalized tool output is replaced by a safe compact fallback title', 
   assert.equal(compactToolFallback('Using shell_execute…'), 'Using shell_execute…');
   assert.ok(compactToolFallback(`Using ${'x'.repeat(300)}`).length <= 120);
 });
+
+test('the same provider call ID in independent runs has independent UI state', () => {
+  const tool = { tool_name: 'read', tool_call_id: 'same' };
+  assert.notEqual(toolMessageRenderKey('a', tool, undefined, 'first'), toolMessageRenderKey('b', tool, undefined, 'second'));
+  assert.equal(toolMessageRenderKey('live', tool, undefined, 'second'), toolMessageRenderKey('stored', tool, 'id', 'second'));
+});

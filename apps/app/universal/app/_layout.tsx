@@ -158,6 +158,7 @@ export default function RootLayout() {
           msg.session_id,
           (msg.frames || []) as any,
           msg.active,
+          msg.turn_id,
         );
       }
 

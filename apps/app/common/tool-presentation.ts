@@ -18,12 +18,14 @@ export function toolMessageRenderKey(
   messageId: string,
   toolInfo?: ToolInfo,
   toolInvocationId?: string,
+  runId?: string,
 ): string {
   const identity = toolInfo?.tool_call_id
     || toolInfo?.child_session_id
     || toolInfo?.tool_invocation_id
     || toolInvocationId;
-  return identity ? `tool:${identity}` : messageId;
+  if (!identity) return messageId;
+  return runId ? `tool:${JSON.stringify([runId, identity])}` : `tool:${identity}`;
 }
 
 /** Whether the compact card has a useful expandable body. Canonical history

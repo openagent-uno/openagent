@@ -196,7 +196,7 @@ export type ServerMessage =
   // Frames reuse the normal stream wire types (text_final/status/delta/etc.)
   // so clients can rebuild the not-yet-persisted tail without inventing a
   // parallel transcript shape.
-  | { type: 'live_state'; session_id: string; active: boolean; frames: any[]; started_at?: number; updated_at?: number }
+  | { type: 'live_state'; session_id: string; turn_id?: string; active: boolean; frames: any[]; started_at?: number; updated_at?: number }
   | { type: 'status'; text: string; session_id: string }
   // ── Reasoning indicator (transient, session-scoped) ──
   // ``active=true`` while the agent is thinking with no visible output yet;
@@ -231,7 +231,7 @@ export type ServerMessage =
   // prompt. Streamed FIRST so a run screen shows the Mission block at the top
   // while it runs, not only once the run completes. ``author.kind === 'agent'``
   // makes it render as a Mission/Role/Task block rather than a "You" bubble.
-  | { type: 'seed'; text: string; session_id: string; author?: MessageAuthor }
+  | { type: 'seed'; turn_id?: string; text: string; session_id: string; author?: MessageAuthor }
   // ``session_id`` is set by the gateway when the error originated from
   // a specific session's processing (see _process_message). Older client
   // builds tolerated its absence — keep it optional for back-compat.
@@ -306,6 +306,7 @@ export type ServerMessage =
   | {
       type: 'text_final';
       session_id: string;
+      turn_id?: string;
       text: string;
       source?: 'user_typed' | 'stt' | 'system';
       attachments?: Attachment[];
@@ -984,6 +985,9 @@ export interface ChatMessage {
   /** The shared gateway definitively rejected this exact typed input. */
   retryable?: boolean;
   sharedTurnId?: string;
+  /** Native replay identity, when supplied. Separate from a durable run. */
+  nativeTurnId?: string;
+  awaitingNativeEcho?: boolean;
   id: string;
   role: 'user' | 'assistant' | 'tool' | 'compaction';
   text: string;
@@ -995,6 +999,8 @@ export interface ChatMessage {
   toolInfo?: ToolInfo;
   /** Render-only fragment of the published reply at this canonical row. */
   transcriptSegment?: { text: string; parts: MessagePart[] };
+  /** Render only. These rows have no independent cursor, replay or fork target. */
+  transcriptAfter?: ChatMessage[];
   /** A rendered fragment pages from the canonical tool row that carries it. */
   pageAnchorId?: string;
   /** Place a tool after a Unicode code-point offset in the exact reply. */
@@ -1024,6 +1030,8 @@ export interface ChatSession {
   /** An explicit access withdrawal clears every transcript projection. */
   accessRevoked?: boolean;
   sharedSnapshot?: import('./collaboration').SharedSnapshot;
+  /** Authorized command history is independent of the bounded live observer. */
+  commandSnapshot?: import('./collaboration').SharedSnapshot;
   outbound?: ChatMessage[];
   id: string;
   title: string;

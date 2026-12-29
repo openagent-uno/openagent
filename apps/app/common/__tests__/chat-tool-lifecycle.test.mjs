@@ -498,3 +498,69 @@ test('metadata hydration cannot roll an in-flight transcript back', () => {
   assert.equal(restored.statusText, 'Working');
   assert.equal(restored.messages.at(-1).streaming, true);
 });
+
+test('a sparse replay cannot inherit fields from the same call ID in another run', () => {
+  const row = { id: 'new', role: 'tool', providerRunId: 'second', toolInfo: { tool_call_id: 'same', tool_name: 'read' } };
+  const old = { ...row, id: 'old', providerRunId: 'first', toolInfo: { ...row.toolInfo, result: 'Earlier result' } };
+  assert.deepEqual(preserveToolMetadataAcrossReplay([old], [row], { preserveMessageIds: true }), [row]);
+});
+
+test('native replay matches only the current open input and fences an earlier turn by id', () => {
+  const state = useChat.getState();
+  state.clearAll();
+  const input = { type: 'text_final', session_id: 'native', text: 'Again' };
+  const delta = { type: 'delta', session_id: 'native', text: 'Next answer' };
+  state.handleServerMessage(input);
+  state.handleServerMessage({ type: 'response', session_id: 'native', text: 'Previous answer' });
+  const texts = () => useChat.getState().sessions[0].messages.map(m => m.text);
+  for (let i = 0; i < 2; i++) {
+    state.applyLiveState('native', [input, delta], true);
+    assert.deepEqual(texts(), ['Again', 'Previous answer', 'Again', 'Next answer']);
+  }
+  state.clearAll();
+  state.handleServerMessage({ ...input, turn_id: 'first' });
+  state.handleServerMessage({ ...input, turn_id: 'second' });
+  state.applyLiveState('native', [input, delta], true, 'first');
+  assert.deepEqual(texts(), ['Again', 'Again']);
+  state.applyLiveState('native', [input, delta], true, 'second');
+  assert.deepEqual(texts(), ['Again', 'Again', 'Next answer']);
+  state.clearAll();
+  state.handleServerMessage(input);
+  state.handleServerMessage({ ...input, text: 'Different' });
+  state.applyLiveState('native', [input, delta], true);
+  assert.deepEqual(texts(), ['Again', 'Different']);
+  state.clearAll();
+});
+
+test('batched tokens and their final frame stay before the next unacknowledged local input', () => {
+  const state = useChat.getState();
+  state.clearAll();
+  const send = (type, text) => state.handleServerMessage({ session_id: 'native', type, text });
+  const texts = () => useChat.getState().sessions[0].messages.map(m => m.text);
+  send('text_final', 'First');
+  send('delta', 'Earlier');
+  state.addUserMessage('native', 'Second');
+  assert.deepEqual(texts(), ['First', 'Earlier', 'Second']);
+  send('response', 'Earlier answer');
+  send('text_final', 'Second');
+  assert.deepEqual(texts(), ['First', 'Earlier answer', 'Second']);
+  state.clearAll();
+});
+
+test('a voice snapshot starting mid-reply only updates the unfinished assistant tail', () => {
+  const state = useChat.getState();
+  state.clearAll();
+  const frame = text => ({ type: 'delta', session_id: 'voice', text });
+  for (const text of ['Draft', 'Draft', 'Draft reply']) state.applyLiveState('voice', [frame(text)], true);
+  assert.deepEqual(useChat.getState().sessions[0].messages.map(m => m.text), ['Draft reply']);
+  state.clearAll();
+});
+
+test('older session metadata cannot move the last activity backwards', () => {
+  const state = useChat.getState();
+  state.clearAll();
+  useChat.setState({ sessions: [{ id: 'chat', title: 'Recent', messages: [], lastActiveAt: 27 }] });
+  state.hydrateFromServer([{ session_id: 'chat', created_at: 11, last_active_at: 11 }]);
+  assert.equal(useChat.getState().sessions[0].lastActiveAt, 27);
+  state.clearAll();
+});

@@ -244,7 +244,10 @@ export class CollaborationClient {
       const snapshot = this.states.get(sessionId);
       if (this.completed.size >= 128) this.completed.delete(this.completed.keys().next().value!);
       this.completed.set(key, { sessionId, requestId, finishedAt: Date.now() / 1000,
-        awaitingSnapshot: !snapshot || snapshot.turns.some(turn => turn.runId === requestId && turn.active) });
+        // An older idle snapshot containing no such run doesn't confirm a
+        // new terminal reply. A newer active turn still owns its reader.
+        awaitingSnapshot: !snapshot || (!snapshot.turns.some(t => t.runId === requestId && !t.active)
+          && !snapshot.turns.some(t => t.runId !== requestId && t.active)) });
       if (snapshot) {
         // The HTTP result proves only this exact run is terminal. Stop the
         // old live overlay immediately so canonical results can replace it.

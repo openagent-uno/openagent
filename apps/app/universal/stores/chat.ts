@@ -6,7 +6,7 @@ import { create } from 'zustand';
 import { discardDraftFiles } from './attachmentDrafts';
 import { forgetInterrupted, reconcileInterrupted, rememberInterrupted } from './interruptedSends';
 import { resetSessionReadAccess, sessionIsRevoked, sessionReadGuard } from './sessionReadAccess';
-import { isFailureReply, mergeSharedTranscript, reconcileSharedReplies, replySegments } from '../../common/shared-transcript';
+import { hasTerminalReply, isFailureReply, mergeOutboundTranscript, mergeSharedTranscript, reconcileSharedReplies, replySegments } from '../../common/shared-transcript';
 import {
   toolPhase,
   toolDisplay,
@@ -58,10 +58,33 @@ const JUMP_CONTEXT_AFTER = 40;
 /** In-flight transcript page loads keyed by session, anchor and direction. */
 const transcriptPageLoads = new Map<string, { request: Promise<void>; authorized: () => boolean }>();
 const latestReconciliation = new Map<string, symbol>();
-const tailTranscriptLoads = new Map<string, { request: Promise<LoadedTranscript>; authorized: () => boolean }>();
+type TailRead = { request: Promise<LoadedTranscript | undefined>; authorized: () => boolean; superseded?: boolean };
+const tailTranscriptLoads = new Map<string, TailRead>();
 
 let nextMsgId = 1;
 const genId = () => `msg-${nextMsgId++}-${Date.now()}`;
+
+function transcriptAfter(anchor: SessionMessage): ChatMessage[] | undefined {
+  if (!anchor.run_id || !Array.isArray(anchor.transcript_after)) return;
+  const ids = new Set([anchor.id]);
+  const rows: ChatMessage[] = [];
+  for (const row of anchor.transcript_after) {
+    if (!row || row.session_id !== anchor.session_id || row.run_id !== anchor.run_id
+        || row.ordinal !== anchor.ordinal || !row.id || ids.has(row.id)) continue;
+    const base = { id: row.id, providerRunId: anchor.run_id, ordinal: anchor.ordinal, pageAnchorId: anchor.id,
+      timestamp: Date.parse(row.created_at) || Date.parse(anchor.created_at) || 0, durableStatus: row.status };
+    if (row.role === 'tool') {
+      const info = toolInfoFromSummary(row.tool_summary);
+      if (!info) continue;
+      rows.push({ ...base, role: 'tool', text: '',
+        toolInfo: { ...info, tool_invocation_id: undefined, details_deferred: false } });
+    } else if (row.role === 'assistant' && ['interrupted', 'cancelled', 'failed'].includes(row.status)) {
+      rows.push({ ...base, role: 'assistant', text: row.text || '' });
+    }
+    ids.add(row.id);
+  }
+  return rows.length ? rows : undefined;
+}
 
 function canonicalMessageToChat(message: SessionMessage): ChatMessage {
   // Feed the server payload straight through the canonical normalizer so
@@ -75,6 +98,7 @@ function canonicalMessageToChat(message: SessionMessage): ChatMessage {
     model: message.model || undefined,
     role: message.role,
     text: message.text,
+    transcriptAfter: transcriptAfter(message),
     transcriptSegment: segment && typeof segment.text === 'string' && Array.isArray(segment.parts)
       ? { text: segment.text, parts: normalizeMessageParts(segment.parts, segment.text) } : undefined,
     // Never manufacture a current time for an old/malformed row. The shared
@@ -137,6 +161,16 @@ function containsOrdinal(range: LoadedRange, ordinal?: number): boolean {
     && (range.end == null || ordinal <= range.end);
 }
 
+/** Every history read, including search anchors, can overlap an observed
+ * turn. Reapply the same projection once, with server ordinals authoritative
+ * and commands inserted by time between those ordinals. */
+function projectHistory(session: ChatSession, rows: ChatMessage[]) {
+  const commands = session.commandSnapshot;
+  const snapshot = session.sharedSnapshot;
+  const withCommands = commands?.turns.length ? mergeSharedTranscript(rows, commands) : rows;
+  return snapshot?.turns.length ? mergeSharedTranscript(withCommands, snapshot) : withCommands;
+}
+
 /** A page can extend the known transcript without replacing stronger
  * evidence about a row, a redaction, or the tail of the same conversation. */
 function mergeCanonicalPage(
@@ -195,13 +229,12 @@ function mergeCanonicalPage(
       byId.set(existing.id, { ...existing, role: 'tool', toolInvocationId: tool.id, toolInfo: detail });
     }
   }
-  const ordered = [...byId.values()].sort((a, b) => {
-    if (a.ordinal != null && b.ordinal != null) return a.ordinal - b.ordinal;
-    if (a.ordinal != null) return -1;
-    if (b.ordinal != null) return 1;
-    return a.timestamp - b.timestamp;
-  });
-  const messages = reconcileSharedReplies([], ordered);
+  const all = [...byId.values()];
+  const ordered = mergeOutboundTranscript(
+    all.filter(m => m.ordinal != null).sort((a, b) => a.ordinal! - b.ordinal!),
+    all.filter(m => m.ordinal == null),
+  );
+  const messages = projectHistory(session, reconcileSharedReplies([], ordered));
   // An older claim about reaching the live tail applies only to the rows it
   // actually fetched. Otherwise it could bridge a gap to a newer tail.
   const boundedRange = order < 0 && range?.end === null && pageLast != null
@@ -250,10 +283,16 @@ function requestTranscript<T>(load: (signal: AbortSignal) => Promise<T>): Promis
 async function loadSessionTranscript(
   sessionId: string,
   mode: Exclude<SessionHistoryMode, 'unknown'>,
-): Promise<LoadedTranscript> {
+  fresh = false,
+): Promise<LoadedTranscript | undefined> {
   const key = `${mode}:${sessionId}`;
   const running = tailTranscriptLoads.get(key);
-  if (running?.authorized()) return running.request;
+  if (running?.authorized()) {
+    if (!fresh) return running.request;
+    // A read begun before the terminal receipt can only describe the
+    // previous turn. Fence initial loads as well as manual refreshes.
+    running.superseded = true;
+  }
   const authorized = sessionReadGuard(sessionId);
   // Force an independent transport read when an old ACL generation has an
   // identical URL in flight. Single-flight for the current grant stays here.
@@ -265,25 +304,27 @@ async function loadSessionTranscript(
       })
     : fetchSessionRuns(sessionId, undefined, signal)
       .then(rows => ({ kind: 'legacy', messages: (rows || []).map(runMsgToChat) })))
+    .then(value => entry.superseded ? undefined : value, error => {
+      if (!entry.superseded) throw error;
+      return undefined;
+    })
     .finally(() => {
-      if (tailTranscriptLoads.get(key)?.request === request) tailTranscriptLoads.delete(key);
+      if (tailTranscriptLoads.get(key) === entry) tailTranscriptLoads.delete(key);
     });
-  tailTranscriptLoads.set(key, { request, authorized });
+  const entry: TailRead = { request, authorized };
+  tailTranscriptLoads.set(key, entry);
   return request;
 }
 
 function transcriptPatch(
   loaded: LoadedTranscript,
-  previous: readonly ChatMessage[],
-  sharedSnapshot?: ChatSession['sharedSnapshot'],
-  previousRanges?: readonly LoadedRange[],
-  previousWindow?: ChatSession['messageWindow'],
-): Pick<ChatSession, 'messages' | 'messageWindow' | 'localDraft' | 'loadedRanges'> {
+  session: ChatSession,
+): Pick<ChatSession, 'messages' | 'messageWindow' | 'localDraft' | 'loadedRanges' | 'lastActiveAt'> {
+  const { messages: previous, loadedRanges: previousRanges, messageWindow: previousWindow } = session;
   if (loaded.kind === 'legacy') {
     return {
       ...(loaded.messages.length ? { localDraft: false } : {}),
-      messages: sharedSnapshot ? mergeSharedTranscript(loaded.messages, sharedSnapshot)
-        : preserveToolMetadataAcrossReplay([...previous], loaded.messages),
+      messages: projectHistory(session, preserveToolMetadataAcrossReplay(previous, loaded.messages)),
       messageWindow: undefined,
       loadedRanges: undefined,
     };
@@ -320,7 +361,8 @@ function transcriptPatch(
   const messages = reconcileSharedReplies(previous, [...kept, ...tail]);
   return {
     localDraft: false,
-    messages: sharedSnapshot ? mergeSharedTranscript(messages, sharedSnapshot) : messages,
+    messages: projectHistory(session, messages),
+    lastActiveAt: Math.max(session.lastActiveAt ?? 0, ...projected.map(m => Math.floor(m.timestamp / 1000))) || undefined,
     loadedRanges,
     messageWindow: {
       revision: page.revision,
@@ -342,7 +384,7 @@ function applyTailPage(session: ChatSession, loaded: LoadedTranscript, originalW
       return mergeCanonicalPage(session, loaded.page, undefined, originalWindow);
     }
   }
-  return transcriptPatch(loaded, session.messages, session.sharedSnapshot, session.loadedRanges, current);
+  return transcriptPatch(loaded, session);
 }
 
 // When each session last heard anything at all from the server. Used by
@@ -542,53 +584,41 @@ function appendNativeFailure(messages: ChatMessage[], error: string, followsResp
   return [...messages, { id: genId(), role: 'assistant', text: `Error: ${error}`, timestamp: Date.now() }];
 }
 
-function sameLiveStart(a: ChatMessage | undefined, b: ChatMessage | undefined): boolean {
-  if (!a || !b) return false;
-  return a.role === b.role
-    && a.text === b.text
-    && (a.author?.kind ?? '') === (b.author?.kind ?? '')
-    && (a.author?.handle ?? '') === (b.author?.handle ?? '');
-}
-
-function liveStartFromFrames(frames: ServerMessage[]): {
-  text: string;
-  author?: ChatMessage['author'];
-} | null {
-  for (const frame of frames) {
-    if (!frame || typeof frame !== 'object') continue;
-    if (frame.type !== 'text_final' && frame.type !== 'seed') continue;
-    const text = typeof frame.text === 'string' ? frame.text.trim() : '';
-    if (!text) continue;
-    return {
-      text,
-      author: frame.type === 'seed' ? frame.author : undefined,
-    };
+/** Native audio and older gateways can lack a durable run ID. Only the
+ * current open input is eligible for replacement. An equal prompt in a
+ * completed or earlier turn cannot identify this turn. */
+function nativeReplayStart(session: ChatSession, first: ChatMessage) {
+  const { messages } = session;
+  if (first.role === 'assistant' && first.streaming && session.isProcessing) {
+    // Voice snapshots can start directly with the assistant's draft.
+    const tail = messages.at(-1);
+    if (tail?.role === 'assistant' && tail.streaming && !tail.sharedTurnId && tail.ordinal == null
+      && first.text.startsWith(tail.text)) return messages.length - 1;
   }
-  return null;
-}
-
-function liveSnapshotAlreadyCompletedLocally(
-  session: ChatSession,
-  frames: ServerMessage[],
-): boolean {
-  const start = liveStartFromFrames(frames);
-  if (!start) return false;
-  for (let i = session.messages.length - 1; i >= 0; i--) {
-    const msg = session.messages[i];
-    if (
-      msg.role !== 'user'
-      || msg.text.trim() !== start.text
-      || (msg.author?.kind ?? '') !== (start.author?.kind ?? '')
-      || (msg.author?.handle ?? '') !== (start.author?.handle ?? '')
-    ) {
-      continue;
+  const last = messages.findLastIndex(m => m.role === 'user');
+  const input = messages[last];
+  const open = session.isProcessing && input && !input.sharedTurnId && input.ordinal == null
+    && !messages.slice(last + 1).some(hasTerminalReply);
+  if (first.nativeTurnId) {
+    const known = messages.findLastIndex(m => m.nativeTurnId === first.nativeTurnId);
+    if (known >= 0) return known === last && open ? last : 'stale';
+  }
+  if (!open || first.role !== 'user' || (first.nativeTurnId && input.nativeTurnId)) return -1;
+  const matches = (m: ChatMessage) => first.text === m.text
+    && (first.author?.kind ?? '') === (m.author?.kind ?? '')
+    && (first.author?.handle ?? '') === (m.author?.handle ?? '')
+    && attachmentSignature(first.attachments) === attachmentSignature(m.attachments);
+  if (matches(input)) return last;
+  // A replay of an older unresolved input must not consume the more
+  // recent input that superseded it. Stop at the first finished turn.
+  if (!first.nativeTurnId) {
+    for (let i = last - 1; i >= 0; i--) {
+      const row = messages[i];
+      if (row.ordinal != null || row.sharedTurnId || hasTerminalReply(row)) break;
+      if (row.role === 'user' && matches(row)) return 'stale';
     }
-    const suffix = session.messages.slice(i + 1);
-    return suffix.some((m) =>
-      m.role === 'assistant' && !m.streaming && m.text.trim().length > 0,
-    );
   }
-  return false;
+  return -1;
 }
 
 function liveSnapshotHasReplayContent(frames: ServerMessage[]): boolean {
@@ -760,7 +790,7 @@ export function preserveToolMetadataAcrossReplay(
 
     let match = -1;
     for (let i = 0; i < previous.length; i += 1) {
-      if (claimed.has(i)) continue;
+      if (claimed.has(i) || previous[i].providerRunId !== message.providerRunId) continue;
       const prior = previous[i].toolInfo;
       if (!prior) continue;
       if (incoming.tool_call_id) {
@@ -807,34 +837,29 @@ function liveMessagesFromFrames(
   let isReasoning = false;
   let statusText: string | undefined;
 
-  const pushUser = (text: string, attachments?: Attachment[], author?: ChatMessage['author']) => {
+  const pushUser = (text: string, attachments?: Attachment[], author?: ChatMessage['author'], nativeTurnId?: string) => {
     if (!text && !attachments?.length) return;
     const last = messages[messages.length - 1];
-    if (last?.role === 'user'
-        && last.text === text
-        && attachmentSignature(last.attachments) === attachmentSignature(attachments)
-        && (last.author?.kind ?? '') === (author?.kind ?? '')) {
-      return;
-    }
+    if (nativeTurnId && last?.nativeTurnId === nativeTurnId) return;
     messages.push({
       id: genId(),
       role: 'user',
       text,
       timestamp: Date.now(),
       attachments: attachments && attachments.length ? attachments : undefined,
-      author,
+      nativeTurnId, author,
     });
   };
 
   for (const [index, frame] of frames.entries()) {
     if (!frame || typeof frame !== 'object') continue;
     if (frame.type === 'text_final') {
-      pushUser(frame.text || '', normalizedAttachments(frame.attachments), undefined);
+      pushUser(frame.text || '', normalizedAttachments(frame.attachments), undefined, frame.turn_id);
       isProcessing = true;
       continue;
     }
     if (frame.type === 'seed') {
-      pushUser(frame.text || '', undefined, frame.author);
+      pushUser(frame.text || '', undefined, frame.author, frame.turn_id);
       isProcessing = true;
       continue;
     }
@@ -1002,7 +1027,7 @@ interface ChatState {
   /** Apply a server-owned snapshot of a turn that is still running after the
    *  client detached/reconnected. Replaces the live tail instead of replaying
    *  frames into the existing transcript, so reconnects stay idempotent. */
-  applyLiveState: (sessionId: string, frames: ServerMessage[], active?: boolean) => void;
+  applyLiveState: (sessionId: string, frames: ServerMessage[], active?: boolean, turnId?: string) => void;
   /** Re-derive a session's transcript from the server (the database) after a
    *  turn completes, so the LIVE view becomes byte-identical to what a
    *  reopen/rehydration shows — same data, same source. The optimistic live
@@ -1012,7 +1037,7 @@ interface ChatState {
    *  No-op while the session is still processing (so it never clobbers a turn
    *  the user just started) or when the server returns nothing.
    *  Returns false for failed/superseded reads or history not yet persisted. */
-  reconcileSession: (sessionId: string) => Promise<boolean>;
+  reconcileSession: (sessionId: string, fresh?: boolean) => Promise<boolean>;
   /** Set a session's live context-window composition (from the
    *  ``context_report`` push frame or the ``/context`` command_result). */
   applyContextReport: (sessionId: string, report: SessionContext) => void;
@@ -1086,7 +1111,7 @@ export const useChat = create<ChatState>((set, get) => ({
     let failure: string | null = null;
     try {
       const loaded = await loadSessionTranscript(id, mode);
-      if (!current() || transcriptLoadAttempts.get(id) !== current) return;
+      if (!loaded || !current() || transcriptLoadAttempts.get(id) !== current) return;
       const hasMessages = loaded.kind === 'v2'
         ? loaded.page.messages.length > 0
         : loaded.messages.length > 0;
@@ -1289,7 +1314,8 @@ export const useChat = create<ChatState>((set, get) => ({
           // when the user navigated away and back. Terminal stream frames and
           // reconnect `live_state` are the only paths allowed to settle a
           // locally-open turn.
-          return { ...se, ...rest, ...titlePatch };
+          return { ...se, ...rest, ...titlePatch,
+            lastActiveAt: Math.max(se.lastActiveAt ?? 0, rest.lastActiveAt ?? 0) || undefined };
         }),
         ...imported,
       ],
@@ -1392,6 +1418,7 @@ export const useChat = create<ChatState>((set, get) => ({
       ? suggestedTitle
       : undefined;
 
+    const pending = takeDelta(sessionId);
     set((s) => {
       const known = s.sessions.some((se) => se.id === sessionId);
       const sessions = known
@@ -1415,8 +1442,9 @@ export const useChat = create<ChatState>((set, get) => ({
             // Stamp recency (epoch seconds) so the sidebar floats this
             // conversation to the top of its unified feed immediately.
             lastActiveAt: Math.floor(Date.now() / 1000),
-            messages: [...se.messages, {
+            messages: [...applyDelta(se, pending, s.activeSessionId).messages, {
               id: genId(),
+              awaitingNativeEcho: true,
               role: 'user' as const,
               text,
               timestamp: Date.now(),
@@ -1488,11 +1516,16 @@ export const useChat = create<ChatState>((set, get) => ({
     }));
   },
 
-  applyLiveState: (sessionId, frames, active = true) => {
+  applyLiveState: (sessionId, frames, active = true, turnId) => {
     if (!sessionId || sessionIsRevoked(sessionId) || !Array.isArray(frames)) return;
-    noteFrame(sessionId);
-    pendingDeltas.delete(sessionId);
     const live = liveMessagesFromFrames(frames, active);
+    const first = live.messages[0];
+    if (turnId && first?.role === 'user') first.nativeTurnId ??= turnId;
+    const previous = get().sessions.find(se => se.id === sessionId);
+    const replaceFrom = first && previous ? nativeReplayStart(previous, first) : -1;
+    if (replaceFrom === 'stale') return;
+    noteFrame(sessionId);
+    const pending = takeDelta(sessionId);
     const contextFrame = [...frames]
       .reverse()
       .find((frame): frame is Extract<ServerMessage, { type: 'context_report' }> =>
@@ -1518,27 +1551,17 @@ export const useChat = create<ChatState>((set, get) => ({
       return {
         sessions: baseSessions.map((ses) => {
           if (ses.id !== sessionId) return ses;
+          if (replaceFrom < 0 || !active) ses = applyDelta(ses, pending, s.activeSessionId);
           if (live.messages.length) ses = { ...ses, localDraft: false };
-          if (
-            !active
-            || !liveSnapshotHasReplayContent(frames)
-            || liveSnapshotAlreadyCompletedLocally(ses, frames)
-          ) {
+          if (!active || !liveSnapshotHasReplayContent(frames)) {
             shouldReconcile = true;
             return clearLiveFlags(ses, contextReport);
           }
           let liveMessages = live.messages;
           let messages = ses.messages;
           if (liveMessages.length > 0) {
-            let replaceFrom = -1;
-            for (let i = messages.length - 1; i >= 0; i--) {
-              if (sameLiveStart(messages[i], liveMessages[0])) {
-                replaceFrom = i;
-                break;
-              }
-            }
             const prefix = replaceFrom >= 0 ? messages.slice(0, replaceFrom) : messages;
-            const previousLive = replaceFrom >= 0 ? messages.slice(replaceFrom) : messages;
+            const previousLive = replaceFrom >= 0 ? messages.slice(replaceFrom) : [];
             liveMessages = preserveToolMetadataAcrossReplay(
               previousLive,
               liveMessages,
@@ -1632,9 +1655,12 @@ export const useChat = create<ChatState>((set, get) => ({
         sessions: s.sessions.map((ses) => {
           if (ses.id !== msg.session_id) return ses;
           const last = ses.messages[ses.messages.length - 1];
-          if (last?.role === 'user'
-              && last.text === text
-              && attachmentSignature(last.attachments) === attachmentSignature(attachments)) return ses;
+          if (msg.turn_id && ses.messages.some(m => m.nativeTurnId === msg.turn_id)) return ses;
+          if (last?.role === 'user' && last.awaitingNativeEcho && last.text === text
+              && attachmentSignature(last.attachments) === attachmentSignature(attachments)) {
+            return { ...ses, messages: [...ses.messages.slice(0, -1),
+              { ...last, awaitingNativeEcho: false, nativeTurnId: msg.turn_id }] };
+          }
           return {
             ...ses,
             isProcessing: true,
@@ -1643,6 +1669,7 @@ export const useChat = create<ChatState>((set, get) => ({
             messages: [...ses.messages, {
               id: genId(),
               role: 'user' as const,
+              nativeTurnId: msg.turn_id,
               text,
               timestamp: Date.now(),
               attachments,
@@ -1675,6 +1702,7 @@ export const useChat = create<ChatState>((set, get) => ({
             text,
             timestamp: Date.now(),
             author: msg.author,
+            nativeTurnId: msg.turn_id,
           };
           // Prepend so the mission stays at the top even if a delta raced ahead
           // of this frame.
@@ -1809,9 +1837,19 @@ export const useChat = create<ChatState>((set, get) => ({
     if (msg.type === 'response') {
       // The receipt already includes any as-yet unpainted trailing delta.
       pendingDeltas.delete(msg.session_id);
-      return { sessions: s.sessions.map(ses => ses.id !== msg.session_id ? ses : {
-        ...ses, messages: finishNativeResponse(ses.messages, msg),
-        isProcessing: false, isReasoning: false, statusText: undefined,
+      return { sessions: s.sessions.map(ses => {
+        if (ses.id !== msg.session_id) return ses;
+        // A new local echo may precede the previous turn's final frame.
+        // Settle its exact streaming prefix before the pending input.
+        const firstPending = ses.messages.findLastIndex(m => !m.awaitingNativeEcho) + 1;
+        const draft = ses.messages[firstPending - 1];
+        if (firstPending < ses.messages.length && draft?.streaming && draft.text
+            && msg.text.startsWith(draft.text)) {
+          const prior = finishNativeResponse(ses.messages.slice(0, firstPending), msg);
+          return { ...ses, messages: [...prior, ...ses.messages.slice(firstPending)] };
+        }
+        return { ...ses, messages: finishNativeResponse(ses.messages, msg),
+          isProcessing: false, isReasoning: false, statusText: undefined };
       }) };
     }
 
@@ -1959,7 +1997,7 @@ export const useChat = create<ChatState>((set, get) => ({
     staleIds.forEach((sid) => get().reconcileSession(sid));
   },
 
-  reconcileSession: async (sessionId) => {
+  reconcileSession: async (sessionId, fresh) => {
     const ses = get().sessions.find((s) => s.id === sessionId);
     // A shared snapshot can reapply its live turn on top of durable history.
     // Without one, replacing the transcript mid-turn loses the live rows.
@@ -1973,9 +2011,9 @@ export const useChat = create<ChatState>((set, get) => ({
     const originalWindow = ses.messageWindow ?? null;
     const request = Symbol();
     latestReconciliation.set(sessionId, request);
-    return loadSessionTranscript(sessionId, mode)
+    return loadSessionTranscript(sessionId, mode, fresh)
       .then((loaded) => {
-        if (!current() || latestReconciliation.get(sessionId) !== request) return false;
+        if (!loaded || !current() || latestReconciliation.get(sessionId) !== request) return false;
         // Empty result → keep the optimistic transcript (the runs may not be
         // flushed yet); never wipe a visible conversation to nothing.
         const hasMessages = loaded.kind === 'v2'
@@ -2130,14 +2168,22 @@ export function watchLateReplies() {
     return session;
   };
   const unanswered = (session: ChatSession) => {
-    // A later turn can already have an answer. Match by run, never by text.
-    const tail = session.messages.slice(-SESSION_MESSAGE_PAGE_SIZE);
-    // Closing an observer also marks its last partial as non-streaming.
-    // Only the canonical reply or an explicit turn failure settles that run.
+    // A long run can fill the page with tools, pushing its input out of
+    // view. A confirmed local send can precede both the input and the first
+    // snapshot. Neither condition means the user has received the answer.
     const failed = new Set(session.sharedSnapshot?.turns.filter(turn => turn.error).map(turn => turn.id));
-    const answered = new Set(tail.filter(m => m.role === 'assistant' && !m.streaming
-      && (!m.sharedTurnId || failed.has(m.sharedTurnId))).map(m => m.providerRunId));
-    return tail.findLast(m => m.role === 'user' && m.providerRunId && !answered.has(m.providerRunId))?.providerRunId;
+    const answered = new Set<string>();
+    for (const row of session.messages) {
+      if (row.providerRunId && hasTerminalReply(row) && (!row.sharedTurnId || failed.has(row.sharedTurnId))) {
+        answered.add(row.providerRunId);
+      }
+    }
+    const waiting = session.outbound?.findLast(m => m.delivery === 'confirmed'
+      && m.providerRunId && !answered.has(m.providerRunId));
+    if (waiting) return waiting.providerRunId;
+    const tail = session.messages.slice(-SESSION_MESSAGE_PAGE_SIZE);
+    return tail.findLast(m => m.providerRunId && !answered.has(m.providerRunId)
+      && (m.role === 'user' || m.role === 'tool' || m.sharedTurnId))?.providerRunId;
   };
   const update = () => {
     const session = visible();
@@ -2221,7 +2267,12 @@ function submitTypedChat(connection: OpenAgentWS, sessionId: string, text: strin
     if (!current()) return;
     forgetInterrupted(sessionId, requestId);
     update(outbound => outbound.map(item => item.id === requestId ? { ...item, delivery: 'confirmed' } : item));
-    void useChat.getState().reconcileSession(sessionId);
+    const state = useChat.getState();
+    const seen = state.sessions.find(se => se.id === sessionId)?.sharedSnapshot?.turns
+      .some(turn => turn.runId === requestId && !turn.active);
+    // An observed finish has already started a post-turn read. Otherwise
+    // force a new one instead of joining a pre-submission GET.
+    void state.reconcileSession(sessionId, !seen);
   };
   if (original?.delivery === 'unconfirmed') {
     void connection.enableShared().then(shared => current() ? shared?.recoverTurn(sessionId, requestId) : undefined)

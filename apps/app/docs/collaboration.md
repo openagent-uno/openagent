@@ -63,6 +63,29 @@ up to six checks over twelve minutes. Checks stop when the reply appears, the
 user changes conversation, or access is withdrawn. Recovery never sends the
 prompt again. The server supplies the authoritative message content.
 
+An acknowledged send or a newly completed turn requests a fresh tail even
+when an older read is still in flight. Late responses from superseded reads
+are ignored. If a terminal receipt is missing from the idle observer after
+500 ms, the client renews the read attachment. Recovery also covers a page
+filled entirely by tools and a confirmed input still absent from the first
+history read. The separate authorized command history is reapplied on page,
+search and tail refreshes and cleared when access is withdrawn.
+
+Interleaved pages can include `transcript_after` on a stored user or tool row.
+These additional rows share their anchor's session, run and ordinal. The
+renderer displays compact tool and delegation cards and labels cancelled,
+interrupted or failed responses, including an outcome with no published text.
+Those rows never create cursors, edit or branch targets, or detail requests.
+Older gateways can omit them. The app cannot reconstruct unpublished cards
+or outcomes from a closed connection.
+
+While paging, the renderer checks interleaved fragments against the full
+published answer. It restores missing prose from that answer and uses the
+whole answer if a fragment conflicts or media coverage is incomplete. Copy
+still uses the full reply. Tool identities are scoped to their run. Native
+voice and legacy replay use the turn ID when available, otherwise only the
+current open input can match. Repeating a completed prompt starts a new turn.
+
 New conversations keep their placeholder through technical commands such as
 `/model`. The first meaningful request supplies a compact word-boundary title;
 the same rule repairs older session-id or slash-command titles and persists the

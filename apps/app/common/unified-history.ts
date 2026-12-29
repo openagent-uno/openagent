@@ -575,6 +575,8 @@ export interface SessionMessage {
   text: string;
   /** Authorized prose at this position in the run, before a tool or after the last one. */
   transcript_segment?: { text: string; parts: unknown[] };
+  /** Authorized display rows sharing this message's position and cursor. */
+  transcript_after?: SessionMessage[];
   visible_reasoning?: string | null;
   tool_invocation_id?: OpaqueId | null;
   tool_summary?: ToolInvocationSummary | null;

@@ -58,7 +58,7 @@ const DelegationCard = memo(function DelegationCard({
         {model ? <Text style={styles.model} numberOfLines={1}>{model}</Text> : null}
       </View>
       <Text style={styles.label}>
-        {phase === 'running' ? 'running…' : phase === 'stopped' ? 'stopped' : label}
+        {phase === 'running' ? 'running…' : phase === 'stopped' ? 'stopped' : phase === 'error' ? 'failed' : label}
       </Text>
       {clickable ? (
         <Feather name="chevron-right" size={14} color={colors.textMuted} />

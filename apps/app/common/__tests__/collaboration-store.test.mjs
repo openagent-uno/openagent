@@ -6,10 +6,12 @@ import { build } from '../../desktop/node_modules/esbuild/lib/main.js';
 const root = fileURLToPath(new URL('../..', import.meta.url));
 const bundle = await build({
   absWorkingDir: root, bundle: true, write: false, platform: 'node', format: 'esm',
-  stdin: { contents: `export { useChat, watchLateReplies } from './universal/stores/chat';
+  stdin: { contents: `export { useChat, watchLateReplies, sendTypedChat } from './universal/stores/chat';
     export { bindShared, observeShared } from './universal/stores/collaboration';
     export { setOutboxAccount, rememberInterrupted, reconcileInterrupted, clearInterruptedAccount } from './universal/stores/interruptedSends';
-    export { CollaborationClient } from './universal/services/collaboration';`, resolveDir: root },
+    export { CollaborationClient } from './universal/services/collaboration';
+    export { OpenAgentWS } from './universal/services/ws';
+    export { placeSharedTools } from './common/shared-transcript';`, resolveDir: root },
   nodePaths: [root + '/universal/node_modules', root + '/desktop/node_modules'],
   plugins: [{ name: 'api-fixture', setup(api) {
     api.onResolve({ filter: /^\.\.\/services\/api$/ }, () => ({ path: 'api', namespace: 'fixture' }));
@@ -24,7 +26,7 @@ const bundle = await build({
     ` }));
   } }],
 });
-const { useChat, watchLateReplies, bindShared, observeShared, CollaborationClient, setOutboxAccount, rememberInterrupted,
+const { useChat, watchLateReplies, sendTypedChat, OpenAgentWS, placeSharedTools, bindShared, observeShared, CollaborationClient, setOutboxAccount, rememberInterrupted,
   reconcileInterrupted, clearInterruptedAccount } = await import(
   'data:text/javascript;base64,' + Buffer.from(bundle.outputFiles[0].text).toString('base64'));
 class Socket {
@@ -339,4 +341,217 @@ test('six parallel tool completions replace a frozen live projection after the t
   assert.equal(session.messages.find(row => row.text === 'All notes saved').model, 'provider:turn-model');
   assert.equal(session.messages.some(row => row.streaming), false);
   assert.equal(posts.length, 1);
+});
+
+const wire = (ordinal, role, text, run = 'request') => ({
+  id: 'm' + ordinal, session_id: 'chat', ordinal, role, text, run_id: run, status: 'complete',
+  author: { kind: role === 'user' ? 'user' : 'agent' }, created_at: new Date((ordinal + 1) * 1000).toISOString(),
+});
+const toolRow = (ordinal, call = 't' + ordinal) => ({
+  ...wire(ordinal, 'tool', ''), tool_summary: { id: 'inv' + ordinal, tool_name: 'read', tool_call_id: call, status: 'success' },
+});
+const tail = (messages, revision = '1') => ({
+  session_id: 'chat', revision, messages: messages.slice(-60),
+  has_more_before: messages.length > 60, has_more_after: false,
+});
+const session = () => useChat.getState().sessions[0];
+const update = { type: 'resource_event', resource: 'session', action: 'updated', id: 'chat' };
+const rendered = () => placeSharedTools(session().messages);
+
+test('a terminal POST cannot join a stale initial GET when the final observer frame is lost', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const old = Promise.withResolvers();
+  let requests = 0, posts = 0, socket;
+  const previous = Object.getOwnPropertyDescriptor(globalThis, 'WebSocket');
+  Object.defineProperty(globalThis, 'WebSocket', { configurable: true, value: class extends Socket {
+    constructor() { super(); socket = this; }
+  } });
+  t.after(() => {
+    if (previous) Object.defineProperty(globalThis, 'WebSocket', previous);
+    else delete globalThis.WebSocket;
+  });
+  const earlier = [wire(0, 'user', 'Again', 'original'), wire(1, 'assistant', 'Prior answer', 'original')];
+  let page = tail(earlier);
+  globalThis.__sharedPage = async () => ++requests === 1 ? old.promise : page;
+  t.mock.method(globalThis, 'fetch', async (url, init) => {
+    if (url.endsWith('/api/collaboration')) return Response.json({ version: 1 });
+    if (url.endsWith('/commands')) return Response.json({ turns: [] });
+    if (url.endsWith('/api/sessions/chat')) return Response.json({ id: 'chat' });
+    assert.ok(url.endsWith('/turns'));
+    posts++;
+    const { message, request_id } = JSON.parse(init.body);
+    // Older servers can return identical revisions for different pages.
+    page = tail([...earlier, wire(2, 'user', message, request_id), wire(3, 'assistant', 'New answer', request_id)]);
+    return Response.json({ session_id: 'chat', request_id, response: 'New answer' });
+  });
+  useChat.getState().clearAll();
+  useChat.setState({ sessionHistoryMode: 'v2', activeSessionId: 'chat',
+    sessions: [{ id: 'chat', messages: [], isProcessing: false }] });
+  const ws = new OpenAgentWS('ws://test.invalid/ws');
+  const shared = await ws.enableShared();
+  const observer = watchLateReplies();
+  ws.onMessage(observer.onResource);
+  const unbind = bindShared(shared), release = observeShared(['chat'], null);
+  t.after(() => { observer.dispose(); unbind(); release(); ws.disconnect(); useChat.getState().clearAll(); });
+  const initial = useChat.getState().loadInitialTranscript('chat');
+  socket.receive({ type: 'auth_ok', shared: true });
+  socket.receive({ type: 'shared_state', session_id: 'chat', revision: 1, turns: [] });
+  assert.equal(sendTypedChat(ws, 'chat', 'Again'), true);
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(requests, 2, 'a fresh read starts before the earlier one finishes');
+  old.resolve(tail(earlier));
+  await initial;
+  socket.receive(update);
+  await flush();
+  assert.equal(posts, 1);
+  assert.deepEqual(session().messages.map(m => m.text), ['Again', 'Prior answer', 'Again', 'New answer']);
+  assert.equal(session().outbound, undefined);
+});
+
+for (const count of [0, 59, 60, 61, 190]) {
+  test('a pruned reconnect recovers the answer after ' + count + ' tools without resending', async t => {
+    const { sockets, client } = setup(t);
+    useChat.setState({ activeSessionId: 'chat', sessionHistoryMode: 'v2' });
+    const observer = watchLateReplies();
+    t.after(observer.dispose);
+    client.onResource = observer.onResource;
+    const history = [wire(0, 'user', 'Check'), ...Array.from({ length: count }, (_, i) => toolRow(i + 1))];
+    // No input yet on the replica, or enough tools to displace it from the tail.
+    let page = count ? tail(history) : tail([wire(0, 'assistant', 'Previous', 'old')]);
+    globalThis.__sharedPage = async () => page;
+    const active = snapshot(1);
+    Object.assign(active.turns[0], { providerRunId: 'request', messages: [
+      { id: 'input', role: 'user', text: 'Check', timestamp: 1 },
+      { ...message('Progress'), timestamp: count + 2 },
+    ] });
+    sockets[0].receive(active);
+    sockets[0].close();
+    t.mock.timers.tick(250);
+    sockets[1].receive({ type: 'auth_ok', shared: true });
+    sockets[1].receive({ type: 'shared_state', session_id: 'chat', revision: 2, turns: [] });
+    await flush();
+    assert.ok(rendered().some(m => m.text === 'Progress'));
+    if (!count) assert.ok(rendered().some(m => m.text === 'Check'));
+    page = tail([...history, wire(count + 1, 'assistant', 'Public answer')], '2');
+    sockets[1].receive(update);
+    await flush();
+    assert.deepEqual(rendered().filter(m => m.role === 'assistant').map(m => m.text), ['Public answer']);
+    assert.equal(session().isProcessing, false);
+  });
+
+  if (count) test('a completed layout cannot hide the prefix across ' + count + ' tools', async t => {
+    setup(t);
+    useChat.setState({ activeSessionId: 'chat', sessionHistoryMode: 'v2' });
+    const state = useChat.getState();
+    const tools = Array.from({ length: count }, (_, i) => toolRow(i + 1));
+    const input = wire(0, 'user', 'Read');
+    const page = [input, ...tools];
+    for (let from = 0; from < page.length; from += 60) {
+      state.mergeMessageWindow({ ...tail(page.slice(from, from + 60)),
+        has_more_before: from > 0, has_more_after: from + 60 < page.length });
+    }
+    const segment = text => ({ text, parts: text ? [{ kind: 'text', text }] : [] });
+    const completed = [input, ...tools.map((m, i) => ({ ...m, transcript_segment: segment(i ? '' : 'Before. ') })),
+      { ...wire(count + 1, 'assistant', 'Before. Done.'), transcript_segment: segment('Done.') }];
+    globalThis.__sharedPage = async () => tail(completed, '2');
+    const answer = () => rendered().filter(m => m.role === 'assistant').map(m => m.text).join('');
+    await state.reconcileSession('chat');
+    assert.equal(answer(), 'Before. Done.');
+    assert.equal(rendered().filter(m => m.role === 'tool').length, count);
+    state.mergeMessageWindow({ ...tail(completed.slice(0, 2), '2'), has_more_after: true });
+    assert.equal(answer(), 'Before. Done.');
+    assert.equal(rendered()[1].pageAnchorId, tools[0].id);
+  });
+}
+
+test('commands survive tail refresh and page merges in time order until access is revoked', async t => {
+  const { sockets, client, texts } = setup(t);
+  useChat.setState({ activeSessionId: 'chat', sessionHistoryMode: 'v2' });
+  const first = [wire(0, 'user', 'First', 'a'), wire(1, 'assistant', 'A', 'a')];
+  globalThis.__sharedPage = async () => tail([...first, wire(3, 'user', 'Second', 'b'), wire(4, 'assistant', 'B', 'b')]);
+  client.commands = async () => ({ session_id: 'chat', revision: 0, turns: [
+    { id: 'command', runId: 'command-id', active: false, startedAt: 3, messages: [
+      { id: 'input', role: 'user', text: '/model auto', timestamp: 3 },
+      { ...message('Changed'), timestamp: 3 },
+    ] },
+  ] });
+  sockets[0].receive({ type: 'shared_state', session_id: 'chat', revision: 1, turns: [] });
+  await flush(); await flush();
+  const expected = ['First', 'A', '/model auto', 'Changed', 'Second', 'B'];
+  assert.deepEqual(texts(), expected);
+  useChat.getState().mergeMessageWindow({ ...tail(first), has_more_after: true });
+  assert.deepEqual(texts(), expected);
+  await useChat.getState().reconcileSession('chat');
+  assert.deepEqual(texts(), expected);
+  sockets[0].receive({ type: 'shared_revoked', session_id: 'chat' });
+  assert.deepEqual(texts(), []);
+  assert.equal(session().commandSnapshot, undefined);
+});
+
+test('a search window overlapping an active tool keeps one input and one canonical anchor', async t => {
+  const { sockets } = setup(t);
+  useChat.setState({ activeSessionId: 'chat', sessionHistoryMode: 'v2' });
+  const live = snapshot(1);
+  Object.assign(live.turns[0], { providerRunId: 'request',
+    messages: [{ id: 'input', role: 'user', text: 'Read', timestamp: 1 }, { ...message('Reading'), timestamp: 2 }],
+    tools: [{ id: 'call', timestamp: 2, afterText: 0, toolInfo: { tool_call_id: 'call', tool_name: 'read' } }] });
+  sockets[0].receive(live);
+  const page = tail([wire(0, 'user', 'Read'), toolRow(1, 'call')]);
+  for (let i = 0; i < 2; i++) {
+    useChat.getState().mergeMessageWindow(page);
+    assert.deepEqual(rendered().map(m => m.id), ['m0', 'm1', 'shared:turn:reply']);
+  }
+});
+
+for (const status of ['cancelled', 'failed', 'interrupted']) {
+  test('anchored cards and ' + status + ' outcome survive history, without synthetic cursors', async t => {
+    const { sockets, client } = setup(t);
+    useChat.setState({ activeSessionId: 'chat', sessionHistoryMode: 'v2' });
+    const child = { ...toolRow(0, 'child'), id: 'delegation' };
+    Object.assign(child.tool_summary, { tool_name: 'delegate_task', child_session_id: 'chat::sub::one', status: 'failed' });
+    const result = { ...wire(1, 'assistant', status === 'failed' ? '' : 'Partial'), status, id: 'terminal' };
+    let reads = 0;
+    globalThis.__sharedPage = async () => {
+      reads++;
+      return tail([
+        { ...wire(0, 'user', 'Help'), transcript_after: [child, { ...child, session_id: 'other', id: 'foreign' }] },
+        { ...toolRow(1), transcript_after: [result, { ...result, id: 'other', run_id: 'other' }] },
+      ]);
+    };
+    const observer = watchLateReplies();
+    t.after(observer.dispose);
+    client.onResource = observer.onResource;
+    const frame = snapshot(1, false, 'Stale draft');
+    Object.assign(frame.turns[0], { providerRunId: 'request', error: 'Transient failure' });
+    sockets[0].receive(frame);
+    await flush();
+    sockets[0].receive(update);
+    await flush();
+    assert.equal(reads, 1, 'the stored outcome settles this run');
+    for (let i = 0; i < 2; i++) {
+      const rows = rendered();
+      assert.deepEqual(session().messages.map(m => m.id), ['m0', 'm1']);
+      assert.deepEqual(rows.map(m => m.id), ['m0', 'delegation', 'm1', 'terminal']);
+      assert.equal(rows[1].pageAnchorId, 'm0');
+      assert.equal(rows[1].toolInfo.child_session_id, 'chat::sub::one');
+      assert.equal(rows[1].toolInfo.details_deferred, false);
+      assert.equal(rows[1].toolInfo.tool_invocation_id, undefined);
+      assert.equal(rows[3].pageAnchorId, 'm1');
+      assert.equal(rows[3].durableStatus, status);
+      assert.equal(rows[3].text, result.text);
+      useChat.setState({ sessions: [{ id: 'chat', messages: [], isProcessing: false }] });
+      await useChat.getState().reconcileSession('chat');
+    }
+  });
+}
+
+test('a new observer turn ID replaces the draft of the same provider run', t => {
+  const { sockets, texts } = setup(t);
+  for (const revision of [1, 2]) {
+    const live = snapshot(revision);
+    Object.assign(live.turns[0], { id: 'observer-' + revision, providerRunId: 'request',
+      messages: [{ id: 'input', role: 'user', text: 'Read', timestamp: 1 }, { ...message('Draft ' + revision), timestamp: 2 }] });
+    sockets[0].receive(live);
+    assert.deepEqual(texts(), ['Read', 'Draft ' + revision]);
+  }
 });

@@ -78,7 +78,7 @@ export function bindShared(next: CollaborationClient | null) {
             ? [...s.sessions, { id, title: 'Session', messages: [], isProcessing: false }]
             : s.sessions).map(se => se.id === id
             ? (withdrawn
-              ? { ...se, accessRevoked: true, messages: [], outbound: undefined, sharedSnapshot: undefined, messageWindow: undefined, loadedRanges: undefined, contextUsage: undefined, isProcessing: false, isReasoning: undefined, statusText: undefined }
+              ? { ...se, accessRevoked: true, messages: [], outbound: undefined, sharedSnapshot: undefined, commandSnapshot: undefined, messageWindow: undefined, loadedRanges: undefined, contextUsage: undefined, isProcessing: false, isReasoning: undefined, statusText: undefined }
               : { ...se, sharedSnapshot: undefined })
             : se) }));
         }
@@ -116,7 +116,7 @@ export function bindShared(next: CollaborationClient | null) {
         retryRefresh.delete(id);
         const current = () => client === next && !!next.snapshot(id)
           && (generations.get(id) ?? 0) === generation && refreshCycles.get(id) === cycle;
-        const reconcile = Promise.resolve(useChat.getState().reconcileSession(id));
+        const reconcile = Promise.resolve(useChat.getState().reconcileSession(id, newFinish));
         if (running) {
           void reconcile.then(ok => { if (!ok && current()) retryRefresh.add(id); })
             .catch(() => { if (current()) retryRefresh.add(id); });
@@ -128,8 +128,12 @@ export function bindShared(next: CollaborationClient | null) {
             if (!idle()) return false;
             const history = await next.commands(id);
             if (!idle()) return false;
-            useChat.setState(s => ({ sessions: s.sessions.map(se => se.id === id
-              ? { ...se, messages: mergeSharedTranscript(se.messages, history) } : se) }));
+            useChat.setState(s => ({ sessions: s.sessions.map(se => {
+              if (se.id !== id) return se;
+              const old = new Set(se.commandSnapshot?.turns.map(turn => turn.id));
+              const rows = old.size ? se.messages.filter(row => !old.has(row.sharedTurnId ?? '')) : se.messages;
+              return { ...se, commandSnapshot: history, messages: mergeSharedTranscript(rows, history) };
+            }) }));
             return ok;
           }).catch(() => false);
           const pin = getSessionModelPin(id).then(value => {

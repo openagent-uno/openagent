@@ -148,6 +148,7 @@ function MessageListBase({
     const assistantRows = new Map<string, ChatMessage>();
     const runs = new Map<string, { prompt?: ChatMessage; hasAnswer?: boolean; tool?: ChatMessage }>();
     for (const row of messages) {
+      if (row.pageAnchorId) continue;
       const source = row.role === 'assistant'
         ? canonical.get(row.id) ?? canonical.get(row.id.split(':after:')[0])
         : row.toolPosition && canonical.get(row.toolPosition.messageId);
@@ -258,7 +259,7 @@ function MessageListBase({
     const showAuthorHeader = (headerVisibility[index] ?? true)
       || !!turnMeta?.showDayDivider;
     const renderKey = msg.role === 'tool'
-      ? toolMessageRenderKey(msg.id, msg.toolInfo, msg.toolInvocationId)
+      ? toolMessageRenderKey(msg.id, msg.toolInfo, msg.toolInvocationId, msg.providerRunId ?? msg.sharedTurnId ?? msg.id)
       : msg.role === 'user' && msg.providerRunId && singleUserRuns.has(msg.providerRunId) && msg.author?.kind !== 'agent'
         ? `user-run:${msg.providerRunId}`
         : msg.id;
@@ -302,7 +303,7 @@ function MessageListBase({
     }
     const source = msg.role === 'user' ? canonical.get(msg.id) : assistantActions.get(msg.id);
     const boundary = msg.role === 'user' ? source : turnForks.get(msg.id);
-    const fork = onFork && boundary?.ordinal != null && !boundary.delivery && !boundary.streaming
+    const fork = onFork && !msg.pageAnchorId && boundary?.ordinal != null && !boundary.delivery && !boundary.streaming
       ? () => onFork(boundary.id) : undefined;
     if (msg.role === 'tool') {
       const showFork = fork && !(isProcessing && msg.id === messages.at(-1)?.id)
@@ -387,6 +388,7 @@ function MessageListBase({
         streaming={msg.streaming} author={msg.author} agentName={agentName}
         showHeader={showAuthorHeader}
         timestamp={msg.timestamp}
+        durableStatus={msg.durableStatus}
         actionText={source?.text}
         onFork={fork}
         onRegenerate={msg.id === lastAssistantId && !!source && !isProcessing ? onRegenerate : undefined}
@@ -554,7 +556,7 @@ const UserMessage = memo(function UserMessage({
 });
 
 const AssistantMessage = memo(function AssistantMessage({
-  text, model, attachments, parts, streaming, author, agentName, showHeader, timestamp, actionText, onRegenerate, onFork,
+  text, model, attachments, parts, streaming, author, agentName, showHeader, timestamp, actionText, onRegenerate, onFork, durableStatus,
 }: {
   text: string;
   model?: string;
@@ -566,6 +568,7 @@ const AssistantMessage = memo(function AssistantMessage({
   showHeader: boolean;
   timestamp?: number;
   actionText?: string;
+  durableStatus?: ChatMessage['durableStatus'];
   onRegenerate?: () => void;
   onFork?: () => Promise<void>;
 }) {
@@ -604,6 +607,9 @@ const AssistantMessage = memo(function AssistantMessage({
           <Text style={styles.assistantLabel} testID="oa-agent-message-label">{label}</Text>
         </View>
       ) : null}
+      {durableStatus && ['cancelled', 'interrupted', 'failed'].includes(durableStatus) && (
+        <Text style={styles.outcome}>{durableStatus === 'failed' ? 'Failed' : durableStatus === 'cancelled' ? 'Stopped' : 'Interrupted'}{text ? ' · Partial response' : ''}</Text>
+      )}
       <View style={styles.assistantBody}>
         {parts?.length ? <OrderedParts parts={parts} /> : (
           <>
@@ -1219,6 +1225,7 @@ const styles = StyleSheet.create({
     textTransform: 'uppercase', letterSpacing: 0.8,
   },
   assistantBody: {},
+  outcome: { color: colors.textMuted, fontSize: 12, marginBottom: 4 },
 
   // Status row ("Thinking…")
   statusRow: {

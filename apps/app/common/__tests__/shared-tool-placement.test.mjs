@@ -163,3 +163,23 @@ test('plain transcripts retain original array identity and do not impose any his
   assert.strictEqual(verify(project, next), next);
   assert.equal(next.length, 20001);
 });
+
+test('a missing media-only segment cannot hide an attachment from the published reply', () => {
+  const [, reply, tool] = fixture();
+  const answer = { ...reply, transcriptSegment: { text: reply.text, parts: [reply.parts[0]] } };
+  const rendered = placeSharedTools([tool, answer]);
+  assert.deepEqual(rendered.at(-1).parts, reply.parts);
+  const loaded = placeSharedTools([{ ...tool, transcriptSegment: { text: '', parts: [reply.parts[1]] } }, answer]);
+  assert.deepEqual(loaded.flatMap(m => m.parts ?? []).filter(part => part.kind === 'attachment'), [reply.parts[1]]);
+});
+
+test('sparse tool pages keep published paragraphs in order and reject a revised fragment', () => {
+  const part = text => ({ text, parts: [{ kind: 'text', text }] });
+  const [, , tool] = fixture();
+  const answer = { id: 'answer', role: 'assistant', providerRunId: 'run', ...part('First\n\nSecond\n\nLast'), transcriptSegment: part('Last') };
+  const middle = { ...tool, transcriptSegment: part('Second') };
+  const rows = placeSharedTools([middle, answer]);
+  assert.deepEqual(rows.map(m => m.role === 'tool' ? m.id : m.text.trim()), ['First', 'Second', 'tool', 'Last']);
+  const revised = { ...middle, transcriptSegment: part('Draft') };
+  assert.deepEqual(placeSharedTools([revised, answer]).map(m => m.id), ['tool', 'answer']);
+});
