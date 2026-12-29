@@ -63,11 +63,11 @@ from urllib.request import Request, urlopen
 
 destination = Path(sys.argv[1])
 releases = (
-    ('openagent-uno/openagent', 'v1.1.12', 'manifest.json', '6cab7f68c00638d7dc2ba7f3f4fcd5b4e76daa11bb478beeb05dea1c6b7526fe', 'all'),
+    ('openagent-uno/openagent', 'v1.1.13', 'manifest.json', '94dcc8e04f904e5a098af6c4fc59a4837232ed7554f8a08441d4bf95cd640faa', 'all'),
     ('openagent-uno/openagent', 'channel-bridges-v0.1.0-beta.36', 'manifest.json', '7b2c4810d964c09af735d5065aa40f95762f9a1af8ea0feeadd176c8a1128728', 'only:openagent_channel_bridges'),
-    ('openagent-uno/openagent', 'host-tools-python-v1.0.0b22', 'manifest.json', '620958b221ef888173dac3ffb210c34f2926892c2fede1645c0c7523fb3dc195', 'only:openagent_host_tools'),
-    ('openagent-uno/openagent-core', 'v1.2.0', 'manifest.json', '76edd97c92103ede4e12022cde05452b6165c50ed8bd0332b3bda19364be3241', 'only:openagent_core,openagent_gateway,openagent_module_attachments,openagent_module_budget,openagent_module_delegation,openagent_module_events,openagent_module_logs,openagent_module_mcp,openagent_module_models,openagent_module_ptc,openagent_module_scheduler,openagent_module_search,openagent_module_sessions,openagent_module_skills,openagent_module_tool_discovery,openagent_module_vault,openagent_module_workflows,openagent_modules,openagent_modules_full,openagent_sdk,openagent_storage_sqlite'),
-    ('openagent-uno/openagent-core', 'v1.1.0-beta.87', 'manifest.json', 'cdbc39faa10794df26d9d6fb0cbb4ff32e6ad0e3f662b19a3e99a93b2537978d', 'only:openagent_capability_host'),
+    ('openagent-uno/openagent', 'host-tools-python-v1.0.0', 'manifest.json', 'a47f25d2bf7c137a808acf85b90d46fa0736f0ad5862ea934517fc907b48bc19', 'only:openagent_host_tools'),
+    ('openagent-uno/openagent-core', 'v1.2.1', 'manifest.json', '6ab6d25959c2b641e432bade3de4bb0d7d82ab7f8b168342dc9123a7b42a127c', 'only:openagent_core,openagent_gateway,openagent_module_attachments,openagent_module_budget,openagent_module_delegation,openagent_module_events,openagent_module_logs,openagent_module_mcp,openagent_module_models,openagent_module_ptc,openagent_module_scheduler,openagent_module_search,openagent_module_sessions,openagent_module_skills,openagent_module_tool_discovery,openagent_module_vault,openagent_module_workflows,openagent_modules,openagent_modules_full,openagent_sdk,openagent_storage_sqlite'),
+    ('openagent-uno/openagent-core', 'v1.2.0', 'manifest.json', '76edd97c92103ede4e12022cde05452b6165c50ed8bd0332b3bda19364be3241', 'only:openagent_capability_host'),
     ('openagent-uno/openagent-tools', 'device-tools-v1.0.0-beta.26', 'manifest.json', 'bd0a6d8622c048fab709071b54c7e0e125e79196ac13f87e6978a0ceed35d99c', 'only:openagent_device_tools'),
     ('openagent-uno/openagent-tools', 'v1.0.0-beta.9', 'manifest.json', '50134ff423e558908d4c211da09ff60c30009bb331e2f4c98cf7fef242357440', 'only:openagent_editor,openagent_execution,openagent_filesystem,openagent_shell,openagent_tool_protocol'),
     ('openagent-uno/openagent', 'v1.0.0b22', 'manifest.json', '87d9485e224ba977df67815313ad31966ab3ff3e9d31a34b0f40f22e6a96d26f', 'installation-files'),
