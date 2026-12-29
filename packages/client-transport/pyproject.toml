@@ -4,11 +4,11 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "openagent-client-transport"
-version = "1.1.12"
+version = "1.1.13"
 description = "Standalone OpenAgent client identity adapters and stream framing"
 requires-python = ">=3.11"
 license = "MIT"
-dependencies = ["openagent-core==1.2.0", "openagent-identity==1.1.12"]
+dependencies = ["openagent-core==1.2.1", "openagent-identity==1.1.13"]
 
 [tool.setuptools.packages.find]
 where = ["src"]

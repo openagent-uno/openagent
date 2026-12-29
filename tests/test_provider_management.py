@@ -77,6 +77,38 @@ class ProviderManagementTests(unittest.IsolatedAsyncioTestCase):
         await self.db.close()
         self.temp.cleanup()
 
+    async def test_management_changes_rebind_named_backups_without_restarting(self):
+        from openagent_server.server import _build_agent
+
+        provider = await self.db.upsert_provider(name="openai", framework="api-based", api_key="fixture")
+        model = await self.db.upsert_model(provider_id=provider, model="standby", enabled=False)
+        settings = {"on_rate_limit": ["openai:standby"]}
+        agent = _build_agent({
+            "name": "worker", "_local_e2e": True,
+            "memory": {"db_path": str(Path(self.temp.name) / "state.sqlite3")},
+            "fallback": settings,
+        })
+        self.gateway.agent = self.gateway.runtime_service.agent = agent
+        try:
+            await agent.memory_db.connect()
+            await agent.load_model_catalog()
+            await agent.initialize()
+            self.assertFalse(agent.model.fallback_config.has_fallbacks)
+            for handler, resource, identifier, enabled in [
+                (handle_update_db, "models", model, True),
+                (handle_update, "providers", provider, False),
+                (handle_update, "providers", provider, True),
+                (handle_update_db, "models", model, False),
+            ]:
+                response = await handler(Request(self.gateway, f"/api/{resource}/{identifier}",
+                                                 identifier, {"enabled": enabled}))
+                self.assertEqual(response.status, 200)
+                self.assertEqual([driver.id for driver in agent.model.fallback_config.on_rate_limit],
+                                 ["standby"] if enabled else [])
+            self.assertEqual(settings, {"on_rate_limit": ["openai:standby"]})
+        finally:
+            await agent.shutdown()
+
     async def test_connection_probe_uses_its_authorized_host_database(self):
         from unittest.mock import AsyncMock, patch
         smoke=AsyncMock(return_value=("original:original-model", SimpleNamespace(content="ok")))

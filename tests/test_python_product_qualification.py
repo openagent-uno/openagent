@@ -57,14 +57,33 @@ class ProductQualification(unittest.TestCase):
         with self.assertRaises(ValueError):
             qualification.verify_stable_core(stable, [(name, url, '1'*64) for name, url, _ in stable])
 
+    def test_mismatched_host_protocol_or_preview_guest_blocks_publication(self):
+        def pins(version):
+            root = 'https://github.com/openagent-uno/openagent/releases/download'
+            url = f'{root}/host-tools-python-v{version}/openagent_host_tools-{version}-py3-none-any.whl'
+            return [('openagent-host-tools', url, '0'*64),
+                    ('openagent-capability-host', 'https://fixture.invalid/host.whl', '1'*64)]
+
+        stable = pins('1.0.0')
+        qualification.verify_stable_host_tools(stable, stable[::-1])
+        for invalid in [stable[:1], pins('1.0.0b1')]:
+            with self.assertRaises(ValueError):
+                qualification.verify_stable_host_tools(invalid, invalid)
+        with self.assertRaises(ValueError):
+            qualification.verify_stable_host_tools(stable, [stable[0], (*stable[1][:2], '2'*64)])
+
     def test_stable_checkout_matches_both_entrypoints_with_independently_versioned_modules(self):
         import re
         import tomllib
         server, cli = [tomllib.loads((ROOT/'apps'/app/'pyproject.toml').read_text())
                        for app in ('server', 'cli')]
         if re.fullmatch(r'[0-9]+\.[0-9]+\.[0-9]+', server['project']['version']):
-            qualification.verify_stable_core(qualification.pinned_external_wheels(server),
-                                             qualification.pinned_external_wheels(cli))
+            pins = [qualification.pinned_external_wheels(project) for project in (server, cli)]
+            qualification.verify_stable_core(*pins)
+            qualification.verify_stable_host_tools(*pins)
+            # Ask the resolver to enforce Core's exact optional host requirement.
+            requirement, = (d for d in server['project']['dependencies'] if d.startswith('openagent-core['))
+            self.assertIn('capabilities', requirement.split('[')[1].split(']')[0].split(','))
 
     def test_product_config_and_server_follow_the_current_full_module_cohort(self):
         import tomllib
@@ -96,7 +115,7 @@ class ProductQualification(unittest.TestCase):
             config = tomllib.loads((root / 'pyproject.toml').read_text())
             pins = {name: (url, digest) for name, url, digest in qualification.pinned_external_wheels(config)}
             locked = {package['name']: package for package in tomllib.loads((root / 'uv.lock').read_text())['package']}
-            required = ['openagent-device-tools', 'openagent-host-tools']
+            required = ['openagent-device-tools', 'openagent-host-tools', 'openagent-capability-host']
             if app == 'server':
                 required.append('openagent-channel-bridges')
             for name in required:

@@ -18,36 +18,36 @@ resolution-markers = [
 
 [manifest]
 constraints = [
-    { name = "openagent-capability-host", url = "https://github.com/openagent-uno/openagent-core/releases/download/v1.1.0-beta.87/openagent_capability_host-1.0.0b4-py3-none-any.whl?download=1" },
+    { name = "openagent-capability-host", url = "https://github.com/openagent-uno/openagent-core/releases/download/v1.2.0/openagent_capability_host-1.0.0b6-py3-none-any.whl?download=1" },
     { name = "openagent-channel-bridges", url = "https://github.com/openagent-uno/openagent/releases/download/channel-bridges-v0.1.0-beta.36/openagent_channel_bridges-0.1.0b36-py3-none-any.whl?download=1" },
     { name = "openagent-connectors", url = "https://github.com/openagent-uno/openagent-tools/releases/download/connectors-v0.1.16/openagent_connectors-0.1.16-py3-none-any.whl?download=1" },
-    { name = "openagent-core", url = "https://github.com/openagent-uno/openagent-core/releases/download/v1.2.0/openagent_core-1.2.0-py3-none-any.whl?download=1" },
+    { name = "openagent-core", url = "https://github.com/openagent-uno/openagent-core/releases/download/v1.2.1/openagent_core-1.2.1-py3-none-any.whl?download=1" },
     { name = "openagent-device-tools", url = "https://github.com/openagent-uno/openagent-tools/releases/download/device-tools-v1.0.0-beta.26/openagent_device_tools-1.0.0b26-py3-none-any.whl?download=1" },
     { name = "openagent-editor", url = "https://github.com/openagent-uno/openagent-tools/releases/download/v1.0.0-beta.9/openagent_editor-1.0.0b3-py3-none-any.whl?download=1" },
     { name = "openagent-execution", url = "https://github.com/openagent-uno/openagent-tools/releases/download/v1.0.0-beta.9/openagent_execution-1.0.0b5-py3-none-any.whl?download=1" },
     { name = "openagent-filesystem", url = "https://github.com/openagent-uno/openagent-tools/releases/download/v1.0.0-beta.9/openagent_filesystem-1.0.0b4-py3-none-any.whl?download=1" },
-    { name = "openagent-gateway", url = "https://github.com/openagent-uno/openagent-core/releases/download/v1.2.0/openagent_gateway-1.2.0-py3-none-any.whl?download=1" },
-    { name = "openagent-host-tools", url = "https://github.com/openagent-uno/openagent/releases/download/host-tools-python-v1.0.0b22/openagent_host_tools-1.0.0b22-py3-none-any.whl?download=1" },
-    { name = "openagent-module-attachments", url = "https://github.com/openagent-uno/openagent-core/releases/download/v1.2.0/openagent_module_attachments-1.1.0b1-py3-none-any.whl?download=1" },
-    { name = "openagent-module-budget", url = "https://github.com/openagent-uno/openagent-core/releases/download/v1.2.0/openagent_module_budget-1.1.0b1-py3-none-any.whl?download=1" },
-    { name = "openagent-module-delegation", url = "https://github.com/openagent-uno/openagent-core/releases/download/v1.2.0/openagent_module_delegation-1.1.0b1-py3-none-any.whl?download=1" },
-    { name = "openagent-module-events", url = "https://github.com/openagent-uno/openagent-core/releases/download/v1.2.0/openagent_module_events-1.1.0b2-py3-none-any.whl?download=1" },
-    { name = "openagent-module-logs", url = "https://github.com/openagent-uno/openagent-core/releases/download/v1.2.0/openagent_module_logs-1.1.0b1-py3-none-any.whl?download=1" },
-    { name = "openagent-module-mcp", url = "https://github.com/openagent-uno/openagent-core/releases/download/v1.2.0/openagent_module_mcp-1.1.0b2-py3-none-any.whl?download=1" },
-    { name = "openagent-module-models", url = "https://github.com/openagent-uno/openagent-core/releases/download/v1.2.0/openagent_module_models-1.1.0b2-py3-none-any.whl?download=1" },
-    { name = "openagent-module-ptc", url = "https://github.com/openagent-uno/openagent-core/releases/download/v1.2.0/openagent_module_ptc-1.1.0b1-py3-none-any.whl?download=1" },
-    { name = "openagent-module-scheduler", url = "https://github.com/openagent-uno/openagent-core/releases/download/v1.2.0/openagent_module_scheduler-1.1.0b2-py3-none-any.whl?download=1" },
-    { name = "openagent-module-search", url = "https://github.com/openagent-uno/openagent-core/releases/download/v1.2.0/openagent_module_search-1.1.0b3-py3-none-any.whl?download=1" },
-    { name = "openagent-module-sessions", url = "https://github.com/openagent-uno/openagent-core/releases/download/v1.2.0/openagent_module_sessions-1.1.0b6-py3-none-any.whl?download=1" },
-    { name = "openagent-module-skills", url = "https://github.com/openagent-uno/openagent-core/releases/download/v1.2.0/openagent_module_skills-1.1.0b1-py3-none-any.whl?download=1" },
-    { name = "openagent-module-tool-discovery", url = "https://github.com/openagent-uno/openagent-core/releases/download/v1.2.0/openagent_module_tool_discovery-1.1.0b4-py3-none-any.whl?download=1" },
-    { name = "openagent-module-vault", url = "https://github.com/openagent-uno/openagent-core/releases/download/v1.2.0/openagent_module_vault-1.1.0b7-py3-none-any.whl?download=1" },
-    { name = "openagent-module-workflows", url = "https://github.com/openagent-uno/openagent-core/releases/download/v1.2.0/openagent_module_workflows-1.1.0b2-py3-none-any.whl?download=1" },
-    { name = "openagent-modules", url = "https://github.com/openagent-uno/openagent-core/releases/download/v1.2.0/openagent_modules-1.1.0b12-py3-none-any.whl?download=1" },
-    { name = "openagent-modules-full", url = "https://github.com/openagent-uno/openagent-core/releases/download/v1.2.0/openagent_modules_full-1.1.0b12-py3-none-any.whl?download=1" },
-    { name = "openagent-sdk", url = "https://github.com/openagent-uno/openagent-core/releases/download/v1.2.0/openagent_sdk-1.2.0-py3-none-any.whl?download=1" },
+    { name = "openagent-gateway", url = "https://github.com/openagent-uno/openagent-core/releases/download/v1.2.1/openagent_gateway-1.2.1-py3-none-any.whl?download=1" },
+    { name = "openagent-host-tools", url = "https://github.com/openagent-uno/openagent/releases/download/host-tools-python-v1.0.0/openagent_host_tools-1.0.0-py3-none-any.whl?download=1" },
+    { name = "openagent-module-attachments", url = "https://github.com/openagent-uno/openagent-core/releases/download/v1.2.1/openagent_module_attachments-1.1.0b1-py3-none-any.whl?download=1" },
+    { name = "openagent-module-budget", url = "https://github.com/openagent-uno/openagent-core/releases/download/v1.2.1/openagent_module_budget-1.1.0b1-py3-none-any.whl?download=1" },
+    { name = "openagent-module-delegation", url = "https://github.com/openagent-uno/openagent-core/releases/download/v1.2.1/openagent_module_delegation-1.1.0b1-py3-none-any.whl?download=1" },
+    { name = "openagent-module-events", url = "https://github.com/openagent-uno/openagent-core/releases/download/v1.2.1/openagent_module_events-1.1.0b2-py3-none-any.whl?download=1" },
+    { name = "openagent-module-logs", url = "https://github.com/openagent-uno/openagent-core/releases/download/v1.2.1/openagent_module_logs-1.1.0b1-py3-none-any.whl?download=1" },
+    { name = "openagent-module-mcp", url = "https://github.com/openagent-uno/openagent-core/releases/download/v1.2.1/openagent_module_mcp-1.1.0b2-py3-none-any.whl?download=1" },
+    { name = "openagent-module-models", url = "https://github.com/openagent-uno/openagent-core/releases/download/v1.2.1/openagent_module_models-1.1.0b2-py3-none-any.whl?download=1" },
+    { name = "openagent-module-ptc", url = "https://github.com/openagent-uno/openagent-core/releases/download/v1.2.1/openagent_module_ptc-1.1.0b1-py3-none-any.whl?download=1" },
+    { name = "openagent-module-scheduler", url = "https://github.com/openagent-uno/openagent-core/releases/download/v1.2.1/openagent_module_scheduler-1.1.0b2-py3-none-any.whl?download=1" },
+    { name = "openagent-module-search", url = "https://github.com/openagent-uno/openagent-core/releases/download/v1.2.1/openagent_module_search-1.1.0b3-py3-none-any.whl?download=1" },
+    { name = "openagent-module-sessions", url = "https://github.com/openagent-uno/openagent-core/releases/download/v1.2.1/openagent_module_sessions-1.1.0b6-py3-none-any.whl?download=1" },
+    { name = "openagent-module-skills", url = "https://github.com/openagent-uno/openagent-core/releases/download/v1.2.1/openagent_module_skills-1.1.0b1-py3-none-any.whl?download=1" },
+    { name = "openagent-module-tool-discovery", url = "https://github.com/openagent-uno/openagent-core/releases/download/v1.2.1/openagent_module_tool_discovery-1.1.0b4-py3-none-any.whl?download=1" },
+    { name = "openagent-module-vault", url = "https://github.com/openagent-uno/openagent-core/releases/download/v1.2.1/openagent_module_vault-1.1.0b7-py3-none-any.whl?download=1" },
+    { name = "openagent-module-workflows", url = "https://github.com/openagent-uno/openagent-core/releases/download/v1.2.1/openagent_module_workflows-1.1.0b2-py3-none-any.whl?download=1" },
+    { name = "openagent-modules", url = "https://github.com/openagent-uno/openagent-core/releases/download/v1.2.1/openagent_modules-1.1.0b12-py3-none-any.whl?download=1" },
+    { name = "openagent-modules-full", url = "https://github.com/openagent-uno/openagent-core/releases/download/v1.2.1/openagent_modules_full-1.1.0b12-py3-none-any.whl?download=1" },
+    { name = "openagent-sdk", url = "https://github.com/openagent-uno/openagent-core/releases/download/v1.2.1/openagent_sdk-1.2.1-py3-none-any.whl?download=1" },
     { name = "openagent-shell", url = "https://github.com/openagent-uno/openagent-tools/releases/download/v1.0.0-beta.9/openagent_shell-1.0.0b5-py3-none-any.whl?download=1" },
-    { name = "openagent-storage-sqlite", url = "https://github.com/openagent-uno/openagent-core/releases/download/v1.2.0/openagent_storage_sqlite-1.2.0-py3-none-any.whl?download=1" },
+    { name = "openagent-storage-sqlite", url = "https://github.com/openagent-uno/openagent-core/releases/download/v1.2.1/openagent_storage_sqlite-1.2.1-py3-none-any.whl?download=1" },
     { name = "openagent-tool-protocol", url = "https://github.com/openagent-uno/openagent-tools/releases/download/v1.0.0-beta.9/openagent_tool_protocol-1.0.0b2-py3-none-any.whl?download=1" },
 ]
 
@@ -2326,13 +2326,13 @@ wheels = [
 
 [[package]]
 name = "openagent-capability-host"
-version = "1.0.0b4"
-source = { url = "https://github.com/openagent-uno/openagent-core/releases/download/v1.1.0-beta.87/openagent_capability_host-1.0.0b4-py3-none-any.whl?download=1" }
+version = "1.0.0b6"
+source = { url = "https://github.com/openagent-uno/openagent-core/releases/download/v1.2.0/openagent_capability_host-1.0.0b6-py3-none-any.whl?download=1" }
 dependencies = [
     { name = "openagent-tool-protocol" },
 ]
 wheels = [
-    { url = "https://github.com/openagent-uno/openagent-core/releases/download/v1.1.0-beta.87/openagent_capability_host-1.0.0b4-py3-none-any.whl?download=1", hash = "sha256:01803c25463fe15404b13dd9f90d4aa5f3b533f1b7ef6f02e353a1d8359e9758" },
+    { url = "https://github.com/openagent-uno/openagent-core/releases/download/v1.2.0/openagent_capability_host-1.0.0b6-py3-none-any.whl?download=1", hash = "sha256:1f61cf07203be49cf9aacf2360910afc747374401abee10877c4ce33f53bbd60" },
 ]
 
 [package.metadata]
@@ -2367,7 +2367,7 @@ provides-extras = ["discord", "slack", "telegram", "test", "whatsapp"]
 
 [[package]]
 name = "openagent-client-transport"
-version = "1.1.12"
+version = "1.1.13"
 source = { directory = "../../packages/client-transport" }
 dependencies = [
     { name = "openagent-core" },
@@ -2376,8 +2376,8 @@ dependencies = [
 
 [package.metadata]
 requires-dist = [
-    { name = "openagent-core", specifier = "==1.2.0" },
-    { name = "openagent-identity", specifier = "==1.1.12" },
+    { name = "openagent-core", specifier = "==1.2.1" },
+    { name = "openagent-identity", specifier = "==1.1.13" },
 ]
 
 [[package]]
@@ -2396,13 +2396,16 @@ requires-dist = [{ name = "openagent-tool-protocol", specifier = "==1.0.0b2" }]
 
 [[package]]
 name = "openagent-core"
-version = "1.2.0"
-source = { url = "https://github.com/openagent-uno/openagent-core/releases/download/v1.2.0/openagent_core-1.2.0-py3-none-any.whl?download=1" }
+version = "1.2.1"
+source = { url = "https://github.com/openagent-uno/openagent-core/releases/download/v1.2.1/openagent_core-1.2.1-py3-none-any.whl?download=1" }
 wheels = [
-    { url = "https://github.com/openagent-uno/openagent-core/releases/download/v1.2.0/openagent_core-1.2.0-py3-none-any.whl?download=1", hash = "sha256:cbf29282ee756db905ce5b8f39aa9b666b33b3b6359830c39a5bc748d3d465e7" },
+    { url = "https://github.com/openagent-uno/openagent-core/releases/download/v1.2.1/openagent_core-1.2.1-py3-none-any.whl?download=1", hash = "sha256:317227e87065a81944fd746a34fd77387a902919564833866969fb0c4759b150" },
 ]
 
 [package.optional-dependencies]
+capabilities = [
+    { name = "openagent-capability-host" },
+]
 engine = [
     { name = "aiosqlite" },
     { name = "certifi" },
@@ -2451,7 +2454,7 @@ requires-dist = [
     { name = "mcp", marker = "extra == 'ephemeral'", specifier = ">=1.27,<2" },
     { name = "numpy", marker = "extra == 'retrieval'", specifier = ">=1.24" },
     { name = "openagent-capability-host", marker = "extra == 'capabilities'", specifier = "==1.0.0b6" },
-    { name = "openagent-core", extras = ["subscriptions"], marker = "extra == 'subscription-host'", specifier = "==1.2.0" },
+    { name = "openagent-core", extras = ["subscriptions"], marker = "extra == 'subscription-host'", specifier = "==1.2.1" },
     { name = "openagent-modules", marker = "extra == 'modules'", specifier = "==1.1.0b12" },
     { name = "openai", marker = "extra == 'providers'", specifier = ">=1" },
     { name = "packaging", marker = "extra == 'engine'", specifier = ">=21" },
@@ -2471,7 +2474,7 @@ provides-extras = ["ephemeral", "document-vault", "capabilities", "engine", "pro
 
 [[package]]
 name = "openagent-dashboards"
-version = "1.1.12"
+version = "1.1.13"
 source = { directory = "../../packages/dashboards" }
 dependencies = [
     { name = "aiohttp" },
@@ -2484,8 +2487,8 @@ dependencies = [
 requires-dist = [
     { name = "aiohttp", specifier = ">=3.9" },
     { name = "jsonschema", specifier = ">=4.20.0" },
-    { name = "openagent-core", specifier = "==1.2.0" },
-    { name = "openagent-identity", specifier = "==1.1.12" },
+    { name = "openagent-core", specifier = "==1.2.1" },
+    { name = "openagent-identity", specifier = "==1.1.13" },
 ]
 
 [[package]]
@@ -2546,7 +2549,7 @@ requires-dist = [{ name = "openagent-tool-protocol", specifier = "==1.0.0b2" }]
 
 [[package]]
 name = "openagent-framework"
-version = "1.1.12"
+version = "1.1.13"
 source = { editable = "." }
 dependencies = [
     { name = "aiohttp" },
@@ -2576,7 +2579,7 @@ dependencies = [
     { name = "openagent-channel-bridges" },
     { name = "openagent-client-transport" },
     { name = "openagent-connectors" },
-    { name = "openagent-core", extra = ["engine", "subscriptions"] },
+    { name = "openagent-core", extra = ["capabilities", "engine", "subscriptions"] },
     { name = "openagent-dashboards" },
     { name = "openagent-device-tools" },
     { name = "openagent-execution" },
@@ -2659,17 +2662,17 @@ requires-dist = [
     { name = "openagent-channel-bridges", url = "https://github.com/openagent-uno/openagent/releases/download/channel-bridges-v0.1.0-beta.36/openagent_channel_bridges-0.1.0b36-py3-none-any.whl?download=1" },
     { name = "openagent-client-transport", directory = "../../packages/client-transport" },
     { name = "openagent-connectors", url = "https://github.com/openagent-uno/openagent-tools/releases/download/connectors-v0.1.16/openagent_connectors-0.1.16-py3-none-any.whl?download=1" },
-    { name = "openagent-core", extras = ["engine", "subscriptions"], url = "https://github.com/openagent-uno/openagent-core/releases/download/v1.2.0/openagent_core-1.2.0-py3-none-any.whl?download=1" },
+    { name = "openagent-core", extras = ["capabilities", "engine", "subscriptions"], url = "https://github.com/openagent-uno/openagent-core/releases/download/v1.2.1/openagent_core-1.2.1-py3-none-any.whl?download=1" },
     { name = "openagent-dashboards", directory = "../../packages/dashboards" },
     { name = "openagent-device-tools", url = "https://github.com/openagent-uno/openagent-tools/releases/download/device-tools-v1.0.0-beta.26/openagent_device_tools-1.0.0b26-py3-none-any.whl?download=1" },
     { name = "openagent-execution", url = "https://github.com/openagent-uno/openagent-tools/releases/download/v1.0.0-beta.9/openagent_execution-1.0.0b5-py3-none-any.whl?download=1" },
-    { name = "openagent-gateway", url = "https://github.com/openagent-uno/openagent-core/releases/download/v1.2.0/openagent_gateway-1.2.0-py3-none-any.whl?download=1" },
-    { name = "openagent-host-tools", url = "https://github.com/openagent-uno/openagent/releases/download/host-tools-python-v1.0.0b22/openagent_host_tools-1.0.0b22-py3-none-any.whl?download=1" },
+    { name = "openagent-gateway", url = "https://github.com/openagent-uno/openagent-core/releases/download/v1.2.1/openagent_gateway-1.2.1-py3-none-any.whl?download=1" },
+    { name = "openagent-host-tools", url = "https://github.com/openagent-uno/openagent/releases/download/host-tools-python-v1.0.0/openagent_host_tools-1.0.0-py3-none-any.whl?download=1" },
     { name = "openagent-identity", directory = "../../packages/identity" },
     { name = "openagent-mcp", directory = "../mcp-bridge" },
     { name = "openagent-modules", specifier = "==1.1.0b12" },
     { name = "openagent-product-config", directory = "../../packages/product-config" },
-    { name = "openagent-storage-sqlite", url = "https://github.com/openagent-uno/openagent-core/releases/download/v1.2.0/openagent_storage_sqlite-1.2.0-py3-none-any.whl?download=1" },
+    { name = "openagent-storage-sqlite", url = "https://github.com/openagent-uno/openagent-core/releases/download/v1.2.1/openagent_storage_sqlite-1.2.1-py3-none-any.whl?download=1" },
     { name = "openagent-support-integration", directory = "../../packages/integrations/support" },
     { name = "openai", specifier = ">=1.0.0" },
     { name = "packaging", specifier = ">=21.0" },
@@ -2693,26 +2696,26 @@ provides-extras = ["telegram", "discord", "whatsapp", "slack", "acp", "voice", "
 
 [[package]]
 name = "openagent-gateway"
-version = "1.2.0"
-source = { url = "https://github.com/openagent-uno/openagent-core/releases/download/v1.2.0/openagent_gateway-1.2.0-py3-none-any.whl?download=1" }
+version = "1.2.1"
+source = { url = "https://github.com/openagent-uno/openagent-core/releases/download/v1.2.1/openagent_gateway-1.2.1-py3-none-any.whl?download=1" }
 dependencies = [
     { name = "aiohttp" },
     { name = "openagent-core" },
 ]
 wheels = [
-    { url = "https://github.com/openagent-uno/openagent-core/releases/download/v1.2.0/openagent_gateway-1.2.0-py3-none-any.whl?download=1", hash = "sha256:dcfdaf3f249e4e1777f28a2b7c069956cf59bee7430700ed63ae90cd29785434" },
+    { url = "https://github.com/openagent-uno/openagent-core/releases/download/v1.2.1/openagent_gateway-1.2.1-py3-none-any.whl?download=1", hash = "sha256:b68fe1a9d2f0553567a69a2f5daee49404e020830302f80716676aa2b677fdc5" },
 ]
 
 [package.metadata]
 requires-dist = [
     { name = "aiohttp", specifier = ">=3.10,<4" },
-    { name = "openagent-core", specifier = "==1.2.0" },
+    { name = "openagent-core", specifier = "==1.2.1" },
 ]
 
 [[package]]
 name = "openagent-host-tools"
-version = "1.0.0b22"
-source = { url = "https://github.com/openagent-uno/openagent/releases/download/host-tools-python-v1.0.0b22/openagent_host_tools-1.0.0b22-py3-none-any.whl?download=1" }
+version = "1.0.0"
+source = { url = "https://github.com/openagent-uno/openagent/releases/download/host-tools-python-v1.0.0/openagent_host_tools-1.0.0-py3-none-any.whl?download=1" }
 dependencies = [
     { name = "openagent-capability-host" },
     { name = "openagent-device-tools" },
@@ -2722,12 +2725,12 @@ dependencies = [
     { name = "openagent-tool-protocol" },
 ]
 wheels = [
-    { url = "https://github.com/openagent-uno/openagent/releases/download/host-tools-python-v1.0.0b22/openagent_host_tools-1.0.0b22-py3-none-any.whl?download=1", hash = "sha256:0f748dff78609cd6f6e9a54e03863f50e1f29fa61a2000746ab6a3b1d9165b2a" },
+    { url = "https://github.com/openagent-uno/openagent/releases/download/host-tools-python-v1.0.0/openagent_host_tools-1.0.0-py3-none-any.whl?download=1", hash = "sha256:74305a7af17bee7c85ba89b23ca2068afde962644d90087888f01142845ae430" },
 ]
 
 [package.metadata]
 requires-dist = [
-    { name = "openagent-capability-host", specifier = "==1.0.0b4" },
+    { name = "openagent-capability-host", specifier = "==1.0.0b6" },
     { name = "openagent-device-tools", specifier = "==1.0.0b26" },
     { name = "openagent-editor", specifier = "==1.0.0b3" },
     { name = "openagent-filesystem", specifier = "==1.0.0b4" },
@@ -2742,7 +2745,7 @@ provides-extras = ["build", "dev"]
 
 [[package]]
 name = "openagent-identity"
-version = "1.1.12"
+version = "1.1.13"
 source = { directory = "../../packages/identity" }
 dependencies = [
     { name = "aiohttp" },
@@ -2763,13 +2766,13 @@ requires-dist = [
     { name = "cryptography", marker = "platform_machine == 'x86_64' and sys_platform == 'darwin'", specifier = "==48.0.1" },
     { name = "cryptography", marker = "platform_machine == 'ARM64' and sys_platform == 'win32'", specifier = "==46.0.3" },
     { name = "iroh", specifier = "==0.35.0" },
-    { name = "openagent-core", specifier = "==1.2.0" },
+    { name = "openagent-core", specifier = "==1.2.1" },
     { name = "srptools", specifier = ">=1.0.1,<3" },
 ]
 
 [[package]]
 name = "openagent-mcp"
-version = "1.1.12"
+version = "1.1.13"
 source = { directory = "../mcp-bridge" }
 dependencies = [
     { name = "aiohttp" },
@@ -2788,7 +2791,7 @@ requires-dist = [
     { name = "cryptography", specifier = ">=42" },
     { name = "iroh", specifier = "==0.35.0" },
     { name = "mcp", marker = "extra == 'stdio'", specifier = ">=1.2" },
-    { name = "openagent-identity", specifier = "==1.1.12" },
+    { name = "openagent-identity", specifier = "==1.1.13" },
     { name = "pytest", marker = "extra == 'dev'", specifier = ">=8" },
     { name = "pytest-asyncio", marker = "extra == 'dev'", specifier = ">=0.23" },
     { name = "ruff", marker = "extra == 'dev'", specifier = ">=0.5" },
@@ -2798,12 +2801,12 @@ provides-extras = ["stdio", "dev"]
 [[package]]
 name = "openagent-module-attachments"
 version = "1.1.0b1"
-source = { url = "https://github.com/openagent-uno/openagent-core/releases/download/v1.2.0/openagent_module_attachments-1.1.0b1-py3-none-any.whl?download=1" }
+source = { url = "https://github.com/openagent-uno/openagent-core/releases/download/v1.2.1/openagent_module_attachments-1.1.0b1-py3-none-any.whl?download=1" }
 dependencies = [
     { name = "openagent-core", extra = ["engine"] },
 ]
 wheels = [
-    { url = "https://github.com/openagent-uno/openagent-core/releases/download/v1.2.0/openagent_module_attachments-1.1.0b1-py3-none-any.whl?download=1", hash = "sha256:7b6c01b6ba94558d39313fc6e7caf04071f2d98dc0cbfe7f5f0c98602a04d3ce" },
+    { url = "https://github.com/openagent-uno/openagent-core/releases/download/v1.2.1/openagent_module_attachments-1.1.0b1-py3-none-any.whl?download=1", hash = "sha256:1d9a592e312442a01670d1317d9d4868d62ea208b058adcdeb23f27f8431eb59" },
 ]
 
 [package.metadata]
@@ -2812,12 +2815,12 @@ requires-dist = [{ name = "openagent-core", extras = ["engine"], specifier = ">=
 [[package]]
 name = "openagent-module-budget"
 version = "1.1.0b1"
-source = { url = "https://github.com/openagent-uno/openagent-core/releases/download/v1.2.0/openagent_module_budget-1.1.0b1-py3-none-any.whl?download=1" }
+source = { url = "https://github.com/openagent-uno/openagent-core/releases/download/v1.2.1/openagent_module_budget-1.1.0b1-py3-none-any.whl?download=1" }
 dependencies = [
     { name = "openagent-core", extra = ["engine"] },
 ]
 wheels = [
-    { url = "https://github.com/openagent-uno/openagent-core/releases/download/v1.2.0/openagent_module_budget-1.1.0b1-py3-none-any.whl?download=1", hash = "sha256:06a7c1d96f82e4f85369b385961bb77bc2bc851be5fa6fa1edc2956b2d8839d1" },
+    { url = "https://github.com/openagent-uno/openagent-core/releases/download/v1.2.1/openagent_module_budget-1.1.0b1-py3-none-any.whl?download=1", hash = "sha256:8110bc32d932dfadc0c9559f7e906a77084365dd83cb3c390952f2defe838297" },
 ]
 
 [package.metadata]
@@ -2826,12 +2829,12 @@ requires-dist = [{ name = "openagent-core", extras = ["engine"], specifier = ">=
 [[package]]
 name = "openagent-module-delegation"
 version = "1.1.0b1"
-source = { url = "https://github.com/openagent-uno/openagent-core/releases/download/v1.2.0/openagent_module_delegation-1.1.0b1-py3-none-any.whl?download=1" }
+source = { url = "https://github.com/openagent-uno/openagent-core/releases/download/v1.2.1/openagent_module_delegation-1.1.0b1-py3-none-any.whl?download=1" }
 dependencies = [
     { name = "openagent-core", extra = ["engine"] },
 ]
 wheels = [
-    { url = "https://github.com/openagent-uno/openagent-core/releases/download/v1.2.0/openagent_module_delegation-1.1.0b1-py3-none-any.whl?download=1", hash = "sha256:745027cf4f26237a0fe28c17824bc8a9b7305cd680951a02202d72b9bc8d3fe4" },
+    { url = "https://github.com/openagent-uno/openagent-core/releases/download/v1.2.1/openagent_module_delegation-1.1.0b1-py3-none-any.whl?download=1", hash = "sha256:7acd443a137f7c26e8810229f4f8fcab54cc5545a9dadc12d6e6be5602528b7e" },
 ]
 
 [package.metadata]
@@ -2840,12 +2843,12 @@ requires-dist = [{ name = "openagent-core", extras = ["engine"], specifier = ">=
 [[package]]
 name = "openagent-module-events"
 version = "1.1.0b2"
-source = { url = "https://github.com/openagent-uno/openagent-core/releases/download/v1.2.0/openagent_module_events-1.1.0b2-py3-none-any.whl?download=1" }
+source = { url = "https://github.com/openagent-uno/openagent-core/releases/download/v1.2.1/openagent_module_events-1.1.0b2-py3-none-any.whl?download=1" }
 dependencies = [
     { name = "openagent-core", extra = ["engine"] },
 ]
 wheels = [
-    { url = "https://github.com/openagent-uno/openagent-core/releases/download/v1.2.0/openagent_module_events-1.1.0b2-py3-none-any.whl?download=1", hash = "sha256:237826d08aab4b56b07a9f40bdfb8d21de23eaf9c4b9de87c036bbe9364c37f5" },
+    { url = "https://github.com/openagent-uno/openagent-core/releases/download/v1.2.1/openagent_module_events-1.1.0b2-py3-none-any.whl?download=1", hash = "sha256:3b5c35580bce18d4d60b93e66a405efb6de4d0a85409469715eea4e262d47fd8" },
 ]
 
 [package.metadata]
@@ -2854,12 +2857,12 @@ requires-dist = [{ name = "openagent-core", extras = ["engine"], specifier = ">=
 [[package]]
 name = "openagent-module-logs"
 version = "1.1.0b1"
-source = { url = "https://github.com/openagent-uno/openagent-core/releases/download/v1.2.0/openagent_module_logs-1.1.0b1-py3-none-any.whl?download=1" }
+source = { url = "https://github.com/openagent-uno/openagent-core/releases/download/v1.2.1/openagent_module_logs-1.1.0b1-py3-none-any.whl?download=1" }
 dependencies = [
     { name = "openagent-core", extra = ["engine"] },
 ]
 wheels = [
-    { url = "https://github.com/openagent-uno/openagent-core/releases/download/v1.2.0/openagent_module_logs-1.1.0b1-py3-none-any.whl?download=1", hash = "sha256:44aaefb089a9f0083e8a9f6190980ed3a987f7bdbd632f538975b5d7d6e0482a" },
+    { url = "https://github.com/openagent-uno/openagent-core/releases/download/v1.2.1/openagent_module_logs-1.1.0b1-py3-none-any.whl?download=1", hash = "sha256:f29f1e5d33fec3b31f5f8f5bba4ef6dbba6d71ad5293f474049d4e6406c45c74" },
 ]
 
 [package.metadata]
@@ -2868,12 +2871,12 @@ requires-dist = [{ name = "openagent-core", extras = ["engine"], specifier = ">=
 [[package]]
 name = "openagent-module-mcp"
 version = "1.1.0b2"
-source = { url = "https://github.com/openagent-uno/openagent-core/releases/download/v1.2.0/openagent_module_mcp-1.1.0b2-py3-none-any.whl?download=1" }
+source = { url = "https://github.com/openagent-uno/openagent-core/releases/download/v1.2.1/openagent_module_mcp-1.1.0b2-py3-none-any.whl?download=1" }
 dependencies = [
     { name = "openagent-core", extra = ["engine"] },
 ]
 wheels = [
-    { url = "https://github.com/openagent-uno/openagent-core/releases/download/v1.2.0/openagent_module_mcp-1.1.0b2-py3-none-any.whl?download=1", hash = "sha256:99cc377d9174870dae5dfe2651f38b20428b28a64c0c60e91dfa97811d6f47a3" },
+    { url = "https://github.com/openagent-uno/openagent-core/releases/download/v1.2.1/openagent_module_mcp-1.1.0b2-py3-none-any.whl?download=1", hash = "sha256:b079caaa34074362094c1690114d2ef1e5f303e0ad54a5fe31bdd2ef240fe3d5" },
 ]
 
 [package.metadata]
@@ -2882,12 +2885,12 @@ requires-dist = [{ name = "openagent-core", extras = ["engine"], specifier = ">=
 [[package]]
 name = "openagent-module-models"
 version = "1.1.0b2"
-source = { url = "https://github.com/openagent-uno/openagent-core/releases/download/v1.2.0/openagent_module_models-1.1.0b2-py3-none-any.whl?download=1" }
+source = { url = "https://github.com/openagent-uno/openagent-core/releases/download/v1.2.1/openagent_module_models-1.1.0b2-py3-none-any.whl?download=1" }
 dependencies = [
     { name = "openagent-core", extra = ["engine"] },
 ]
 wheels = [
-    { url = "https://github.com/openagent-uno/openagent-core/releases/download/v1.2.0/openagent_module_models-1.1.0b2-py3-none-any.whl?download=1", hash = "sha256:0509c57941db466fa372c6771028e94ccba1a1c59095f8d48705dc1a271e087e" },
+    { url = "https://github.com/openagent-uno/openagent-core/releases/download/v1.2.1/openagent_module_models-1.1.0b2-py3-none-any.whl?download=1", hash = "sha256:d2a2c90f54e840305cdc0073dc2fcea88deb86919784ecf6a298704f6391b0e3" },
 ]
 
 [package.metadata]
@@ -2896,12 +2899,12 @@ requires-dist = [{ name = "openagent-core", extras = ["engine"], specifier = ">=
 [[package]]
 name = "openagent-module-ptc"
 version = "1.1.0b1"
-source = { url = "https://github.com/openagent-uno/openagent-core/releases/download/v1.2.0/openagent_module_ptc-1.1.0b1-py3-none-any.whl?download=1" }
+source = { url = "https://github.com/openagent-uno/openagent-core/releases/download/v1.2.1/openagent_module_ptc-1.1.0b1-py3-none-any.whl?download=1" }
 dependencies = [
     { name = "openagent-core", extra = ["engine"] },
 ]
 wheels = [
-    { url = "https://github.com/openagent-uno/openagent-core/releases/download/v1.2.0/openagent_module_ptc-1.1.0b1-py3-none-any.whl?download=1", hash = "sha256:612052f258b87d19b42f569b75a44f110baf254a76a70f0f3eecf95b8187cd0a" },
+    { url = "https://github.com/openagent-uno/openagent-core/releases/download/v1.2.1/openagent_module_ptc-1.1.0b1-py3-none-any.whl?download=1", hash = "sha256:f73c83c4fd644f4dc657dbb54625758d58959629a32b83f31887317535404bf2" },
 ]
 
 [package.metadata]
@@ -2910,12 +2913,12 @@ requires-dist = [{ name = "openagent-core", extras = ["engine"], specifier = ">=
 [[package]]
 name = "openagent-module-scheduler"
 version = "1.1.0b2"
-source = { url = "https://github.com/openagent-uno/openagent-core/releases/download/v1.2.0/openagent_module_scheduler-1.1.0b2-py3-none-any.whl?download=1" }
+source = { url = "https://github.com/openagent-uno/openagent-core/releases/download/v1.2.1/openagent_module_scheduler-1.1.0b2-py3-none-any.whl?download=1" }
 dependencies = [
     { name = "openagent-core", extra = ["engine"] },
 ]
 wheels = [
-    { url = "https://github.com/openagent-uno/openagent-core/releases/download/v1.2.0/openagent_module_scheduler-1.1.0b2-py3-none-any.whl?download=1", hash = "sha256:682c9f43f2da0d0e57b7c295c848132338b84e2dcd7d54121ea344094dbb25b1" },
+    { url = "https://github.com/openagent-uno/openagent-core/releases/download/v1.2.1/openagent_module_scheduler-1.1.0b2-py3-none-any.whl?download=1", hash = "sha256:1a09e4e951204596684cbeb8365588d66fc3f9aea457200e8bcd0db7b7dffef6" },
 ]
 
 [package.metadata]
@@ -2924,12 +2927,12 @@ requires-dist = [{ name = "openagent-core", extras = ["engine"], specifier = ">=
 [[package]]
 name = "openagent-module-search"
 version = "1.1.0b3"
-source = { url = "https://github.com/openagent-uno/openagent-core/releases/download/v1.2.0/openagent_module_search-1.1.0b3-py3-none-any.whl?download=1" }
+source = { url = "https://github.com/openagent-uno/openagent-core/releases/download/v1.2.1/openagent_module_search-1.1.0b3-py3-none-any.whl?download=1" }
 dependencies = [
     { name = "openagent-core" },
 ]
 wheels = [
-    { url = "https://github.com/openagent-uno/openagent-core/releases/download/v1.2.0/openagent_module_search-1.1.0b3-py3-none-any.whl?download=1", hash = "sha256:2862eddf6344f3727bf3d0ab6344b5ac02622901808ddd8b0725b542ba73573f" },
+    { url = "https://github.com/openagent-uno/openagent-core/releases/download/v1.2.1/openagent_module_search-1.1.0b3-py3-none-any.whl?download=1", hash = "sha256:bfdc28880e671c2718213c9dad4302923c42b1a14a3e514d95684ce2d574d478" },
 ]
 
 [package.metadata]
@@ -2938,12 +2941,12 @@ requires-dist = [{ name = "openagent-core", specifier = ">=1.1.0b1,<2" }]
 [[package]]
 name = "openagent-module-sessions"
 version = "1.1.0b6"
-source = { url = "https://github.com/openagent-uno/openagent-core/releases/download/v1.2.0/openagent_module_sessions-1.1.0b6-py3-none-any.whl?download=1" }
+source = { url = "https://github.com/openagent-uno/openagent-core/releases/download/v1.2.1/openagent_module_sessions-1.1.0b6-py3-none-any.whl?download=1" }
 dependencies = [
     { name = "openagent-core" },
 ]
 wheels = [
-    { url = "https://github.com/openagent-uno/openagent-core/releases/download/v1.2.0/openagent_module_sessions-1.1.0b6-py3-none-any.whl?download=1", hash = "sha256:b7dc525f49b613400df26aee1743684f123dc2395232e8ce4fc6f93a785b761b" },
+    { url = "https://github.com/openagent-uno/openagent-core/releases/download/v1.2.1/openagent_module_sessions-1.1.0b6-py3-none-any.whl?download=1", hash = "sha256:1763273573d0b7c90797e5fe5d84bdd69172fc8fc0750bf48d574d95167b5668" },
 ]
 
 [package.metadata]
@@ -2952,12 +2955,12 @@ requires-dist = [{ name = "openagent-core", specifier = ">=1.1.0b1,<2" }]
 [[package]]
 name = "openagent-module-skills"
 version = "1.1.0b1"
-source = { url = "https://github.com/openagent-uno/openagent-core/releases/download/v1.2.0/openagent_module_skills-1.1.0b1-py3-none-any.whl?download=1" }
+source = { url = "https://github.com/openagent-uno/openagent-core/releases/download/v1.2.1/openagent_module_skills-1.1.0b1-py3-none-any.whl?download=1" }
 dependencies = [
     { name = "openagent-core", extra = ["engine"] },
 ]
 wheels = [
-    { url = "https://github.com/openagent-uno/openagent-core/releases/download/v1.2.0/openagent_module_skills-1.1.0b1-py3-none-any.whl?download=1", hash = "sha256:6a9086e34de305a51e4e1faf3c91a103c7fb75448a9b29dc8da8bd01399368da" },
+    { url = "https://github.com/openagent-uno/openagent-core/releases/download/v1.2.1/openagent_module_skills-1.1.0b1-py3-none-any.whl?download=1", hash = "sha256:9dee4bb6fca9dba4948289d670410494b2251de215ce888efb58dbfc9c8bb3a5" },
 ]
 
 [package.metadata]
@@ -2966,12 +2969,12 @@ requires-dist = [{ name = "openagent-core", extras = ["engine"], specifier = ">=
 [[package]]
 name = "openagent-module-tool-discovery"
 version = "1.1.0b4"
-source = { url = "https://github.com/openagent-uno/openagent-core/releases/download/v1.2.0/openagent_module_tool_discovery-1.1.0b4-py3-none-any.whl?download=1" }
+source = { url = "https://github.com/openagent-uno/openagent-core/releases/download/v1.2.1/openagent_module_tool_discovery-1.1.0b4-py3-none-any.whl?download=1" }
 dependencies = [
     { name = "openagent-core", extra = ["engine"] },
 ]
 wheels = [
-    { url = "https://github.com/openagent-uno/openagent-core/releases/download/v1.2.0/openagent_module_tool_discovery-1.1.0b4-py3-none-any.whl?download=1", hash = "sha256:cb6c51f06f6a5e7b0b85a6d48872189f780c92ea54131737b466b4696c5047ee" },
+    { url = "https://github.com/openagent-uno/openagent-core/releases/download/v1.2.1/openagent_module_tool_discovery-1.1.0b4-py3-none-any.whl?download=1", hash = "sha256:aacc9cff0e32e124a1a20dc6d0dab26264b54a5f4c74e0779bf8e949dfd65978" },
 ]
 
 [package.metadata]
@@ -2980,12 +2983,12 @@ requires-dist = [{ name = "openagent-core", extras = ["engine"], specifier = ">=
 [[package]]
 name = "openagent-module-vault"
 version = "1.1.0b7"
-source = { url = "https://github.com/openagent-uno/openagent-core/releases/download/v1.2.0/openagent_module_vault-1.1.0b7-py3-none-any.whl?download=1" }
+source = { url = "https://github.com/openagent-uno/openagent-core/releases/download/v1.2.1/openagent_module_vault-1.1.0b7-py3-none-any.whl?download=1" }
 dependencies = [
     { name = "openagent-core", extra = ["engine"] },
 ]
 wheels = [
-    { url = "https://github.com/openagent-uno/openagent-core/releases/download/v1.2.0/openagent_module_vault-1.1.0b7-py3-none-any.whl?download=1", hash = "sha256:4589054058e737db8e5bc1964179c0631f53db2550307b600c46b3ca475c4cbc" },
+    { url = "https://github.com/openagent-uno/openagent-core/releases/download/v1.2.1/openagent_module_vault-1.1.0b7-py3-none-any.whl?download=1", hash = "sha256:b4895dc75c8cb3ccd8345964607367c89abc75a60e2ee8b7972e470f459cbe01" },
 ]
 
 [package.metadata]
@@ -2994,12 +2997,12 @@ requires-dist = [{ name = "openagent-core", extras = ["engine"], specifier = ">=
 [[package]]
 name = "openagent-module-workflows"
 version = "1.1.0b2"
-source = { url = "https://github.com/openagent-uno/openagent-core/releases/download/v1.2.0/openagent_module_workflows-1.1.0b2-py3-none-any.whl?download=1" }
+source = { url = "https://github.com/openagent-uno/openagent-core/releases/download/v1.2.1/openagent_module_workflows-1.1.0b2-py3-none-any.whl?download=1" }
 dependencies = [
     { name = "openagent-core", extra = ["engine"] },
 ]
 wheels = [
-    { url = "https://github.com/openagent-uno/openagent-core/releases/download/v1.2.0/openagent_module_workflows-1.1.0b2-py3-none-any.whl?download=1", hash = "sha256:a834b7d54020dbab4ee161dd29e61060a8d72ded78ae2241f6ce495370019b29" },
+    { url = "https://github.com/openagent-uno/openagent-core/releases/download/v1.2.1/openagent_module_workflows-1.1.0b2-py3-none-any.whl?download=1", hash = "sha256:7ac93c61b47aba2c63b54ec0e92cba9e64ead2a8e56a1f8166f99aa498ac3ced" },
 ]
 
 [package.metadata]
@@ -3008,12 +3011,12 @@ requires-dist = [{ name = "openagent-core", extras = ["engine"], specifier = ">=
 [[package]]
 name = "openagent-modules"
 version = "1.1.0b12"
-source = { url = "https://github.com/openagent-uno/openagent-core/releases/download/v1.2.0/openagent_modules-1.1.0b12-py3-none-any.whl?download=1" }
+source = { url = "https://github.com/openagent-uno/openagent-core/releases/download/v1.2.1/openagent_modules-1.1.0b12-py3-none-any.whl?download=1" }
 dependencies = [
     { name = "openagent-modules-full" },
 ]
 wheels = [
-    { url = "https://github.com/openagent-uno/openagent-core/releases/download/v1.2.0/openagent_modules-1.1.0b12-py3-none-any.whl?download=1", hash = "sha256:1a7bd0f61922c890a791a975796ec0fa74e17838435aa623915787c88973c87b" },
+    { url = "https://github.com/openagent-uno/openagent-core/releases/download/v1.2.1/openagent_modules-1.1.0b12-py3-none-any.whl?download=1", hash = "sha256:ec2969a9baba0738e1c3a228fbfb2d7c430c6d390f33b7c1be4323414ff36ff3" },
 ]
 
 [package.metadata]
@@ -3022,7 +3025,7 @@ requires-dist = [{ name = "openagent-modules-full", specifier = "==1.1.0b12" }]
 [[package]]
 name = "openagent-modules-full"
 version = "1.1.0b12"
-source = { url = "https://github.com/openagent-uno/openagent-core/releases/download/v1.2.0/openagent_modules_full-1.1.0b12-py3-none-any.whl?download=1" }
+source = { url = "https://github.com/openagent-uno/openagent-core/releases/download/v1.2.1/openagent_modules_full-1.1.0b12-py3-none-any.whl?download=1" }
 dependencies = [
     { name = "openagent-module-attachments" },
     { name = "openagent-module-budget" },
@@ -3041,7 +3044,7 @@ dependencies = [
     { name = "openagent-module-workflows" },
 ]
 wheels = [
-    { url = "https://github.com/openagent-uno/openagent-core/releases/download/v1.2.0/openagent_modules_full-1.1.0b12-py3-none-any.whl?download=1", hash = "sha256:aab330ac1c42225a899aaa4878ccc8a07226d055c989e5cc3789ca8fc03542a6" },
+    { url = "https://github.com/openagent-uno/openagent-core/releases/download/v1.2.1/openagent_modules_full-1.1.0b12-py3-none-any.whl?download=1", hash = "sha256:e3a2ab28464390493a4fb7a7dbccdf54d2bc2137cf81bf60e7f189ef40bf54ae" },
 ]
 
 [package.metadata]
@@ -3098,32 +3101,32 @@ requires-dist = [{ name = "openagent-tool-protocol", specifier = "==1.0.0b2" }]
 
 [[package]]
 name = "openagent-storage-sqlite"
-version = "1.2.0"
-source = { url = "https://github.com/openagent-uno/openagent-core/releases/download/v1.2.0/openagent_storage_sqlite-1.2.0-py3-none-any.whl?download=1" }
+version = "1.2.1"
+source = { url = "https://github.com/openagent-uno/openagent-core/releases/download/v1.2.1/openagent_storage_sqlite-1.2.1-py3-none-any.whl?download=1" }
 dependencies = [
     { name = "openagent-core" },
 ]
 wheels = [
-    { url = "https://github.com/openagent-uno/openagent-core/releases/download/v1.2.0/openagent_storage_sqlite-1.2.0-py3-none-any.whl?download=1", hash = "sha256:20fde9ec85658592fb6d7400cc6bddf903c40f9055dabd24d622bd08d959e970" },
+    { url = "https://github.com/openagent-uno/openagent-core/releases/download/v1.2.1/openagent_storage_sqlite-1.2.1-py3-none-any.whl?download=1", hash = "sha256:12a5ef4f4fa259481b67fb9612f23e6d087580cbeee291925b31e0bf3108f9db" },
 ]
 
 [package.metadata]
 requires-dist = [
-    { name = "openagent-core", specifier = "==1.2.0" },
+    { name = "openagent-core", specifier = "==1.2.1" },
     { name = "psycopg", marker = "extra == 'postgres-migration'", specifier = ">=3.2,<4" },
 ]
 provides-extras = ["postgres-migration"]
 
 [[package]]
 name = "openagent-support-integration"
-version = "1.1.12"
+version = "1.1.13"
 source = { directory = "../../packages/integrations/support" }
 dependencies = [
     { name = "openagent-core", extra = ["engine"] },
 ]
 
 [package.metadata]
-requires-dist = [{ name = "openagent-core", extras = ["engine"], specifier = "==1.2.0" }]
+requires-dist = [{ name = "openagent-core", extras = ["engine"], specifier = "==1.2.1" }]
 
 [[package]]
 name = "openagent-tool-protocol"

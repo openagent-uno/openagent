@@ -2,6 +2,7 @@
 from __future__ import annotations
 import argparse
 import hashlib
+import inspect
 import json
 from pathlib import Path
 import re
@@ -56,6 +57,35 @@ def verify_stable_core(server_pins, cli_pins) -> None:
             raise ValueError(f'{name} must come from the stable Core {version} release')
 
 
+def verify_stable_host_tools(server_pins, cli_pins) -> None:
+    """Keep both entry points on one Python host and placement protocol."""
+    names = {'openagent-host-tools', 'openagent-capability-host'}
+
+    def selected(pins):
+        return {name: (url, digest) for name, url, digest in pins if name in names}
+
+    hosts = selected(server_pins)
+    if hosts.keys() != names or hosts != selected(cli_pins):
+        raise ValueError('Server and CLI must use the same host packages and hashes')
+    guest = hosts['openagent-host-tools'][0].removesuffix('?download=1')
+    version = Path(urlsplit(guest).path).parent.name.removeprefix('host-tools-python-v')
+    expected = (f'https://github.com/openagent-uno/openagent/releases/download/host-tools-python-v{version}/'
+                f'openagent_host_tools-{version}-py3-none-any.whl')
+    if not re.fullmatch(r'[0-9]+\.[0-9]+\.[0-9]+', version) or guest != expected:
+        raise ValueError('The Python host must come from its stable release')
+
+
+def verify_installed_host_protocol() -> None:
+    """Check the installed remote transport without starting a device session."""
+    from openagent_capability_host import CapabilityHost
+    from openagent_capability_host.stdio import serve
+
+    inspect.signature(serve).bind(None, None, None)
+    inspect.signature(CapabilityHost.call).bind(
+        None, "filesystem", "read", {}, principal="reader", ceiling="read", control_epoch=1,
+    )
+
+
 def qualify(wheels: Path) -> None:
     manifest = json.loads((wheels/'manifest.json').read_text())
     sha = subprocess.check_output(['git','rev-parse','HEAD'],cwd=ROOT,text=True).strip()
@@ -88,7 +118,9 @@ def qualify(wheels: Path) -> None:
             source_pins = [resolved.get(name, (name, location, digest)) for name, location, digest in source_pins]
         if re.fullmatch(r'[0-9]+\.[0-9]+\.[0-9]+', version):
             cli = tomllib.loads((ROOT/'apps/cli/pyproject.toml').read_text())
-            verify_stable_core(source_pins, pinned_external_wheels(cli))
+            cli_pins = pinned_external_wheels(cli)
+            verify_stable_core(source_pins, cli_pins)
+            verify_stable_host_tools(source_pins, cli_pins)
         for name, location, digest in source_pins:
             with urlopen(location,timeout=120) as response:
                 payload = response.read((64 << 20) + 1)
@@ -107,6 +139,7 @@ def qualify(wheels: Path) -> None:
     for module in ['openagent_server', 'openagent_cli', 'openagent_mcp', 'openagent_client_transport']:
         assert importlib.import_module(module).__version__ == version, module
     assert importlib.metadata.version('openagent-product-config') == config_version
+    verify_installed_host_protocol()
     subprocess.run([sys.executable,'-m','pytest','tests','-q'],cwd=ROOT,check=True)
     # These deterministic product suites use the server's test registry.
     import asyncio
