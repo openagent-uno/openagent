@@ -56,8 +56,7 @@ function setup(t) {
 }
 const flush = async () => { for (let i = 0; i < 10; i++) await Promise.resolve(); };
 
-test('only the owning account and session recover interrupted text and CAS references until revocation or logout', t => {
-  const { sockets } = setup(t);
+function tabStorage(t) {
   const stored = new Map();
   const previous = Object.getOwnPropertyDescriptor(globalThis, 'sessionStorage');
   Object.defineProperty(globalThis, 'sessionStorage', { configurable: true, value: {
@@ -67,6 +66,36 @@ test('only the owning account and session recover interrupted text and CAS refer
     if (previous) Object.defineProperty(globalThis, 'sessionStorage', previous);
     else delete globalThis.sessionStorage;
   });
+  return stored;
+}
+
+test('reloading a local draft remembers only its ID for the same account until creation or logout', t => {
+  setup(t);
+  const stored = tabStorage(t);
+  setOutboxAccount('owner');
+  t.after(() => { clearInterruptedAccount('owner'); setOutboxAccount(null); });
+  const state = useChat.getState();
+  const id = state.createSession();
+  state.setDraftInput(id, 'unsent content');
+  assert.deepEqual([...stored.values()], [JSON.stringify([id])]);
+  const reopen = owner => {
+    state.clearAll();
+    setOutboxAccount(owner);
+    state.setActiveSession(id);
+    return !!useChat.getState().sessions.find(s => s.id === id).localDraft;
+  };
+  assert.equal(reopen('other'), false);
+  assert.equal(reopen('owner'), true);
+  state.hydrateFromServer([{ session_id: id, title: 'Confirmed' }]);
+  assert.equal(reopen('owner'), false);
+  state.createSession();
+  clearInterruptedAccount('owner');
+  assert.equal(stored.size, 0);
+});
+
+test('only the owning account and session recover interrupted text and CAS references until revocation or logout', t => {
+  const { sockets } = setup(t);
+  const stored = tabStorage(t);
   const input = { id: 'request', role: 'user', text: 'My sample', timestamp: 18, delivery: 'failed', retryable: true,
     attachments: [{ type: 'file', filename: 'sample.txt', artifact_id: 'art_sample', path: '/internal/only', data: 'raw-bytes' }] };
   const restored = id => reconcileInterrupted({ id, messages: [] }, []) ?? [];

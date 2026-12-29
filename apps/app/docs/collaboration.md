@@ -89,6 +89,13 @@ still uses the full reply. Tool identities are scoped to their run. Native
 voice and legacy replay use the turn ID when available, otherwise only the
 current open input can match. Repeating a completed prompt starts a new turn.
 
+The observer skips local drafts until the gateway confirms creation. To
+preserve this distinction after reloading an empty chat URL, web and desktop
+keep up to 32 draft IDs per account in tab storage. The marker contains no
+message text and grants no access. Server confirmation, explicit withdrawal,
+deletion and logout retire it. A deep link without a matching marker follows
+the usual access checks.
+
 New conversations keep their placeholder through technical commands such as
 `/model`. The first meaningful request supplies a compact word-boundary title;
 the same rule repairs older session-id or slash-command titles and persists the

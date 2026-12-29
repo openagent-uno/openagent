@@ -35,10 +35,40 @@ function write(id: string, rows: Entry[]) {
   } catch { /* Keep this renderer's in-memory copy when storage is unavailable. */ }
 }
 
-export function clearInterruptedAccount(id: string) { write(id, []); }
+// A reload preserves the chat URL but drops the in-memory localDraft flag.
+// Only remember IDs generated in this tab, never prompt contents or grants.
+const draftKey = (id: string) => 'oa.local-chat-ids.v1.' + id;
+function draftIds(owner: string): string[] {
+  try {
+    const ids = JSON.parse(globalThis.sessionStorage?.getItem(draftKey(owner)) ?? '[]');
+    if (Array.isArray(ids)) return ids.filter(id => typeof id === 'string' && /^session-\d+$/.test(id));
+  } catch { /* No tab storage on native or in some private windows. */ }
+  return [];
+}
+
+export function isLocalDraft(id: string) {
+  return !!account && draftIds(account).includes(id);
+}
+
+export function markLocalDraft(id: string, local: boolean, owner = account) {
+  if (!owner) return;
+  const ids = draftIds(owner);
+  if (local === ids.includes(id)) return;
+  const next = local ? [...ids, id].slice(-32) : ids.filter(value => value !== id);
+  try {
+    if (next.length) globalThis.sessionStorage?.setItem(draftKey(owner), JSON.stringify(next));
+    else globalThis.sessionStorage?.removeItem(draftKey(owner));
+  } catch { /* The in-memory chat state still protects this draft. */ }
+}
+
+export function clearInterruptedAccount(id: string) {
+  write(id, []);
+  try { globalThis.sessionStorage?.removeItem(draftKey(id)); } catch { /* No tab storage. */ }
+}
 
 export function forgetInterrupted(sessionId: string, requestId?: string, owner = account) {
   if (!owner) return;
+  if (!requestId) markLocalDraft(sessionId, false, owner);
   const rows = entries(owner);
   const remaining = rows.filter(row => row.sessionId !== sessionId || (requestId && row.message.id !== requestId));
   if (remaining.length !== rows.length) write(owner, remaining);

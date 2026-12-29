@@ -125,7 +125,10 @@ async function openTranscript(page, { anchor, live = false, pausedRequest, share
     socket.send(JSON.stringify({ type: 'auth_ok', shared: true }));
     socket.onMessage(data => {
       const request = JSON.parse(String(data));
-      if (request.type === 'observe' && request.sessions.includes(sessionId)) gateway.sharedSocket = socket;
+      if (request.type === 'observe') {
+        if (request.sessions.includes(sessionId)) gateway.sharedSocket = socket;
+        gateway.onObservation?.(request, socket);
+      }
     });
   });
   gateway.pausedRequest = pausedRequest;
@@ -718,6 +721,67 @@ test('anchored cards and interrupted replies stay in order after reconnect and r
     expect(gateway.messagePages.every(entry => entry.interleaved && entry.rows.length === 3)).toBe(true);
     expect(errors).toEqual([]);
   } finally {
+    await gateway.close();
+  }
+});
+
+for (const reload of [false, true]) test('a new chat waits for creation before observing and still honors revocation' + (reload ? ' after reloading the draft' : ''), async ({ page }) => {
+  const { gateway, errors } = await openTranscript(page, { sharedDelivery: true });
+  const release = Promise.withResolvers();
+  let created = false;
+  let draftId;
+  let reader;
+  const early = [];
+  const posts = [];
+  const prompt = 'First request in the new chat';
+  try {
+    gateway.onObservation = (request, socket) => {
+      const ids = new Set([...request.sessions, request.focus?.id]);
+      for (const id of ids) {
+        if (!id?.startsWith('session-')) continue;
+        if (!created) {
+          early.push(id);
+          socket.send(JSON.stringify({ type: 'shared_revoked', session_id: id }));
+        } else if (id === draftId) reader = socket;
+      }
+    };
+    await page.route(/\/api\/sessions\/session-\d+$/, async route => {
+      if (route.request().method() === 'GET') return route.fulfill({ status: 404, json: {} });
+      if (route.request().method() !== 'PATCH') return route.abort();
+      draftId = new URL(route.request().url()).pathname.split('/').at(-1);
+      await release.promise;
+      created = true;
+      return route.fulfill({ json: { session_id: draftId } });
+    });
+    await page.route('**/api/collaboration/turns', route => {
+      const body = route.request().postDataJSON();
+      posts.push(body);
+      return route.fulfill({ json: { session_id: body.session_id, request_id: body.request_id, pending: true } });
+    });
+    await expect(page.getByText(conclusion, { exact: true })).toBeVisible();
+    await page.getByRole('button', { name: 'New session', exact: true }).first().click();
+    if (reload) {
+      await expect(page).toHaveURL(/session=session-\d+/);
+      await page.reload();
+      await expect(page.locator('textarea').last()).toBeVisible();
+      expect(early).toEqual([]);
+    }
+    await page.locator('textarea').last().fill(prompt);
+    await page.getByLabel('Send message', { exact: true }).click();
+    await expect.poll(() => early.length ? 'revoked' : !!draftId).toBe(true);
+    const row = page.getByTestId('oa-user-message').filter({ hasText: prompt });
+    await expect(row).toBeVisible();
+    expect(early).toEqual([]);
+    expect(posts).toHaveLength(0);
+    release.resolve();
+    await expect.poll(() => !!reader && posts.length).toBe(1);
+    expect(early).toEqual([]);
+    expect(posts[0]).toMatchObject({ session_id: draftId, message: prompt });
+    reader.send(JSON.stringify({ type: 'shared_revoked', session_id: draftId }));
+    await expect(row).toHaveCount(0);
+    expect(errors).toEqual([]);
+  } finally {
+    release.resolve();
     await gateway.close();
   }
 });

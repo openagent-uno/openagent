@@ -4,7 +4,7 @@
 
 import { create } from 'zustand';
 import { discardDraftFiles } from './attachmentDrafts';
-import { forgetInterrupted, reconcileInterrupted, rememberInterrupted } from './interruptedSends';
+import { forgetInterrupted, isLocalDraft, markLocalDraft, reconcileInterrupted, rememberInterrupted } from './interruptedSends';
 import { resetSessionReadAccess, sessionIsRevoked, sessionReadGuard } from './sessionReadAccess';
 import { hasTerminalReply, isFailureReply, mergeOutboundTranscript, mergeSharedTranscript, reconcileSharedReplies, replySegments } from '../../common/shared-transcript';
 import {
@@ -1167,6 +1167,7 @@ export const useChat = create<ChatState>((set, get) => ({
 
   createSession: () => {
     const id = sessionId();
+    markLocalDraft(id, true);
     const session: ChatSession = {
       id,
       title: 'New Chat',
@@ -1195,6 +1196,7 @@ export const useChat = create<ChatState>((set, get) => ({
     // Infer the label/origin from the id shape so a child opened straight from
     // a deep link is correct before any (origin-bearing) metadata loads.
     const stub = childStubFor(id);
+    if (!known && !sessionIsRevoked(id) && isLocalDraft(id)) stub.localDraft = true;
     const sessions = known
       ? state.sessions
       : [...state.sessions, { id, messages: [], isProcessing: false, ...stub } as ChatSession];
@@ -1205,6 +1207,7 @@ export const useChat = create<ChatState>((set, get) => ({
         se.id === id && se.hasUnread ? { ...se, hasUnread: false } : se,
       ),
     });
+    if (sessions.find(session => session.id === id)?.localDraft) return;
     // Fetch run history from the server when switching to a hydrated
     // session that hasn't loaded its messages yet (e.g. from a previous run
     // that survived in the server's session store, or a just-created child
@@ -1310,6 +1313,7 @@ export const useChat = create<ChatState>((set, get) => ({
           // Merge metadata only; never touch messages/isProcessing/draftInput.
           // Backfill a real title only onto a placeholder stub, so a
           // user-renamed chat title is never overwritten by a re-hydrate.
+          if (se.localDraft) markLocalDraft(se.id, false);
           const { title: serverTitle, ...rest } = meta;
           const titlePatch = serverTitle && (se.title === 'Sub-agent' || se.title === 'New Chat')
             ? { title: serverTitle } : {};
@@ -1559,7 +1563,10 @@ export const useChat = create<ChatState>((set, get) => ({
         sessions: baseSessions.map((ses) => {
           if (ses.id !== sessionId) return ses;
           if (replaceFrom < 0 || !active) ses = applyDelta(ses, pending, s.activeSessionId);
-          if (live.messages.length) ses = { ...ses, localDraft: false };
+          if (live.messages.length && ses.localDraft) {
+            markLocalDraft(sessionId, false);
+            ses = { ...ses, localDraft: false };
+          }
           if (!active || !liveSnapshotHasReplayContent(frames)) {
             shouldReconcile = true;
             return clearLiveFlags(ses, contextReport);
@@ -1598,8 +1605,9 @@ export const useChat = create<ChatState>((set, get) => ({
   handleServerMessage: (msg) => set((s) => {
     const sessionId = (msg as { session_id?: string }).session_id;
     if (sessionId && sessionIsRevoked(sessionId)) return {};
-    if (sessionId && ['status', 'reasoning', 'delta', 'response', 'seed', 'text_final'].includes(msg.type)
+    if (sessionId && ['status', 'reasoning', 'delta', 'response', 'seed', 'text_final', 'command_result'].includes(msg.type)
         && s.sessions.some(session => session.id === sessionId && session.localDraft)) {
+      markLocalDraft(sessionId, false);
       s = { ...s, sessions: s.sessions.map(session => session.id === sessionId
         ? { ...session, localDraft: false } : session) };
     }
@@ -2296,6 +2304,7 @@ function submitTypedChat(connection: OpenAgentWS, sessionId: string, text: strin
     },
     onSessionReady: () => {
       if (!current()) return;
+      markLocalDraft(sessionId, false);
       useChat.setState(state => {
         if (!state.sessions.some(session => session.id === sessionId && session.localDraft)) return state;
         return { sessions: state.sessions.map(session => session.id === sessionId
