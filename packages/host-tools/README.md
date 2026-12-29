@@ -121,7 +121,13 @@ than treating it as diagnostic text.
 
 ### Python task guest
 
-The [stable 1.0.0 guest](https://github.com/openagent-uno/openagent/releases/tag/host-tools-python-v1.0.0)
+The [stable 1.0.1 guest](https://github.com/openagent-uno/openagent/releases/tag/host-tools-python-v1.0.1)
+uses [Shell 1.0.0](https://github.com/openagent-uno/openagent-tools/releases/tag/v1.0.0).
+The host reports a running background command as kept work after the call
+returns. This protects the machine from idle suspension until the command
+exits. The installed guest test exercises both transitions with a real process.
+
+Like the 1.0.0 guest, this release
 uses the capability host published with [Core 1.2.0](https://github.com/openagent-uno/openagent-core/releases/tag/v1.2.0).
 It includes the placement transport and enforces the read-only ceiling and
 controller generation on shared computers. Upgrade the guest with its complete

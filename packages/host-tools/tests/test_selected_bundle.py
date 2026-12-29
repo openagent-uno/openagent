@@ -1,3 +1,4 @@
+import asyncio
 from pathlib import Path
 import json
 import os
@@ -13,6 +14,39 @@ def test_guest_installs_the_placement_transport():
     from openagent_capability_host.stdio import serve
 
     assert callable(serve)
+
+
+@pytest.mark.asyncio
+async def test_guest_stays_busy_until_background_work_finishes(tmp_path: Path):
+    host = CapabilityHost(paths=HostPaths(tmp_path / "profile"), cwd=tmp_path, builtin_names=("shell",))
+    # Keep the process alive until after the host has reported activity. A
+    # short fixed sleep could race on a busy runner and miss a false idle.
+    (tmp_path / "worker.py").write_text(
+        "import pathlib, time\n"
+        "deadline = time.monotonic() + 30\n"
+        "while not pathlib.Path('finish').exists() and time.monotonic() < deadline:\n"
+        "    time.sleep(0.05)\n"
+        "pathlib.Path('done').touch()\n"
+    )
+    try:
+        await host.start()
+        await host.set_consent(True)
+        result = await host.call(
+            "shell", "shell_exec",
+            {"command": f'"{sys.executable}" worker.py', "run_in_background": True},
+            principal="owner", idempotency_key="start",
+        )
+        assert not result.is_error
+        activity = await host.activity()
+        assert activity["busy"] and activity["active_calls"] == 0
+        assert activity["kept"] == [{"server": "shell", "kind": "background_shell", "count": 1}]
+        (tmp_path / "finish").touch()
+        async with asyncio.timeout(10):
+            while (await host.activity())["busy"]:
+                await asyncio.sleep(0.05)
+        assert (tmp_path / "done").exists()
+    finally:
+        await host.close()
 
 
 @pytest.mark.asyncio
