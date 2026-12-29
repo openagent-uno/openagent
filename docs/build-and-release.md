@@ -31,8 +31,9 @@ its Core constraints. Development builds may discover published Core and
 Channel Bridges previews. Connectors use their stable family.
 
 For a stable Server and CLI release, use `--locked-upstream`. The release
-workflow checks the source locks and bootstraps the test environment from
-a checksum-pinned stable installer. Before installing the candidate wheels,
+workflow checks the source locks and uses the published installer stored in
+the exact commit under test. The installer verifies the release manifests
+and package hashes. Before installing the candidate wheels,
 `scripts/qualify_python_product.py` checks that both entry points select
 identical URLs and hashes for Core, SDK, Gateway and SQLite. Their filenames
 must carry the same stable version as the Core release tag. Optional modules

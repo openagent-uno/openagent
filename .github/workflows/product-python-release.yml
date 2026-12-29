@@ -65,9 +65,9 @@ jobs:
         env:
           OPENAGENT_INSTALL_GITHUB_TOKEN: ${{ github.token }}
         run: |
-          curl --fail --location --retry 3 https://github.com/openagent-uno/openagent/releases/download/v1.1.11/install.sh -o "$RUNNER_TEMP/bootstrap.sh"
-          echo "6c4479b0bc03d7941a2e7137e603eb7dc0c11aaa49f8ab0fcae2277d4e9b8f72  $RUNNER_TEMP/bootstrap.sh" | sha256sum --check
-          # This stable installer handles the API token directly. Run the verified bytes.
+          # The published installer is already pinned by the exact commit under test.
+          git show "${GITHUB_SHA}:docs/site/public/install.sh" > "$RUNNER_TEMP/bootstrap.sh"
+          sh -n "$RUNNER_TEMP/bootstrap.sh"
           for attempt in 1 2 3 4; do
             rm -rf "$RUNNER_TEMP/qualified-base" "$RUNNER_TEMP/qualified-bin"
             if OPENAGENT_INSTALL_ROOT="$RUNNER_TEMP/qualified-base" sh "$RUNNER_TEMP/bootstrap.sh" --server --prefix "$RUNNER_TEMP/qualified-bin"; then
