@@ -672,9 +672,11 @@ test('anchored cards and interrupted replies stay in order after reconnect and r
   });
   const rows = [
     { ...prompt, transcript_after: [
+      projection(prompt, 'lead', 'assistant', 'complete', { completeness: 'partial', text: 'I will inspect it.' }),
       projection(prompt, 'lookup', 'tool', 'complete', { tool_summary: {
         id: 'lookup', tool_call_id: 'lookup-call', tool_name: 'read_file', status: 'success',
       } }),
+      projection(prompt, 'between', 'assistant', 'complete', { completeness: 'partial', text: 'Checking with a helper.' }),
       projection(prompt, 'delegation', 'tool', 'failed', { tool_summary: {
         id: 'delegation', tool_call_id: 'delegate-call', tool_name: 'delegate_task', status: 'failed',
         child_session_id: sessionId + '::sub::one',
@@ -683,14 +685,21 @@ test('anchored cards and interrupted replies stay in order after reconnect and r
     { ...tool, transcript_after: [
       projection(tool, 'partial', 'assistant', 'interrupted', { text: 'Only a draft' }),
     ] },
-    { ...followup, transcript_after: [projection(followup, 'outcome', 'assistant', 'failed')] },
+    { ...followup, transcript_after: [
+      projection(followup, 'before-last', 'assistant', 'complete', { completeness: 'partial', text: 'One more step.' }),
+      projection(followup, 'last', 'tool', 'failed', { tool_summary: {
+        id: 'last', tool_call_id: 'last-call', tool_name: 'write_file', status: 'failed',
+      } }),
+      projection(followup, 'outcome', 'assistant', 'failed'),
+    ] },
   ];
   const { gateway, errors } = await openTranscript(page, { rows });
   const child = page.getByLabel('Open sub-agent session Sub-agent', { exact: true });
   const text = value => page.getByText(value, { exact: true });
   const check = async () => {
-    await expectOrder(text(prompt.text), text('Reading file'), child, page.getByTestId('tool-invocation-' + tool.id),
-      text('Interrupted · Partial response'), text('Only a draft'), text(followup.text), text('Failed'));
+    await expectOrder(text(prompt.text), text('I will inspect it.'), text('Reading file'), text('Checking with a helper.'),
+      child, page.getByTestId('tool-invocation-' + tool.id), text('Interrupted · Partial response'), text('Only a draft'),
+      text(followup.text), text('One more step.'), text('Editing file'), text('Failed'));
     await expect(child).toBeEnabled();
     await expect(child).toContainText('failed');
     await expect(page.getByTestId('tool-invocation-lookup')).toHaveCount(0);

@@ -65,7 +65,8 @@ let nextMsgId = 1;
 const genId = () => `msg-${nextMsgId++}-${Date.now()}`;
 
 function transcriptAfter(anchor: SessionMessage): ChatMessage[] | undefined {
-  if (!anchor.run_id || !Array.isArray(anchor.transcript_after)) return;
+  if (!anchor.run_id || (anchor.role !== 'user' && anchor.role !== 'tool')
+    || !Array.isArray(anchor.transcript_after)) return;
   const ids = new Set([anchor.id]);
   const rows: ChatMessage[] = [];
   for (const row of anchor.transcript_after) {
@@ -78,8 +79,14 @@ function transcriptAfter(anchor: SessionMessage): ChatMessage[] | undefined {
       if (!info) continue;
       rows.push({ ...base, role: 'tool', text: '',
         toolInfo: { ...info, tool_invocation_id: undefined, details_deferred: false } });
-    } else if (row.role === 'assistant' && ['interrupted', 'cancelled', 'failed'].includes(row.status)) {
-      rows.push({ ...base, role: 'assistant', text: row.text || '' });
+    } else if (row.role === 'assistant') {
+      // Only a published, nonempty fragment can precede another tool.
+      // Empty text is meaningful solely on the turn's terminal outcome.
+      const fragment = row.status === 'complete' && row.completeness === 'partial'
+        && typeof row.text === 'string' && row.text.trim().length > 0;
+      if (!fragment && !['interrupted', 'cancelled', 'failed'].includes(row.status)) continue;
+      rows.push({ ...base, role: 'assistant', completeness: row.completeness,
+        text: typeof row.text === 'string' ? row.text : '' });
     }
     ids.add(row.id);
   }

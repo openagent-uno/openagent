@@ -28,7 +28,7 @@ export function mergeSharedTranscript(previous: ChatMessage[], snapshot: SharedS
     if (!turn.runId) continue; // Native transports have their own live reducer.
     const response = turn.messages.find(message => message.role === 'assistant');
     const durable = turn.providerRunId ? durableRuns.get(turn.providerRunId) : undefined;
-    const durableReplies = durable?.filter(message => message.role === 'assistant' && !message.streaming) ?? [];
+    const durableReplies = durable?.filter(isTerminalAssistant) ?? [];
     if (durableReplies.length && (turn.active || durable?.some(m => m.transcriptSegment)
       || durableReplies.some(m => m.durableStatus && m.durableStatus !== 'complete'))) continue;
     const error = turn.error;
@@ -128,9 +128,14 @@ export function mergeOutboundTranscript(
   return [...merged, ...local.slice(index)];
 }
 
+function isTerminalAssistant(message: ChatMessage): boolean {
+  return message.role === 'assistant' && !message.streaming
+    && (!message.pageAnchorId || message.durableStatus === 'cancelled'
+      || message.durableStatus === 'interrupted' || message.durableStatus === 'failed');
+}
+
 export function hasTerminalReply(message: ChatMessage): boolean {
-  return (message.role === 'assistant' && !message.streaming)
-    || !!message.transcriptAfter?.some(row => row.role === 'assistant');
+  return isTerminalAssistant(message) || !!message.transcriptAfter?.some(isTerminalAssistant);
 }
 
 /** Keep a finalized reply through a reconnect until its exact run is projected. */

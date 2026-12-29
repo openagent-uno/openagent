@@ -75,6 +75,9 @@ Interleaved pages can include `transcript_after` on a stored user or tool row.
 These additional rows share their anchor's session, run and ordinal. The
 renderer displays compact tool and delegation cards and labels cancelled,
 interrupted or failed responses, including an outcome with no published text.
+Nonempty assistant text marked `status: complete` and `completeness: partial`
+keeps its position before the next tool. Only the terminal outcome ends
+recovery, whether it contains a final fragment or just the status.
 Those rows never create cursors, edit or branch targets, or detail requests.
 Older gateways can omit them. The app cannot reconstruct unpublished cards
 or outcomes from a closed connection.

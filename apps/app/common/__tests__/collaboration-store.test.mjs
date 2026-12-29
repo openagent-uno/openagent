@@ -11,7 +11,7 @@ const bundle = await build({
     export { setOutboxAccount, rememberInterrupted, reconcileInterrupted, clearInterruptedAccount } from './universal/stores/interruptedSends';
     export { CollaborationClient } from './universal/services/collaboration';
     export { OpenAgentWS } from './universal/services/ws';
-    export { placeSharedTools } from './common/shared-transcript';`, resolveDir: root },
+    export { hasTerminalReply, placeSharedTools } from './common/shared-transcript';`, resolveDir: root },
   nodePaths: [root + '/universal/node_modules', root + '/desktop/node_modules'],
   plugins: [{ name: 'api-fixture', setup(api) {
     api.onResolve({ filter: /^\.\.\/services\/api$/ }, () => ({ path: 'api', namespace: 'fixture' }));
@@ -26,7 +26,7 @@ const bundle = await build({
     ` }));
   } }],
 });
-const { useChat, watchLateReplies, sendTypedChat, OpenAgentWS, placeSharedTools, bindShared, observeShared, CollaborationClient, setOutboxAccount, rememberInterrupted,
+const { useChat, watchLateReplies, sendTypedChat, OpenAgentWS, hasTerminalReply, placeSharedTools, bindShared, observeShared, CollaborationClient, setOutboxAccount, rememberInterrupted,
   reconcileInterrupted, clearInterruptedAccount } = await import(
   'data:text/javascript;base64,' + Buffer.from(bundle.outputFiles[0].text).toString('base64'));
 class Socket {
@@ -555,3 +555,26 @@ test('a new observer turn ID replaces the draft of the same provider run', t => 
     assert.deepEqual(texts(), ['Read', 'Draft ' + revision]);
   }
 });
+
+for (const finalText of ['', 'Final fragment']) {
+  test('interleaved partial prose only settles at the terminal outcome ' + (finalText ? 'with text' : 'after a tool'), t => {
+    setup(t);
+    const fragment = { ...wire(0, 'assistant', 'Before lookup'), id: 'lead', completeness: 'partial' };
+    const prompt = { ...wire(0, 'user', 'Inspect'), transcript_after: [
+      { ...fragment, id: 'wrong', completeness: 'complete' }, { ...fragment, id: 'empty', text: ' ' },
+      { ...fragment, id: 'stream', status: 'streaming' }, { ...fragment, id: 'foreign', ordinal: 1 },
+      fragment, { ...toolRow(0), id: 'logical' }, { ...fragment, id: 'middle', text: 'Before next tool' },
+    ] };
+    const state = useChat.getState();
+    state.mergeMessageWindow(tail([prompt]));
+    assert.deepEqual(rendered().map(m => m.id), ['m0', 'lead', 'logical', 'middle']);
+    assert.equal(hasTerminalReply(session().messages[0]), false);
+    assert.equal(hasTerminalReply(rendered()[1]), false);
+    const outcome = { ...wire(1, 'assistant', finalText), id: 'outcome', status: 'interrupted', completeness: 'partial' };
+    state.mergeMessageWindow(tail([prompt, { ...toolRow(1), transcript_after: [outcome] }], '2'));
+    assert.deepEqual(rendered().map(m => m.id), ['m0', 'lead', 'logical', 'middle', 'm1', 'outcome']);
+    assert.deepEqual(rendered().filter(m => m.role === 'assistant').map(m => m.text),
+      ['Before lookup', 'Before next tool', finalText]);
+    assert.deepEqual(session().messages.map(hasTerminalReply), [false, true]);
+  });
+}
