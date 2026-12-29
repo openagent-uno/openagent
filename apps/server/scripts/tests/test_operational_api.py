@@ -3247,6 +3247,25 @@ async def t_interleaved_tool_history(_ctx: TestContext) -> None:
                 with patch.object(operational, "transcript_segments", unavailable):
                     assert (await page(timeline="interleaved"))["messages"] == plain["messages"]
 
+                await store.accept(RunRequest("stopped", "session", "request-two", "Next"), context)
+                await store.transition("stopped", "running")
+                await store.append_event("stopped", "run.status", {"text": json.dumps({
+                    "tool_name": "tool_search_list_tools", "tool_call_id": "find",
+                    "tool_args": {"private": "do-not-export"}, "result": "do-not-export",
+                })})
+                await store.append_event("stopped", "run.stream", {"kind": "delta", "text": "In progress"})
+                await store.transition("stopped", "cancelled")
+                cold = await page(timeline="interleaved", limit=1)
+                assert int(cold["revision"]) > int(first["revision"])
+                anchor, = cold["messages"]
+                card, partial = anchor["transcript_after"]
+                assert card["tool_summary"]["tool_name"] == "tool_search_list_tools"
+                assert "do-not-export" not in json.dumps(cold)
+                assert partial["status"] == "cancelled" and partial["text"] == "In progress"
+                assert "transcript_after" not in (await page(limit=1))["messages"][0]
+                prior = await page(timeline="interleaved", limit=1, cursor=cold["before_cursor"], direction="before")
+                assert prior["messages"] == first["messages"]
+
                 async def revoked_during_layout(conn, **kwargs):
                     await conn.execute("UPDATE sessions_v2 SET owner_principal_id=? WHERE id=?",
                                        ("user:other", "session"))

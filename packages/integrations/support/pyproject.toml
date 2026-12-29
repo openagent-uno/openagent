@@ -4,11 +4,11 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "openagent-support-integration"
-version = "1.1.10"
+version = "1.1.11"
 description = "Optional host-configured support integration boundary"
 requires-python = ">=3.11"
 license = "MIT"
-dependencies = ["openagent-core[engine]==1.2.0b25"]
+dependencies = ["openagent-core[engine]==1.2.0b29"]
 
 [tool.setuptools.packages.find]
 where = ["src"]

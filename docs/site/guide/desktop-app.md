@@ -30,6 +30,13 @@ cd apps/app
   matches the published answer, the gateway includes the assistant's prose before
   each tool and the closing text on the answer row. A page opened in the middle of
   a turn can therefore be read on its own. Copying the answer uses the full text.
+  A user or tool row can also carry `transcript_after`. Render these rows
+  immediately after their anchor, in array order. The anchor owns the page
+  cursor. Keep partial narration in place and show the stopped or failed
+  outcome at the end. Supplemental cards carry no executable invocation or
+  detail request. Only an authorized child link can open a delegation.
+  Clients that omit the interleaved option receive the same stored messages.
+
   Gateways without this projection return the original conversation rows.
 - **Recent sidebar** — sessions, workflow, scheduled and event runs that are actively
   working show the same shine sweep as a running tool card.

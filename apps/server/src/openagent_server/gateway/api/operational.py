@@ -36,6 +36,7 @@ except ModuleNotFoundError as exc:
         raise
     transcript_segments = None  # Older Core versions still serve canonical pages.
 
+from openagent_core.memory.transcript_activity import transcript_after
 from ._common import gateway_db
 
 
@@ -2371,10 +2372,19 @@ async def handle_session_messages(request: web.Request) -> web.Response:
                 # must leave the public transcript readable under its current ACL.
                 logger.warning("Optional transcript layout unavailable")
                 segments = {}
+            try:
+                activity = await transcript_after(conn, access=access, session_id=session_id, messages=messages)
+            except (ApiProblem, PermissionError):
+                raise
+            except Exception:
+                logger.warning("Optional transcript activity unavailable")
+                activity = {}
             session = await _session_acl_row(conn, session_id)
             if session is None or not await resource_is_visible(conn, session, access):
                 raise ApiProblem(404, "target_not_found", "This result is no longer available")
             for message in messages:
+                if message["id"] in activity:
+                    message["transcript_after"] = activity[message["id"]]
                 if message["id"] in segments:
                     message["transcript_segment"] = segments[message["id"]]
         return _json(
