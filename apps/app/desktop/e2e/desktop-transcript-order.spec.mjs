@@ -90,8 +90,7 @@ class TranscriptGateway extends DeterministicGateway {
     const failed = around ? this.failBefore && searchParams.get('after') === '0' : this.failLatest;
     this.messagePages.push({ around, interleaved, rows, failed });
     if (failed) {
-      if (around) this.failBefore = false;
-      else this.failLatest = false;
+      if (!around) this.failLatest = false;
       return json({ error: 'synthetic interrupted history page' }, 503);
     }
     return json({
@@ -478,12 +477,15 @@ test('intermediate tool-only pages preserve their text and retry a failed fetch'
     await page.goto(`${gateway.baseUrl}/chat?session=${sessionId}`);
     await expect(page.getByText(conclusion, { exact: true })).toBeVisible();
     const earlier = page.getByLabel('Load earlier messages', { exact: true });
+    // Scrolling the control into view can trigger the automatic page read
+    // before the click. Keep the outage active until the explicit retry.
     gateway.failBefore = true;
     await earlier.click();
     const retry = page.getByLabel('Retry loading earlier messages', { exact: true });
     await expect(retry).toBeVisible();
     const failed = gateway.messagePages.find(entry => entry.failed);
     expect(new Set(failed.rows.map(row => row.role))).toEqual(new Set(['tool']));
+    gateway.failBefore = false;
     await retry.click();
     await expect.poll(() => gateway.messagePages.filter(entry =>
       entry.around === failed.around && !entry.failed && entry.interleaved).length).toBe(1);
