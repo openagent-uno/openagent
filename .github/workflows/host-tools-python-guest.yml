@@ -64,7 +64,12 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
+          version="${GITHUB_REF_NAME#host-tools-python-v}"
+          prerelease=true
+          if [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            prerelease=false
+          fi
           gh release create "$GITHUB_REF_NAME" guest/* --repo "$GITHUB_REPOSITORY" --verify-tag \
-            --title "OpenAgent Host Tools Python ${GITHUB_REF_NAME#host-tools-python-v}" \
+            --title "OpenAgent Host Tools Python $version" \
             --notes "Install the Python guest into a virtual environment with pip install --require-hashes -r guest-requirements.txt. Native bundles are distributed separately." \
-            --prerelease --latest=false
+            --prerelease="$prerelease" --latest=false

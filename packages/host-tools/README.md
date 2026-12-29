@@ -121,6 +121,14 @@ than treating it as diagnostic text.
 
 ### Python task guest
 
+The [stable 1.0.0 guest](https://github.com/openagent-uno/openagent/releases/tag/host-tools-python-v1.0.0)
+uses the capability host published with [Core 1.2.0](https://github.com/openagent-uno/openagent-core/releases/tag/v1.2.0).
+It includes the placement transport and enforces the read-only ceiling and
+controller generation on shared computers. Upgrade the guest with its complete
+requirements file. Mixing an older host into this set can leave a node waiting
+for a transport it cannot start. Existing native installations keep their
+signed bundle and consent store until their own update.
+
 The Python guest release ships the Host Tools wheel and a single hash-locked
 requirements file for the host and its dependencies. Download the requirements
 from the selected immutable release, then install in the guest's virtual

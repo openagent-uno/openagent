@@ -6,7 +6,38 @@ import sys
 from unittest.mock import patch
 
 import pytest
-from openagent_host_tools import CapabilityHost, HostPaths
+from openagent_host_tools import CapabilityHost, HostError, HostPaths
+
+
+def test_guest_installs_the_placement_transport():
+    from openagent_capability_host.stdio import serve
+
+    assert callable(serve)
+
+
+@pytest.mark.asyncio
+async def test_guest_honors_the_remote_grant_and_current_controller(tmp_path: Path):
+    host = CapabilityHost(paths=HostPaths(tmp_path / "profile"), cwd=tmp_path, builtin_names=("filesystem",))
+    target = tmp_path / "note.txt"
+
+    async def write(value, **policy):
+        return await host.call("filesystem", "write_file", {"path": "note.txt", "content": value},
+                               principal="owner", idempotency_key=value, **policy)
+
+    try:
+        await host.start()
+        await host.set_consent(True)
+        with pytest.raises(HostError) as denied:
+            await write("denied", ceiling="read_only")
+        assert denied.value.code == "classification_exceeded"
+        assert not target.exists()
+        assert not (await write("current", control_epoch=2)).is_error
+        with pytest.raises(HostError) as stale:
+            await write("late", control_epoch=1)
+        assert stale.value.code == "stale_control"
+        assert target.read_text() == "current"
+    finally:
+        await host.close()
 
 
 @pytest.mark.asyncio
