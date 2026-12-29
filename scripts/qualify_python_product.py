@@ -39,47 +39,52 @@ def pinned_external_wheels(config: dict) -> list[tuple[str, str, str]]:
     return result
 
 
-def verify_stable_core(server_pins, cli_pins) -> None:
-    """A stable product must install identical stable Core wheels from both entry points."""
-    def coupled(pins):
-        return {name: (url, digest) for name, url, digest in pins if name in COUPLED_CORE}
-
-    wheels = coupled(server_pins)
-    if wheels.keys() != COUPLED_CORE or wheels != coupled(cli_pins):
-        raise ValueError('Server and CLI must use the same coupled Core wheels and hashes')
-    version = Path(urlsplit(wheels['openagent-core'][0]).path).parent.name.removeprefix('v')
-    if not re.fullmatch(r'[0-9]+\.[0-9]+\.[0-9]+', version):
-        raise ValueError('A stable product requires a stable Core release')
-    for name, (url, _) in wheels.items():
-        file = f"{name.replace('-', '_')}-{version}-py3-none-any.whl"
-        expected = f'https://github.com/openagent-uno/openagent-core/releases/download/v{version}/{file}'
-        if url not in (expected, expected + '?download=1'):
-            raise ValueError(f'{name} must come from the stable Core {version} release')
-
-
-def verify_stable_host_tools(server_pins, cli_pins) -> None:
-    """Keep both entry points on one Python host and placement protocol."""
-    names = {'openagent-host-tools', 'openagent-capability-host'}
-
+def _matching_pins(server_pins, cli_pins, names):
     def selected(pins):
         return {name: (url, digest) for name, url, digest in pins if name in names}
 
-    hosts = selected(server_pins)
-    if hosts.keys() != names or hosts != selected(cli_pins):
-        raise ValueError('Server and CLI must use the same host packages and hashes')
-    guest = hosts['openagent-host-tools'][0].removesuffix('?download=1')
-    version = Path(urlsplit(guest).path).parent.name.removeprefix('host-tools-python-v')
-    expected = (f'https://github.com/openagent-uno/openagent/releases/download/host-tools-python-v{version}/'
-                f'openagent_host_tools-{version}-py3-none-any.whl')
-    if not re.fullmatch(r'[0-9]+\.[0-9]+\.[0-9]+', version) or guest != expected:
-        raise ValueError('The Python host must come from its stable release')
+    pins = selected(server_pins)
+    if pins.keys() != names or pins != selected(cli_pins):
+        raise ValueError(f'Server and CLI must use identical wheels and hashes for {sorted(names)}')
+    return pins
+
+
+def _stable_wheel(pins, name, repository, tag_prefix='v'):
+    """Verify the repository, release channel and wheel filename together."""
+    url = pins[name][0].removesuffix('?download=1')
+    tag = Path(urlsplit(url).path).parent.name
+    version = tag.removeprefix(tag_prefix)
+    filename = f"{name.replace('-', '_')}-{version}-py3-none-any.whl"
+    expected = f'https://github.com/openagent-uno/{repository}/releases/download/{tag_prefix}{version}/{filename}'
+    if not re.fullmatch(r'[0-9]+\.[0-9]+\.[0-9]+', version) or url != expected:
+        raise ValueError(f'{name} must come from its stable release')
+    return version
+
+
+def verify_stable_core(server_pins, cli_pins) -> None:
+    pins = _matching_pins(server_pins, cli_pins, COUPLED_CORE)
+    if len({_stable_wheel(pins, name, 'openagent-core') for name in pins}) != 1:
+        raise ValueError('The coupled Core wheels must share one stable version')
+
+
+def verify_stable_host_tools(server_pins, cli_pins) -> None:
+    """Check both entry points before the resolver enforces the exact Shell dependency."""
+    pins = _matching_pins(server_pins, cli_pins, {
+        'openagent-host-tools', 'openagent-capability-host', 'openagent-shell', 'openagent-execution',
+    })
+    _stable_wheel(pins, 'openagent-host-tools', 'openagent', 'host-tools-python-v')
+    for name in ('openagent-shell', 'openagent-execution'):
+        _stable_wheel(pins, name, 'openagent-tools')
 
 
 def verify_installed_host_protocol() -> None:
     """Check the installed remote transport without starting a device session."""
     from openagent_capability_host import CapabilityHost
     from openagent_capability_host.stdio import serve
+    from openagent_shell.server import ShellServer
 
+    for component in (CapabilityHost, ShellServer):
+        inspect.signature(component.activity).bind(None)
     inspect.signature(serve).bind(None, None, None)
     inspect.signature(CapabilityHost.call).bind(
         None, "filesystem", "read", {}, principal="reader", ceiling="read", control_epoch=1,

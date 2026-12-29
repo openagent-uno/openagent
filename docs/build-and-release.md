@@ -38,12 +38,15 @@ and package hashes. Before installing the candidate wheels,
 identical URLs and hashes for Core, SDK, Gateway and SQLite. Their filenames
 must carry the same stable version as the Core release tag. Optional modules
 keep their independent version numbers. Both entry points must also pin the
-same Python Host Tools and capability host files. The server requires Core's
+same Python Host Tools, capability host, Shell and Execution files. The
+Python guest, Shell and Execution must come from stable releases. The server requires Core's
 `capabilities` extra so the installer rejects mismatched host protocols.
 After installation, qualification checks the remote transport entry point
-and binds a call with an access ceiling and controller generation.
+and binds a call with an access ceiling and controller generation. It also
+checks the activity hooks on both the shell provider and the capability host.
 The [Python guest tests](../packages/host-tools/tests/test_selected_bundle.py)
-exercise the placement transport, read-only grant and controller generation.
+exercise the placement transport, read-only grant, controller generation
+and busy-to-idle transition of a real background process.
 
 The server snapshot embeds the
 matching connector SDK and native bundle lock. The build manifest records the

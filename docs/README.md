@@ -1,5 +1,6 @@
 # OpenAgent documentation
 
+- [Server and CLI 1.1.14 with structured subscription replies](releases/v1.1.14.md).
 - [Server and CLI 1.1.13 with catalog-aware backups](releases/v1.1.13.md).
 - [Server and CLI 1.1.12 with stable Core 1.2.0](releases/v1.1.12.md).
 - [Server and CLI 1.1.11 with ordered history and interrupted turn recovery](releases/v1.1.11.md).

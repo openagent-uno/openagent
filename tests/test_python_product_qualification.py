@@ -58,19 +58,26 @@ class ProductQualification(unittest.TestCase):
             qualification.verify_stable_core(stable, [(name, url, '1'*64) for name, url, _ in stable])
 
     def test_mismatched_host_protocol_or_preview_guest_blocks_publication(self):
-        def pins(version):
+        def pins(version, shell='1.0.0', execution='1.0.0'):
             root = 'https://github.com/openagent-uno/openagent/releases/download'
+            tools = 'https://github.com/openagent-uno/openagent-tools/releases/download'
             url = f'{root}/host-tools-python-v{version}/openagent_host_tools-{version}-py3-none-any.whl'
             return [('openagent-host-tools', url, '0'*64),
-                    ('openagent-capability-host', 'https://fixture.invalid/host.whl', '1'*64)]
+                    ('openagent-capability-host', 'https://fixture.invalid/host.whl', '1'*64),
+                    ('openagent-shell', f'{tools}/v{shell}/openagent_shell-{shell}-py3-none-any.whl', '2'*64),
+                    ('openagent-execution', f'{tools}/v{execution}/openagent_execution-{execution}-py3-none-any.whl', '3'*64)]
 
         stable = pins('1.0.0')
         qualification.verify_stable_host_tools(stable, stable[::-1])
-        for invalid in [stable[:1], pins('1.0.0b1')]:
+        for invalid in [stable[:1], pins('1.0.0b1'), pins('1.0.0', shell='1.0.0b5'),
+                        pins('1.0.0', execution='1.0.0b5')]:
             with self.assertRaises(ValueError):
                 qualification.verify_stable_host_tools(invalid, invalid)
-        with self.assertRaises(ValueError):
-            qualification.verify_stable_host_tools(stable, [stable[0], (*stable[1][:2], '2'*64)])
+        for i in range(len(stable)):
+            other = stable.copy()
+            other[i] = (*stable[i][:2], 'f'*64)
+            with self.assertRaises(ValueError):
+                qualification.verify_stable_host_tools(stable, other)
 
     def test_stable_checkout_matches_both_entrypoints_with_independently_versioned_modules(self):
         import re
