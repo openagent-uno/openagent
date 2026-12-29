@@ -13,6 +13,7 @@ from urllib.request import urlopen
 from urllib.parse import urlsplit
 
 ROOT = Path(__file__).resolve().parents[1]
+COUPLED_CORE = {'openagent-core', 'openagent-storage-sqlite', 'openagent-gateway', 'openagent-sdk'}
 
 
 def pinned_external_wheels(config: dict) -> list[tuple[str, str, str]]:
@@ -32,9 +33,27 @@ def pinned_external_wheels(config: dict) -> list[tuple[str, str, str]]:
             raise ValueError('Every external package needs one exact HTTPS wheel and SHA256')
         names.add(name)
         result.append((name, location, fragment))
-    if not {'openagent-core', 'openagent-storage-sqlite', 'openagent-gateway', 'openagent-sdk'} <= names:
+    if not COUPLED_CORE <= names:
         raise ValueError('The coupled public Core cohort is incomplete')
     return result
+
+
+def verify_stable_core(server_pins, cli_pins) -> None:
+    """A stable product must install identical stable Core wheels from both entry points."""
+    def coupled(pins):
+        return {name: (url, digest) for name, url, digest in pins if name in COUPLED_CORE}
+
+    wheels = coupled(server_pins)
+    if wheels.keys() != COUPLED_CORE or wheels != coupled(cli_pins):
+        raise ValueError('Server and CLI must use the same coupled Core wheels and hashes')
+    version = Path(urlsplit(wheels['openagent-core'][0]).path).parent.name.removeprefix('v')
+    if not re.fullmatch(r'[0-9]+\.[0-9]+\.[0-9]+', version):
+        raise ValueError('A stable product requires a stable Core release')
+    for name, (url, _) in wheels.items():
+        file = f"{name.replace('-', '_')}-{version}-py3-none-any.whl"
+        expected = f'https://github.com/openagent-uno/openagent-core/releases/download/v{version}/{file}'
+        if url not in (expected, expected + '?download=1'):
+            raise ValueError(f'{name} must come from the stable Core {version} release')
 
 
 def qualify(wheels: Path) -> None:
@@ -67,6 +86,9 @@ def qualify(wheels: Path) -> None:
             if set(resolved) | set(upstream['compatible_pins']) != {name for name, _, _ in source_pins}:
                 raise ValueError('Build resolution does not cover the external wheel closure')
             source_pins = [resolved.get(name, (name, location, digest)) for name, location, digest in source_pins]
+        if re.fullmatch(r'[0-9]+\.[0-9]+\.[0-9]+', version):
+            cli = tomllib.loads((ROOT/'apps/cli/pyproject.toml').read_text())
+            verify_stable_core(source_pins, pinned_external_wheels(cli))
         for name, location, digest in source_pins:
             with urlopen(location,timeout=120) as response:
                 payload = response.read((64 << 20) + 1)

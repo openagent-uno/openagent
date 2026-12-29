@@ -27,8 +27,18 @@ the separately owned client transport package.
 When building the standalone server, the builder resolves Core, Connectors and
 Channel Bridges from published releases, then compiles against exact versioned
 artifacts. A server build also compiles the Python product components that share
-its Core constraints. Core and Channel Bridges include published beta releases.
-Connectors use their stable family. The server snapshot embeds the
+its Core constraints. Development builds may discover published Core and
+Channel Bridges previews. Connectors use their stable family.
+
+For a stable Server and CLI release, use `--locked-upstream`. The release
+workflow checks the source locks and bootstraps the test environment from
+a checksum-pinned stable installer. Before installing the candidate wheels,
+`scripts/qualify_python_product.py` checks that both entry points select
+identical URLs and hashes for Core, SDK, Gateway and SQLite. Their filenames
+must carry the same stable version as the Core release tag. Optional modules
+keep their independent version numbers.
+
+The server snapshot embeds the
 matching connector SDK and native bundle lock. The build manifest records the
 selected tags, manifest digests, wheels and generated input hashes. Qualification
 installs that same wheel set and runs the product tests before publication.

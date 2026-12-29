@@ -40,6 +40,32 @@ class ProductQualification(unittest.TestCase):
             with self.subTest(url=url), self.assertRaises(ValueError):
                 qualification.pinned_external_wheels(self.config(['openagent-modules @ '+url+'#sha256='+'0'*64]))
 
+    def test_stable_product_requires_one_stable_core_for_server_and_cli(self):
+        def pins(tag='v1.2.0', version='1.2.0'):
+            base = f'https://github.com/openagent-uno/openagent-core/releases/download/{tag}'
+            return [(name, f"{base}/{name.replace('-', '_')}-{version}-py3-none-any.whl?download=1", '0'*64)
+                    for name in sorted(qualification.COUPLED_CORE)]
+
+        stable = pins()
+        qualification.verify_stable_core(stable, stable[::-1])
+        for invalid in (pins('v1.2.0-beta.3', '1.2.0b3'), pins('v1.2.0-beta.3'),
+                        pins(version='1.2.0b3'), stable[:-1], stable[:-1] + pins('v1.2.1', '1.2.1')[-1:]):
+            with self.subTest(pins=invalid), self.assertRaises(ValueError):
+                qualification.verify_stable_core(invalid, invalid)
+        with self.assertRaises(ValueError):
+            qualification.verify_stable_core(stable, pins('v1.2.1', '1.2.1'))
+        with self.assertRaises(ValueError):
+            qualification.verify_stable_core(stable, [(name, url, '1'*64) for name, url, _ in stable])
+
+    def test_stable_checkout_matches_both_entrypoints_with_independently_versioned_modules(self):
+        import re
+        import tomllib
+        server, cli = [tomllib.loads((ROOT/'apps'/app/'pyproject.toml').read_text())
+                       for app in ('server', 'cli')]
+        if re.fullmatch(r'[0-9]+\.[0-9]+\.[0-9]+', server['project']['version']):
+            qualification.verify_stable_core(qualification.pinned_external_wheels(server),
+                                             qualification.pinned_external_wheels(cli))
+
     def test_product_config_and_server_follow_the_current_full_module_cohort(self):
         import tomllib
         from urllib.parse import urlsplit

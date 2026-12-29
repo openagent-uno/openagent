@@ -1,5 +1,6 @@
 # OpenAgent documentation
 
+- [Server and CLI 1.1.12 with stable Core 1.2.0](releases/v1.1.12.md).
 - [Server and CLI 1.1.11 with ordered history and interrupted turn recovery](releases/v1.1.11.md).
 - [Server and CLI 1.1.10 with late reply recovery and compact browser results](releases/v1.1.10.md).
 - [App 1.1.3 and conversation continuity](releases/app-v1.1.3.md).
