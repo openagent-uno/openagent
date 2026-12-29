@@ -662,3 +662,51 @@ test('map pins follow the same selection as the place carousel', async ({page}, 
     expect([...errors, ...workerErrors]).toEqual([]);
   } finally { await gateway.close(); }
 });
+
+test('anchored cards and interrupted replies stay in order after reconnect and reload', async ({ page }) => {
+  const [prompt, tool] = messages;
+  const followup = { ...prompt, ordinal: 3, run_id: 'next-run', id: 'followup', text: 'Follow up' };
+  const projection = (anchor, id, role, status, extra) => ({
+    id, role, status, text: '', session_id: sessionId, created_at: dated,
+    run_id: anchor.run_id, ordinal: anchor.ordinal, author: { kind: 'agent' }, ...extra,
+  });
+  const rows = [
+    { ...prompt, transcript_after: [
+      projection(prompt, 'lookup', 'tool', 'complete', { tool_summary: {
+        id: 'lookup', tool_call_id: 'lookup-call', tool_name: 'read_file', status: 'success',
+      } }),
+      projection(prompt, 'delegation', 'tool', 'failed', { tool_summary: {
+        id: 'delegation', tool_call_id: 'delegate-call', tool_name: 'delegate_task', status: 'failed',
+        child_session_id: sessionId + '::sub::one',
+      } }),
+    ] },
+    { ...tool, transcript_after: [
+      projection(tool, 'partial', 'assistant', 'interrupted', { text: 'Only a draft' }),
+    ] },
+    { ...followup, transcript_after: [projection(followup, 'outcome', 'assistant', 'failed')] },
+  ];
+  const { gateway, errors } = await openTranscript(page, { rows });
+  const child = page.getByLabel('Open sub-agent session Sub-agent', { exact: true });
+  const text = value => page.getByText(value, { exact: true });
+  const check = async () => {
+    await expectOrder(text(prompt.text), text('Reading file'), child, page.getByTestId('tool-invocation-' + tool.id),
+      text('Interrupted · Partial response'), text('Only a draft'), text(followup.text), text('Failed'));
+    await expect(child).toBeEnabled();
+    await expect(child).toContainText('failed');
+    await expect(page.getByTestId('tool-invocation-lookup')).toHaveCount(0);
+    await expect(page.getByLabel('Show tool details: Reading file')).toHaveCount(0);
+    await expect(page.getByTestId('oa-assistant-message').getByRole('button')).toHaveCount(0);
+    await expect(page.getByLabel('Load earlier messages')).toHaveCount(0);
+  };
+  try {
+    await check();
+    await reconnect(gateway);
+    await check();
+    await page.reload();
+    await check();
+    expect(gateway.messagePages.every(entry => entry.interleaved && entry.rows.length === 3)).toBe(true);
+    expect(errors).toEqual([]);
+  } finally {
+    await gateway.close();
+  }
+});
