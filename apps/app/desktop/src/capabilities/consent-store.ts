@@ -1,4 +1,5 @@
-import Store from 'electron-store';
+import type Store from 'electron-store';
+import { openDesktopStore } from '../services/desktop-store';
 
 export const CAPABILITY_CONSENT_VERSION = 1;
 
@@ -25,15 +26,22 @@ interface CapabilityConsentState extends CapabilityConsent {
  * from forging even that cached state.
  */
 export class CapabilityConsentStore {
-  private readonly store = new Store<CapabilityConsentState>({
-    name: 'openagent-device-capabilities',
-    defaults: {
-      enabled: false,
-      version: CAPABILITY_CONSENT_VERSION,
-      updatedAt: null,
-      emergencyRevokePending: false,
-    },
-  });
+  private readonly store: Store<CapabilityConsentState>;
+
+  constructor(directory?: string) {
+    this.store = openDesktopStore<CapabilityConsentState>({
+      name: 'openagent-device-capabilities',
+      ...(directory ? { cwd: directory } : {}),
+      defaults: {
+        enabled: false,
+        version: CAPABILITY_CONSENT_VERSION,
+        updatedAt: null,
+        emergencyRevokePending: false,
+      },
+      // The damaged file may have held a pending emergency revocation. Nobody
+      // can tell any more, so finish it: access returns with a new grant.
+    }, (store) => store.set('emergencyRevokePending', true));
+  }
 
   get(): CapabilityConsent {
     const version = this.store.get('version', CAPABILITY_CONSENT_VERSION);

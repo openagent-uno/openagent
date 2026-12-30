@@ -9,7 +9,7 @@
 
 import * as fs from 'node:fs';
 import { safeStorage } from 'electron';
-import Store from 'electron-store';
+import type Store from 'electron-store';
 import { handleTrustedIpc } from '../security/trusted-ipc';
 import {
   createCredentialVault,
@@ -19,12 +19,13 @@ import {
   type RememberedCredentialRecord,
   type RememberedCredentialTarget,
 } from './credentials-core';
+import { openDesktopStore } from './desktop-store';
 
 let encryptedStore: Store<Record<string, string>> | null = null;
 
 function getEncryptedStore(): Store<Record<string, string>> {
   if (encryptedStore == null) {
-    encryptedStore = new Store<Record<string, string>>({ name: 'openagent-credentials' });
+    encryptedStore = openDesktopStore<Record<string, string>>({ name: 'openagent-credentials' });
   }
   return encryptedStore;
 }

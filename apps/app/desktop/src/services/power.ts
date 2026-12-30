@@ -1,5 +1,4 @@
 import { app, powerSaveBlocker } from 'electron';
-import Store from 'electron-store';
 import { execFile, spawn, type ChildProcessWithoutNullStreams } from 'node:child_process';
 import * as path from 'node:path';
 import * as os from 'node:os';
@@ -7,9 +6,10 @@ import type { DesktopPowerStatus } from '../../../common/desktop-power';
 import { handleTrustedIpc, onTrustedIpc } from '../security/trusted-ipc';
 import { retainLoopbackForPower } from './loopback';
 import { PowerActivity } from './power-activity';
+import { openDesktopStore } from './desktop-store';
 
 export class DesktopPower {
-  private store = new Store<{ preventSleep: boolean; closedLid: boolean }>({
+  private store = openDesktopStore<{ preventSleep: boolean; closedLid: boolean }>({
     name: 'openagent-power', defaults: { preventSleep: true, closedLid: false },
   });
   private active = false;

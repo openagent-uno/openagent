@@ -67,6 +67,13 @@ If the installation still uses a retired feed, get the current package
 from [Downloads](../downloads.md) and replace the app in place. Keep its
 profile and agent directories. The desktop feed does not update phone apps.
 
+## If the app cannot start
+
+A problem that stops the app before its window opens is shown in a dialog with
+an error code, and the app then quits. A settings file that cannot be read does not
+stop it: the app sets the damaged file aside next to the original, with
+`.damaged` in its name, and starts with default settings.
+
 ## Keep sessions running
 
 In **Settings → Controls**, **Keep computer awake during active sessions** is

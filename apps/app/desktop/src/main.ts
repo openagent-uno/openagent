@@ -49,6 +49,7 @@ import {
   unregisterTrustedRenderer,
 } from './security/trusted-renderers';
 import { handleTrustedIpc, onTrustedIpc } from './security/trusted-ipc';
+import { startupFailureMessage } from './startup-failure';
 import {
   applyLocalE2EProfile,
   desktopRuntimePolicy,
@@ -846,6 +847,18 @@ handleTrustedIpc('network:decode-ticket', (_event, ticket: unknown) => {
 
 // ── Lifecycle ──
 
+/** The app has no window yet: say why instead of leaving nothing on screen. */
+function reportStartupFailure(error: unknown): void {
+  console.error('[openagent] startup failed:', error);
+  // A failure after the window opened must not take the window away.
+  if (mainWindow) return;
+  if (!localE2E && process.env.OPENAGENT_DESKTOP_E2E !== '1') {
+    const { title, message } = startupFailureMessage(error);
+    dialog.showErrorBox(title, message);
+  }
+  app.exit(1);
+}
+
 app.whenReady().then(async () => {
   if (packagedSmoke) {
     try {
@@ -937,14 +950,19 @@ app.whenReady().then(async () => {
     staticPort = await startStaticServer();
   }
 
-  mcpApps=await registerMcpApps(app.getAppPath(),[new URL(rendererBaseUrl()).origin],CLIENT_INSTANCE_ID);
+  // Embedded MCP views are optional. Without their host the rest still works.
+  mcpApps = await registerMcpApps(app.getAppPath(), [new URL(rendererBaseUrl()).origin], CLIENT_INSTANCE_ID)
+    .catch((error: unknown) => {
+      console.error('[openagent] MCP Apps host unavailable:', error);
+      return undefined;
+    });
   createWindow();
   // Status discovery is asynchronous so a missing/outdated optional host
   // binary never delays the first window. Any persisted canonical grant is
   // read from host-tools before a capability socket can be advertised.
   void capabilityManager.start();
   setupAutoUpdater();
-});
+}).catch(reportStartupFailure);
 
 let mcpApps:McpAppHostService|undefined;
 let desktopPower: DesktopPower | undefined;
