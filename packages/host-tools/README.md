@@ -130,6 +130,12 @@ than treating it as diagnostic text.
 
 ### Python task guest
 
+[Host Tools 1.0.3](https://github.com/openagent-uno/openagent/releases/tag/host-tools-python-v1.0.3)
+uses Device Tools 1.0.1 with Computer Control 0.2.1 and Agent in Chrome 3.2.0.
+Keep browser and native references on the device that issued them. On macOS,
+the helper enables accessibility before matching the selected window. If two
+windows still match, observe again before acting. Ask before taking focus.
+
 [Host Tools 1.0.2](https://github.com/openagent-uno/openagent/releases/tag/host-tools-python-v1.0.2)
 uses Device Tools 1.0.0. The Python guest and the signed desktop bundles
 have independent release artifacts. Match the guest to its pinned wheels and
