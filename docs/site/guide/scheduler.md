@@ -30,6 +30,26 @@ If disabling a module would invalidate active schedules, reconfiguration
 preflight returns the affected references. The host must cancel the change or
 explicitly pause those schedules; nothing is deleted automatically.
 
+## When a scheduled run fails
+
+A scheduled task or workflow that fails with nobody watching is told to the
+person it ran for: whoever approved it, or the agent's owner when it was
+approved over the owner's own channel. The notice appears over any screen of the
+app, also when the app was closed at the time, and stays until that person opens
+the run or dismisses it. If the app is open but not in front, the operating
+system shows it too. Nothing is sent to messaging channels.
+
+- A failure that will be retried is not final and is not reported.
+- A schedule that keeps failing is reported once. It is reported again only
+  after it has worked at least once.
+- The notice names the task and the public reason. The provider's own error
+  stays in the run.
+- A run without a recorded person is only logged.
+
+The Core scheduler decides when a failure is final and calls the execution
+service's `unattended_run_failed(kind, definition, run)`. Core 1.2.3 and earlier
+do not call it, so with those versions no notice is raised.
+
 ## Conversation goals and restarts
 
 `/goal <objective>` (or the goal bar in the app) keeps the agent working in one

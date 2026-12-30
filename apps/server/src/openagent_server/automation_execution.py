@@ -318,6 +318,41 @@ class NativeAutomationExecution:
             projection_run_id=identifier,
         )
 
+    async def unattended_run_failed(self, kind, definition, run):
+        """Tell the person a schedule runs for that it stopped working.
+
+        Core calls this once per streak of failures, when no retry is left. The
+        stored error is a diagnostic; the notice only names its public reason.
+        """
+        notices = getattr(self.service, "notices", None)
+        owner = await self.service.automations.run_owner(
+            "task" if kind == "scheduled_task" else kind, run["id"])
+        if notices is None or owner is None:
+            elog("automation.failure_unreported", level="warning", kind=kind,
+                 definition_id=definition["id"], run_id=run["id"])
+            return
+        from openagent_core.core.public_errors import classify_run_error
+        from openagent_core.memory.schedule import is_one_shot_expression
+
+        name = " ".join(str(definition.get("name") or "Automation").split())[:80]
+        # A workflow is scheduled by the block that started it.
+        schedule = definition if kind == "scheduled_task" else next(
+            (node.get("config") or {} for node in (definition.get("graph") or {}).get("nodes", [])
+             if node["id"] == run.get("entry_node_id")), {})
+        once = is_one_shot_expression(schedule.get("cron_expression") or "")
+        reason = classify_run_error(RuntimeError(str(run.get("error") or ""))).public_message
+        added = await notices.add(
+            *owner, id=str(uuid5(NAMESPACE_URL, f"openagent:notice:failed:{kind}:{run['id']}")),
+            title=f"“{name}” did not complete",
+            body=f"{reason} " + (
+                "It will not run again on its own." if once else
+                "It stays scheduled, and you will not be told again until it has worked once."),
+            kind=kind, definition_id=definition["id"], run_id=run["id"],
+        )
+        gateway = getattr(self.service, "gateway", None)
+        if added and hasattr(gateway, "broadcast_resource"):
+            await gateway.broadcast_resource("notice", "created")
+
     async def run_event(
         self,
         *,

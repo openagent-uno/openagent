@@ -253,6 +253,9 @@ class NativeRuntimeService:
         from openagent_server.automation_management import NativeAutomationManagement
 
         self.automation_management = NativeAutomationManagement(self)
+        from openagent_server.notices import NativeNotices
+
+        self.notices = NativeNotices(agent.memory_db.db_path)
         from openagent_server.automation_execution import NativeAutomationExecution
 
         self.automation_execution = NativeAutomationExecution(self)
@@ -495,6 +498,7 @@ class NativeRuntimeService:
         await self.management_access.start()
         await self.official_connectors.start()
         await self.automations.start()
+        await self.notices.start()
         self.project_tasks = None
         if self.agent.config.get("project_tasks"):
             from openagent_server.project_tasks import StandaloneProjectTasks

@@ -177,7 +177,7 @@ export type ClientMessage =
       idempotencyKey: string;
     };
 
-export type ResourceKind = 'mcp' | 'scheduled_task' | 'workflow' | 'vault' | 'config' | 'session' | 'event' | 'ui_view';
+export type ResourceKind = 'mcp' | 'scheduled_task' | 'workflow' | 'vault' | 'config' | 'session' | 'event' | 'ui_view' | 'notice';
 export type ResourceAction = 'created' | 'updated' | 'deleted' | 'changed';
 
 export type ServerMessage =

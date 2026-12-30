@@ -14,7 +14,7 @@ import { useState, useRef, useEffect, useLayoutEffect, useCallback, useMemo } fr
 import { useFocusEffect, useLocalSearchParams, useRouter } from 'expo-router';
 import Feather from '@expo/vector-icons/Feather';
 import {
-  View, Text, TouchableOpacity, ScrollView, StyleSheet, Platform, Image,
+  View, Text, TouchableOpacity, ScrollView, StyleSheet, Platform,
   type LayoutChangeEvent, type NativeScrollEvent, type NativeSyntheticEvent,
 } from 'react-native';
 
@@ -55,6 +55,7 @@ import {
 } from '../../components/screenHeader';
 import PopupMenu from '../../components/PopupMenu';
 import Notice from '../../components/Notice';
+import { notifyWhenAway } from '../../services/systemNotification';
 import { NO_DRAG } from '../../components/DragRegion';
 import { goBack } from '../../services/windows';
 import { useNavHistory } from '../../stores/navHistory';
@@ -78,19 +79,6 @@ import { accountState, formatDuration, quotaWindows } from '../../components/acc
 // Gateway commands whose argument the user types (``/goal <objective>``).
 const TEXT_ARGUMENT_COMMANDS = new Set(['goal']);
 const AGENT_WIDE_COMMANDS = new Set(['help', 'usage', 'update', 'restart', 'status', 'queue']);
-
-// Resolved once: the packaged app icon, as a URL the notification layer can
-// load. ``resolveAssetSource`` is the React-Native-Web way to turn a bundled
-// asset into a URI; if anything about that fails we simply omit the icon and
-// get the old fallback behaviour rather than a broken notification.
-const NOTIFICATION_ICON: string | undefined = (() => {
-  try {
-    const src = Image.resolveAssetSource(require('../../assets/app-icon.png'));
-    return src?.uri;
-  } catch {
-    return undefined;
-  }
-})();
 
 const SUGGESTED_PROMPTS: { label: string; prompt: string; icon: string }[] = [
   { label: 'Explain a concept', prompt: 'Explain ', icon: 'book-open' },
@@ -891,36 +879,13 @@ export default function ChatScreen() {
   // to have granted Notification permission at least once.
   const wasProcessingRef = useRef(false);
   useEffect(() => {
-    if (Platform.OS !== 'web') return;
-    if (typeof document === 'undefined' || typeof Notification === 'undefined') return;
     const isProcessing = !!activeSession?.isProcessing;
     const fellEdge = wasProcessingRef.current && !isProcessing;
     wasProcessingRef.current = isProcessing;
     if (!fellEdge) return;
-    if (document.hasFocus()) return;
-    const askPermission = async () => {
-      try {
-        if (Notification.permission === 'default') {
-          await Notification.requestPermission();
-        }
-        if (Notification.permission !== 'granted') return;
-        const title = activeSession?.title || 'OpenAgent';
-        const last = activeSession?.messages[activeSession.messages.length - 1];
-        const body = last?.role === 'assistant'
-          ? (last.text || '').slice(0, 140)
-          : 'Reply ready';
-        // Say WHICH icon. A Web Notification with no ``icon`` falls back to
-        // the page favicon, which on this build was still the previous
-        // artwork — the badge with the rounded frame and margins — so the
-        // banner showed one icon while the Dock showed another. Naming the
-        // app icon here means the notification no longer depends on which
-        // asset happens to be stale.
-        const notif = new Notification(title, { body, icon: NOTIFICATION_ICON, silent: false });
-        notif.onclick = () => { window.focus(); notif.close(); };
-        setTimeout(() => notif.close(), 8000);
-      } catch (e) { /* ignore */ }
-    };
-    askPermission();
+    const last = activeSession?.messages[activeSession.messages.length - 1];
+    void notifyWhenAway(activeSession?.title || 'OpenAgent',
+      last?.role === 'assistant' ? (last.text || '').slice(0, 140) : 'Reply ready');
   }, [activeSession?.isProcessing, activeSession?.title, activeSession?.messages]);
 
   // Cmd/Ctrl+V on the composer textarea → if the clipboard carries

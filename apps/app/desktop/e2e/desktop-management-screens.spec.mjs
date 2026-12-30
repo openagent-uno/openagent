@@ -18,6 +18,7 @@ class ManagementGateway extends DeterministicGateway {
   member = false;
   schedules = ['Nightly review'];
   scheduleDelay = 0;
+  notices = [];
 
   async handleHttp(request, response) {
     const { pathname, searchParams } = new URL(request.url, 'http://fixture');
@@ -44,6 +45,11 @@ class ManagementGateway extends DeterministicGateway {
       await new Promise(resolve => setTimeout(resolve, this.scheduleDelay));
       data = { tasks: this.schedules.map((name, i) => ({ id: i ? `fixture-schedule-${i}` : 'fixture-schedule', name,
         cron_expression: '0 3 * * *', prompt: 'Review the latest changes', enabled: true, run_once: false })) };
+    }
+    if (pathname === '/api/notices') data = { notices: this.notices };
+    if (pathname.startsWith('/api/notices/') && request.method === 'DELETE') {
+      this.notices = this.notices.filter(notice => notice.id !== pathname.split('/').pop());
+      data = { ok: true };
     }
     if (data) {
       response.writeHead(200, { 'Content-Type': 'application/json' }).end(JSON.stringify(data));
@@ -210,4 +216,32 @@ test('Tile grids have their final columns from the first frame, and follow the w
   await page.setViewportSize({ width: 620, height: 800 });
   const lefts = async () => new Set(await tiles.evaluateAll(all => all.map(tile => Math.round(tile.getBoundingClientRect().left)))).size;
   await expect.poll(lefts).toBe(1);
+});
+
+test('A failed schedule is told once, over any screen, and opens its run', async ({ management }) => {
+  const { page, gateway } = management;
+  const notice = (id, name) => ({ id, title: `“${name}” did not complete`, body: 'The agent run failed. Please retry.',
+    kind: 'scheduled_task', definition_id: 'fixture-schedule', run_id: `run-${id}`, created_at: 1 });
+  const raise = () => { for (const socket of gateway.chatServer.clients) {
+    socket.send(JSON.stringify({ type: 'resource_event', resource: 'notice', action: 'created' })); } };
+  const alerts = page.getByRole('alert').filter({ hasText: 'did not complete' });
+
+  gateway.notices = [notice('one', 'Nightly review'), notice('two', 'Weekly review')];
+  raise();
+  await expect(alerts).toHaveCount(2);
+  await page.getByRole('button', { name: 'Skills', exact: true }).click();
+  await expect(alerts).toHaveCount(2);
+
+  await alerts.filter({ hasText: 'Weekly review' }).getByLabel('Dismiss').click();
+  await expect(alerts).toHaveCount(1);
+  await expect.poll(() => gateway.notices.map(item => item.id)).toEqual(['one']);
+
+  // Raised while the app was closed: it is there when the app opens.
+  await page.reload();
+  await expect(alerts).toHaveCount(1);
+  if (process.env.OPENAGENT_E2E_SCREENSHOT) await page.screenshot({ path: process.env.OPENAGENT_E2E_SCREENSHOT });
+  await alerts.getByRole('button', { name: 'Open run' }).click();
+  await expect(page).toHaveURL(/\/runs\/run-one\?kind=task&parentId=fixture-schedule$/);
+  await expect(alerts).toHaveCount(0);
+  await expect.poll(() => gateway.notices).toEqual([]);
 });

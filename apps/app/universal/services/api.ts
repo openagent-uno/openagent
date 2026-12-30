@@ -674,6 +674,30 @@ export async function deleteScheduledTask(id: string): Promise<void> {
   await del(`/api/scheduled-tasks/${encodeURIComponent(id)}`);
 }
 
+/** Something the signed-in person must be told, kept until dismissed. */
+export interface PersonalNotice {
+  id: string;
+  title: string;
+  body: string;
+  kind: 'scheduled_task' | 'workflow';
+  definition_id: string;
+  run_id: string;
+  created_at: number;
+}
+
+export async function getNotices(): Promise<PersonalNotice[]> {
+  // An event can arrive while an older read is still in flight, and that read
+  // may have been answered before it: never share one.
+  const { notices } = await get<{ notices?: PersonalNotice[] }>('/api/notices', new AbortController().signal);
+  // The cards sit above every screen: a server that answers anything else has
+  // no notices, and must not take the screens down with them.
+  return Array.isArray(notices) ? notices : [];
+}
+
+export async function dismissNotice(id: string): Promise<void> {
+  await del(`/api/notices/${encodeURIComponent(id)}`);
+}
+
 /** The devices the approver of a scheduled task lent it (``/devices``). */
 export interface LoopDevices {
   devices: { device_id: string; device_label?: string | null; created_at: number }[];

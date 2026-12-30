@@ -82,7 +82,7 @@ rejects token, bridge and agent-peer identities. See
 | `queued` | `{position}` | Message accepted, waiting in FIFO queue |
 | `pong` | `{}` | Keep-alive ack |
 | `audio_start` / `audio_chunk` / `audio_end` | `{session_id, …}` | TTS audio streaming |
-| `resource_event` | `{resource, action, id}` | Broadcast on MCP/vault/task/config mutations |
+| `resource_event` | `{resource, action, id}` | Broadcast on MCP/vault/task/config mutations. For `notice` there is no `id`: every client gets the event and reads its own `GET /api/notices` |
 | `system_snapshot` | `{snapshot}` | Host metrics every two seconds while clients are connected |
 | `error` | `{text}` | Recoverable error |
 | `command_result` | `{text}` | Response to a slash command |
@@ -179,6 +179,10 @@ GET    /api/scheduled-tasks       → list cron tasks
 POST   /api/scheduled-tasks       → create task
 PUT    /api/scheduled-tasks/{id}  → update task
 DELETE /api/scheduled-tasks/{id}  → delete task
+
+# Notices — the caller's own, e.g. a scheduled run that failed
+GET    /api/notices               → notices not dismissed yet, newest first
+DELETE /api/notices/{id}          → dismiss one of your own notices
 
 # Workflows
 GET    /api/workflows             → list workflows

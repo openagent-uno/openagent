@@ -9,6 +9,7 @@ import { useNavHistory, trailHref } from '../stores/navHistory';
 import { ConfirmProvider } from '../components/ConfirmDialog';
 import { RenameSessionProvider } from '../components/RenameSessionDialog';
 import Header from '../components/Header';
+import PersonalNotices from '../components/PersonalNotices';
 import { JarvisCanvas } from '../components/jarvis';
 
 /**
@@ -244,6 +245,8 @@ export default function RootLayout() {
               </Stack>
             </ThemeProvider>
           </Animated.View>
+          {/* A child window shares this one's connection and its notices. */}
+          {!isChild && <PersonalNotices />}
         </JarvisCanvas>
       </RenameSessionProvider>
     </ConfirmProvider>

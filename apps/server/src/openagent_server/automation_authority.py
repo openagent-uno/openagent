@@ -42,6 +42,8 @@ _OPERATIONAL = frozenset(
 
 _OPTIONAL_WHEN_SET = frozenset({"target_session_id"})
 
+_RUN_RESOURCE = {"task": "scheduled_run", "workflow": "workflow_run", "event": "event_delivery"}
+
 
 def definition_digest(kind, definition):
     if kind not in {"task", "event", "workflow", "goal"} or not definition.get("id"):
@@ -128,11 +130,33 @@ class NativeAutomationAuthority:
             await self._claim_run_projection(conn, kind, run_id, context.initiator)
             await conn.commit()
 
+    async def run_owner(self, kind, run_id):
+        """``(tenant, handle)`` of the user an occurrence ran for, or ``None``.
+
+        Recorded before the work starts, so it outlives the grant of a one-shot
+        task. A run approved over the owner's own channel belongs to that
+        channel's principal, which nobody signs in as: its owner is the agent's.
+        """
+        from openagent_server.bridge_vault_access import is_owner_bridge_principal
+
+        async with self._connection() as conn:
+            row = await (await conn.execute(
+                "SELECT tenant_id, owner_principal_id FROM operational_resource_owners "
+                "WHERE resource_type=? AND resource_id=?",
+                (_RUN_RESOURCE[kind], run_id),
+            )).fetchone()
+        principal_kind, _, handle = str(row["owner_principal_id"] if row else "").partition(":")
+        if principal_kind != "user" or not handle:
+            return None
+        if is_owner_bridge_principal(PrincipalRef("openagent", row["tenant_id"], handle, "user")):
+            handle = await self.service.directory.owner_handle()
+        return (row["tenant_id"], handle) if handle else None
+
     @staticmethod
     async def _claim_run_projection(conn, kind, run_id, principal):
         from openagent_core.memory.operational.automation import claim_resource
 
-        resource_type = {"task": "scheduled_run", "workflow": "workflow_run", "event": "event_delivery"}[kind]
+        resource_type = _RUN_RESOURCE[kind]
         owner = f"{principal.kind}:{principal.subject_id}"
         previous = await (await conn.execute(
             "SELECT owner_principal_id FROM operational_resource_owners "
