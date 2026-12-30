@@ -14,6 +14,7 @@ mode lives in, and that a module-level unit test structurally cannot see:
 """
 from __future__ import annotations
 
+import ast
 import os
 from pathlib import Path
 
@@ -104,13 +105,22 @@ async def t_no_reimplemented_flag_check(ctx: TestContext) -> None:
     Allowed: the module that defines the default, and server.py's yaml→env
     mapping (which sets the var rather than defaulting it).
     """
-    allowed = {"learning/vault_reminder.py", "core/server.py"}
+    flag = "OPENAGENT_VAULT_REMINDER_ENABLED"
     offenders = []
     for path in _SRC.rglob("*.py"):
         rel = path.relative_to(_SRC).as_posix()
-        if rel in allowed:
+        source = path.read_text(encoding="utf-8", errors="ignore")
+        if flag not in source:
             continue
-        if "OPENAGENT_VAULT_REMINDER_ENABLED" in path.read_text(encoding="utf-8", errors="ignore"):
+        tree = ast.parse(source)
+        writes = {
+            node.slice for node in ast.walk(tree)
+            if rel == "openagent_server/server.py" and isinstance(node, ast.Subscript)
+            and isinstance(node.ctx, ast.Store) and isinstance(node.value, ast.Name)
+            and node.value.id == "environment"
+        }
+        if any(isinstance(node, ast.Constant) and node.value == flag and node not in writes
+               for node in ast.walk(tree)):
             offenders.append(rel)
     assert not offenders, (
         "these files read OPENAGENT_VAULT_REMINDER_ENABLED directly; call "

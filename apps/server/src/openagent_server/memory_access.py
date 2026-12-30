@@ -112,6 +112,19 @@ class NativeMemoryAccess:
             accesses = [await self.access(principal) for principal in recipients]
         except (PermissionError, ValueError):
             return False
+        if resource.kind == "personal_defaults":
+            from openagent_core.learning.preferences import permits_preference_access
+
+            # Never run both learners on the same input. A privacy-qualified
+            # connector installation has a closed set of persistence surfaces.
+            connectors = getattr(self.service, "official_connectors", None)
+            return (
+                context.agent_id == self.service.agent.name
+                and self.service.agent.config.get("personal_learning", True) is True
+                and getattr(self.service, "owner_learning", None) is None
+                and (connectors is None or not connectors.privacy_enabled())
+                and permits_preference_access(context, action, resource, audience=audience)
+            )
         if action == "memory.search":
             return resource.kind == "memory-catalog"
         if is_space and action in {"memory.write", "memory.dream", "memory.dream.review"}:

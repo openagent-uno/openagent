@@ -118,6 +118,7 @@ def _serialize(
     *,
     running: bool = False,
     authorized_ids: set[str] | None = None,
+    monitored: bool = False,
 ) -> dict:
     out = decorate_scheduled_task(row)
     # Whether a firing of this task is in flight right now (``running`` or
@@ -125,11 +126,18 @@ def _serialize(
     # false so callers that don't pass it (e.g. create/update responses,
     # which can't be mid-firing) keep the same shape.
     out["running"] = running
+    if monitored:
+        out["change_only"] = True
     if authorized_ids is not None:
         out["authorization_required"] = bool(
             out.get("enabled") and row["id"] not in authorized_ids
         )
     return out
+
+
+def _monitored(request, task_id):
+    agent = getattr(request.app["gateway"], "agent", None)
+    return task_id in (getattr(getattr(agent, "extensions", None), "task_monitors", None) or {})
 
 
 def _serialize_run(row: dict) -> dict:
@@ -177,6 +185,7 @@ async def handle_list(request):
             _serialize(
                 r,
                 running=r["id"] in running,
+                monitored=_monitored(request, r["id"]),
                 authorized_ids=authorized,
             )
             for r in rows
@@ -205,6 +214,7 @@ async def handle_get(request):
     return web.json_response(_serialize(
         row,
         running=row["id"] in running,
+        monitored=_monitored(request, row["id"]),
         authorized_ids=authorized,
     ))
 
@@ -236,6 +246,42 @@ async def handle_runs_list(request):
         request, db, runs, "scheduled_task",
     )
     return web.json_response({"runs": [_serialize_run(r) for r in visible]})
+
+
+async def handle_delivery(request):
+    """Check or retry only one previously attempted destination."""
+    from aiohttp import web
+    from openagent_core.task_delivery import deliver, statuses
+    from openagent_server.automation_management import visible_automation_runs, authorized_definition_ids
+
+    service = getattr(request.app["gateway"], "runtime_service", None)
+    db, err = _resolve_read_db(request)
+    if err is not None:
+        return err
+    task_id, run_id = request.match_info["id"], request.match_info["run_id"]
+    task, run = await db.get_task(task_id), await db.get_task_run(run_id)
+    if (not service or not task or _is_builtin(task) or not run or run["task_id"] != task_id
+            or not await _can_access_task(request, db, task, permission="admin")
+            or not await visible_automation_runs(request, db, [run], "scheduled_task", permission="admin")):
+        raise web.HTTPNotFound()
+    authorized = await authorized_definition_ids(request, "scheduled_task")
+    if task_id not in (authorized or set()) or not task.get("enabled"):
+        raise web.HTTPForbidden()
+    try:
+        body = await request.json()
+        if not isinstance(body, dict) or set(body) != {"destination"}:
+            raise web.HTTPBadRequest()
+        routes = (service.agent.extensions.task_deliveries or {}).get(task_id, ())
+        matches = [r for r in routes if r.destination == body["destination"]]
+        if len(matches) != 1:
+            raise web.HTTPNotFound()
+        ctx = await service.context(request, "__automation_management__")
+        await deliver(db, ctx, task_id, run_id, matches[0], retry=True)
+        return web.json_response({"deliveries": await statuses(db, run_id)})
+    except PermissionError:
+        raise web.HTTPForbidden() from None
+    except ValueError:
+        raise web.HTTPBadRequest() from None
 
 
 async def handle_run(request):

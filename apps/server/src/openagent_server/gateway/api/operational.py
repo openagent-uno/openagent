@@ -3250,8 +3250,14 @@ async def handle_scheduled_run(request: web.Request) -> web.Response:
         visible_session_id = await _visible_session_link(
             conn, access, row["session_id"]
         )
+        deliveries = {}
+        if status == "success" and await resource_is_visible(conn, acl, access, permission="admin"):
+            from openagent_core.task_delivery import statuses
+            if hasattr(_db, "_scheduler_reader"):
+                deliveries = await statuses(_db, run_id)
         return _json(
             {
+                **({"deliveries": deliveries} if deliveries else {}),
                 "id": run_id,
                 "task_id": str(row["task_id"]),
                 "title": str(row["name"]),

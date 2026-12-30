@@ -78,6 +78,9 @@ class _FakeWriter:
             "request": request,
         })
 
+        if node.drop_replies:
+            return
+
         async def respond():
             await asyncio.sleep(node.rpc_delay)
             node.live_checks += 1
@@ -140,6 +143,7 @@ class _FakeNode(IrohNode):
         super().__init__(Identity.from_secret_bytes(b"n" * 32))
         self.dial_delay = dial_delay
         self.rpc_delay = rpc_delay
+        self.drop_replies = False
         self.dial_slots = asyncio.Semaphore(dial_concurrency)
         self.dials = 0
         self.streams = 0
@@ -383,9 +387,11 @@ class CoordinatorRpcPerformanceTests(unittest.IsolatedAsyncioTestCase):
         node = _FakeNode()
         try:
             self.assertEqual(await list_agents(node=node, coordinator_node_id="a"), [{"handle": "target"}])
-            node.rpc_delay = 0.25
-            with patch("openagent_identity.client.login._DIRECTORY_FIRST_TIMEOUT", 0.05), \
-                 patch("openagent_identity.client.login._DIRECTORY_TIMEOUT", 0.15):
+            # A stalled coordinator must not answer either attempt. Allow a
+            # fresh connection to send its frame even on a busy test host.
+            node.drop_replies = True
+            with patch("openagent_identity.client.login._DIRECTORY_FIRST_TIMEOUT", 0.25), \
+                 patch("openagent_identity.client.login._DIRECTORY_TIMEOUT", 1.5):
                 with self.assertRaises(TimeoutError):
                     await list_agents(node=node, coordinator_node_id="a")
             self.assertEqual((node.dials, len(node.requests)), (2, 3))

@@ -35,6 +35,7 @@ from openagent_server.gateway.capabilities import (
 )
 from openagent_server.gateway.api import official_connectors as official_connectors_api
 from openagent_server.gateway.api import management_access as management_access_api
+from openagent_server.gateway.api import learning
 from openagent_server.gateway.api import vault, config, health, logs, control, usage, providers, models, scheduled_tasks, workflow_tasks, mcps, marketplace, sessions as sessions_api, session_goal as session_goal_api, system as system_api, network as network_api, chat as chat_api, terminals as terminals_api, commands as commands_api, events as events_api, budgets as budgets_api, llm as llm_api, skills as skills_api, accounts as accounts_api, operational as operational_api, artifacts as artifacts_api, notices as notices_api, custom_views as custom_views_api, agent_identity as agent_identity_api, internal as internal_api
 from openagent_identity import peers as peers_api
 from openagent_identity.auth.middleware import OPENAI_CHAT_COMPLETIONS_PATH, make_auth_middleware
@@ -1534,6 +1535,7 @@ class Gateway:
             ("POST", "/api/scheduled-tasks", scheduled_tasks.handle_create),
             ("GET", "/api/scheduled-tasks/{id}", scheduled_tasks.handle_get),
             ("GET", "/api/scheduled-tasks/{id}/runs", scheduled_tasks.handle_runs_list),
+            ("POST", "/api/scheduled-tasks/{id}/runs/{run_id}/delivery", scheduled_tasks.handle_delivery),
             ("POST", "/api/scheduled-tasks/{id}/run", scheduled_tasks.handle_run),
             ("POST", "/api/scheduled-tasks/{id}/stop", scheduled_tasks.handle_stop),
             ("PATCH", "/api/scheduled-tasks/{id}", scheduled_tasks.handle_update),
@@ -1657,6 +1659,8 @@ class Gateway:
             ("GET", "/api/sessions/{session_id}/model", sessions_api.handle_get),
             ("PUT", "/api/sessions/{session_id}/model", sessions_api.handle_pin),
             ("DELETE", "/api/sessions/{session_id}/model", sessions_api.handle_unpin),
+            ("GET", "/api/me/learning", learning.handle_learning),
+            ("PATCH", "/api/me/learning", learning.handle_learning),
             # Per-session goal (openagent_core.session_goal).
             ("GET", "/api/sessions/{session_id}/goal", session_goal_api.handle_get),
             ("PUT", "/api/sessions/{session_id}/goal", session_goal_api.handle_put),

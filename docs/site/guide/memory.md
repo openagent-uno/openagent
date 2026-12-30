@@ -21,6 +21,41 @@ is a cache — delete it and it rebuilds from the markdown.
 For the gate rules, the index, the doctor, git provenance, the `vault-gate` MCP tools, and the `openagent vault` CLI, see **[Vault Quality System](./vault-quality.md)**.
 :::
 
+## Personal learning
+
+In a private chat, try “For reports, first collect data, then verify the
+sources and prepare a table.” A recognized standing instruction saves an
+ordered method. The assistant shows what it saved. Ask for the actual report
+in a new message. A request such as “This time, write it in prose” applies
+only to that turn.
+
+Open **Memory → Personal learning** to review defaults and compare saved
+steps with proposed changes. You can pause learning, reject a draft, pin a
+method, undo an edit or forget a method. A pin protects against automatic
+suspension. It grants no permissions. **Forget all procedures** also clears
+drafts that have become invisible because a source note changed. Notes,
+personal defaults, chats and previously created schedules stay in place.
+
+* A directly taught procedure takes effect immediately. Inferred methods
+  remain drafts unless supported by the required independent evidence.
+  An answer that sounds confident provides no verification.
+* Ask “Learn from this conversation” or propose a method from a Vault
+  note. Approve a proposal before use. If the note changes or access
+  expires, the old method cannot be reused.
+* Export an active, source-independent method to move it manually. The
+  profile contains typed task and step identifiers. After import, review the
+  preview and approve it on the receiving account.
+* A registered verifier can report success or a method error. Two verified
+  uses in different conversations can yield a scheduling suggestion.
+  Review the [schedule](./scheduler.md) before enabling it.
+
+Learning requires a verified identity and a private direct conversation.
+The server keeps each person's defaults separate. Recognized task variants
+can have different steps. Embedded hosts may also supply a trusted project
+scope. Set `personal_learning: false` in the agent configuration to disable
+this path. Installations using the separate owner learner or a sealed
+connector profile keep their existing storage policy.
+
 ## Configuration
 
 ```yaml

@@ -63,7 +63,10 @@ class DocumentGatewayHttpTests(unittest.IsolatedAsyncioTestCase):
         self.held = asyncio.Event()
         self.release = asyncio.Event()
 
+        from openagent_core.extensions import EngineExtensions
+
         class Agent:
+            extensions = EngineExtensions()
             name = "agent"
             config = {"memory": {"vault": {"backend": "documents"}}}
             capability_pool = None
@@ -100,7 +103,8 @@ class DocumentGatewayHttpTests(unittest.IsolatedAsyncioTestCase):
                     text = "independent reply"
                 yield {"kind": "done", "text": text, "final_answer": {"text": text}}
 
-        agent = Agent()
+        agent = self.local_agent(db) if hasattr(self, "local_agent") else Agent()
+        self.engine = agent
         gateway = self.gateway = Gateway(agent, state)
         gateway.runtime_service = service = NativeRuntimeService(gateway, agent)
         self.service = service
@@ -120,8 +124,10 @@ class DocumentGatewayHttpTests(unittest.IsolatedAsyncioTestCase):
         await self.client.start_server()
         self.addAsyncCleanup(self.client.close)
 
+    request_timeout = 8
+
     async def request(self, method, path, status=200, **kwargs):
-        async with asyncio.timeout(8):
+        async with asyncio.timeout(self.request_timeout):
             while True:
                 async with self.client.request(method, path, **kwargs) as res:
                     body = await res.text()
@@ -131,6 +137,8 @@ class DocumentGatewayHttpTests(unittest.IsolatedAsyncioTestCase):
                     self.assertEqual(res.status, status, (path, body))
                     return body
 
+    poll_interval = .02
+
     async def turn(self, run, session, message):
         await self.request("POST", "/api/runtime/runs", 202, json={
             "run_id": run, "idempotency_key": run, "input": message, "session_id": session})
@@ -139,17 +147,89 @@ class DocumentGatewayHttpTests(unittest.IsolatedAsyncioTestCase):
             if result["status"] in {"success", "failed", "cancelled", "interrupted"}:
                 self.assertEqual(result["status"], "success", result)
                 return result
-            await asyncio.sleep(.02)
+            await asyncio.sleep(self.poll_interval)
         self.fail("Run did not complete")
 
-    async def frame(self, socket, kind, *, marker="", absent=None):
+    async def live_socket(self, path):
+        # A real peer reads continuously. aiohttp answers heartbeat pings
+        # only while receiving, including during the HTTP retention checks.
+        socket = await self.client.ws_connect(path)
+        frames = asyncio.Queue(maxsize=256)
+
+        async def receive():
+            while True:
+                await frames.put(await socket.receive_json())
+
+        reader = asyncio.create_task(receive())
+
+        async def close():
+            reader.cancel()
+            await asyncio.gather(reader, return_exceptions=True)
+            await socket.close()
+
+        self.addAsyncCleanup(close)
+        return socket, frames
+
+    async def frame(self, frames, kind, *, marker="", absent=None):
         async with asyncio.timeout(5):
             while True:
-                frame = await socket.receive_json()
+                frame = await frames.get()
                 if absent is not None:
                     self.assertNotIn(absent, str(frame))
                 if frame.get("type") == kind and marker in str(frame):
                     return frame
+
+    async def test_private_learning_roundtrip(self):
+        path = "/api/me/learning"
+        async def change(**body):
+            return json.loads(await self.request("PATCH", path, json=body))
+
+        self.assertFalse(json.loads(await self.request("GET", path))["paused"])
+        await self.request("PATCH", path, 400, json={"paused": 1})
+        await self.request("PATCH", path, 400, json={"paused": True, "user": "other"})
+        self.assertTrue((await change(paused=True))["paused"])
+        profile = {"version": 1, "task": "reports", "steps": ["collect", "table"]}
+        await self.request("PATCH", path, 409, json={"profile": profile})
+        await change(paused=False)
+        for malformed in (None, {**profile, "task": []}, {**profile, "steps": ["read", {}]}):
+            await self.request("PATCH", path, 400, json={"profile": malformed})
+        draft, = (await change(profile=profile))["procedures"]
+        self.assertEqual(draft["state"], "draft")
+        args = {"task": "reports", "revision": draft["revision"]}
+        active, = (await change(action="approve", **args))["procedures"]
+        await self.request("PATCH", path, 409, json={"action": "approve", **args})
+        args["revision"] = active["revision"]
+        self.assertEqual(await change(action="export_profile", **args), profile)
+        self.assertEqual((await change(action="paused", **args))["procedures"][0]["state"], "paused")
+        await change(action="active", **args)
+        await change(action="forget", **args)
+        self.assertEqual(json.loads(await self.request("GET", path))["procedures"], [])
+        await self.turn("learn", "personal", "Per i report raccogli i dati e prepara una tabella")
+        saved, = json.loads(await self.request("GET", path))["procedures"]
+        self.assertEqual(saved["task"], "reports")
+        await self.request("PATCH", path, 400, json={"clear_procedures": 1})
+        await self.request("PATCH", path, 400, json={"clear_procedures": True, "owner": "other"})
+        self.assertTrue(json.loads(await self.request("GET", path))["procedures"])
+        self.assertEqual((await change(clear_procedures=True))["procedures"], [])
+        self.service.agent.config["personal_learning"] = False
+        await self.request("GET", path, 403)
+
+    async def test_import_only_current_document_with_live_grant(self):
+        path = "/api/me/learning"
+        note = "/api/vault/notes/guide.md"
+        await self.request("PUT", note, json={"content": "Per i report raccogli i dati e prepara una tabella"})
+        data = json.loads(await self.request("PATCH", path, json={"document": "guide.md"}))
+        draft, = data["procedures"]
+        self.assertEqual((draft["state"], draft["origin"]), ("draft", "document"))
+        self.assertNotIn("guide.md", str(data))
+        await self.request("PUT", note, json={"content": "Edited guide", "expected_revision": 1})
+        self.assertFalse(json.loads(await self.request("GET", path))["procedures"])
+        await self.request("PATCH", path, 403, json={"action": "approve", "task": "reports",
+                                                     "revision": draft["revision"]})
+
+        await self.request("PATCH", path, json={"clear_procedures": True})
+        await self.request("PATCH", path, 409, json={"action": "approve", "task": "reports",
+                                                     "revision": draft["revision"]})
 
     async def test_note_retention(self):
         marker = "synthetic cobalt orchid"
@@ -204,19 +284,17 @@ class DocumentGatewayHttpTests(unittest.IsolatedAsyncioTestCase):
         handle = f"{apps}/{opened['handle']}/request"
         authorize = {"method": "authorize", "params": {}}
         self.assertIn(marker, await self.request("POST", handle, json=authorize))
-        chat = await self.client.ws_connect("/ws")
-        self.addAsyncCleanup(chat.close)
+        _, chat = await self.live_socket("/ws")
         await self.frame(chat, "auth_ok")
-        collaboration = await self.client.ws_connect("/ws/collaboration")
-        self.addAsyncCleanup(collaboration.close)
-        await self.frame(collaboration, "auth_ok")
+        collaboration, shared = await self.live_socket("/ws/collaboration")
+        await self.frame(shared, "auth_ok")
         observe = {"type": "observe", "sessions": [session]}
         await collaboration.send_json(observe)
         delta = {"type": "delta", "session_id": session, "text": marker}
         self.gateway._record_live_output(session, delta, owner="alice")
         await self.gateway.broadcast(delta)
         self.assertIn(marker, str(await self.frame(chat, "delta")))
-        self.assertIn(marker, str(await self.frame(collaboration, "shared_state", marker=marker)))
+        self.assertIn(marker, str(await self.frame(shared, "shared_state", marker=marker)))
         await self.turn("forget", "management", "forget the note")
         for path in protected_files:
             self.assertNotIn(marker, await self.request("GET", path, 404))
@@ -240,13 +318,47 @@ class DocumentGatewayHttpTests(unittest.IsolatedAsyncioTestCase):
         await self.gateway.broadcast({"type": "ping", "id": "flush"})
         await self.frame(chat, "ping", absent=marker)
         await collaboration.send_json(observe)
-        await self.frame(collaboration, "shared_revoked", absent=marker)
+        await self.frame(shared, "shared_revoked", absent=marker)
 
         async def domain_policy(request, targets, permission):
             return {"userId": "alice", "name": "alice", "allowed": targets}
 
         self.gateway.collaboration_authorizer = domain_policy
         await collaboration.send_json(observe)
-        await self.frame(collaboration, "shared_revoked", absent=marker)
+        await self.frame(shared, "shared_revoked", absent=marker)
         await self.turn("next", session, "continue")
         self.assertIn("independent reply", await self.request("GET", "/api/runtime/runs/next/events"))
+
+    async def test_recover_one_delivery_without_resubmitting_the_run(self):
+        from dataclasses import replace
+        from types import SimpleNamespace
+        from unittest.mock import AsyncMock
+        from openagent_core.task_delivery import DeliveryRoute, deliver
+        from openagent_core.task_monitor import TaskMonitor
+
+        db = self.service.agent.memory_db
+        task = await db.add_task("Draft report", "0 9 * * *", "Prepare report")
+        run = await db.add_task_run(task_id=task)
+        await db.update_task_run(run, status="success", output="Approved draft")
+        route = DeliveryRoute("inbox", AsyncMock(return_value=True), AsyncMock(side_effect=["failed", "accepted"]),
+                              AsyncMock(return_value="confirmed"))
+        self.service.agent.extensions = replace(
+            self.service.agent.extensions, task_deliveries={task: (route,)},
+            task_monitors={task: TaskMonitor(AsyncMock(), ("items",))},
+        )
+        self.assertTrue(json.loads(await self.request("GET", "/api/scheduled-tasks/" + task))["change_only"])
+        endpoint = f"/api/scheduled-tasks/{task}/runs/{run}/delivery"
+        body = {"destination": "inbox"}
+        await self.request("POST", endpoint, 403, json=body)
+        self.assertEqual(route.send.await_count, 0)
+        ctx = SimpleNamespace(tenant_id="network", agent_id="agent")
+        await deliver(db, ctx, task, run, route)
+        with patch.object(self.service.automation_execution, "authorized_definition_ids", AsyncMock(return_value=[task])):
+            await self.request("POST", endpoint, 404, json={"destination": "elsewhere"})
+            for state in ("accepted", "confirmed", "confirmed"):
+                data = json.loads(await self.request("POST", endpoint, json=body))
+                self.assertEqual(data, {"deliveries": {"inbox": state}})
+        self.assertEqual(route.send.await_count, 2)
+        self.assertEqual(route.reconcile.await_count, 1)
+        self.assertEqual(len(await db.list_task_runs(task)), 1)
+        self.assertEqual((await db.get_task_run(run))["status"], "success")

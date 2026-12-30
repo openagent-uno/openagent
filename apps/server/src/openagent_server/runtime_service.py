@@ -638,6 +638,16 @@ class NativeRuntimeService:
                 self.agent.extensions,
                 content_validator=self.dashboards.content_validator,
             )
+            # Preserve the exact qualified extension set for sealed connectors.
+            if (not self.official_connectors.privacy_enabled()
+                    and environment.get("OPENAGENT_OWNER_REPORT_LEARNING") != "1"
+                    and self.agent.config.get("personal_learning", True) is True):
+                document = self.agent.extensions.procedure_document
+                if document is None and self.document_vault is not None:
+                    document = self.document_vault.procedure_document
+                self.agent.extensions = replace(
+                    self.agent.extensions, acknowledge_procedure_edits=True, procedure_document=document,
+                )
             from openagent_product_config.prompts import ProductPromptProvider
 
             self.agent.host_prompt_provider = ProductPromptProvider(

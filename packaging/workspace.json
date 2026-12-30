@@ -1,6 +1,6 @@
 {
   "format": 1,
-  "product_version": "1.1.16",
+  "product_version": "1.1.17",
   "status": "release-candidate",
   "components": {
     "server": {

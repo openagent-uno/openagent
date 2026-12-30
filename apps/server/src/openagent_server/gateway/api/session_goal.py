@@ -60,6 +60,11 @@ async def _sync_delegation(request, session_id: str) -> None:
         return
 
 
+def _registered(request):
+    agent = getattr(request.app.get("gateway"), "agent", None)
+    return getattr(getattr(agent, "extensions", None), "goal_checks", None) or {}
+
+
 def _payload(goal) -> dict:
     return {"goal": goal.to_dict() if goal is not None else None}
 
@@ -90,7 +95,10 @@ async def handle_get(request):
     db, session_id, problem = await _goal_access(request, permission="view")
     if problem is not None:
         return problem
-    return web.json_response(_payload(await GoalStore(db).get(session_id)))
+    payload = _payload(await GoalStore(db).get(session_id))
+    if registered := _registered(request):
+        payload["available_checks"] = sorted(registered)
+    return web.json_response(payload)
 
 
 async def handle_put(request):
@@ -107,7 +115,13 @@ async def handle_put(request):
     if not objective:
         return web.json_response({"error": "objective is required"}, status=400)
     try:
-        goal = await GoalStore(db).set(session_id, objective, max_continuations=_max(body))
+        checks = body.get("checks", [])
+        if not isinstance(checks, list) or any(
+            type(key) is not str or key not in _registered(request) for key in checks
+        ):
+            raise ValueError("Select registered goal checks")
+        goal = await GoalStore(db).set(session_id, objective, max_continuations=_max(body),
+                                       checks=tuple(checks))
     except ValueError as exc:
         return web.json_response({"error": str(exc)}, status=400)
     await _sync_delegation(request, session_id)

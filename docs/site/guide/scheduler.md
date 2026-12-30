@@ -30,6 +30,19 @@ If disabling a module would invalidate active schedules, reconfiguration
 preflight returns the affected references. The host must cancel the change or
 explicitly pause those schedules; nothing is deleted automatically.
 
+## From a private method to a scheduled draft
+
+An eligible method can offer to prepare a draft each Monday at 09:00 UTC.
+You can dismiss the offer for this version. Saving copies the steps into a
+task visible to task administrators. It starts disabled with no external
+delivery. Check the prompt, time zone and source permissions in Tasks
+before enabling it. Later edits to your private method leave this copy alone.
+
+A change monitor runs a host check on the schedule. The first observation
+and a later change can start work. A repeated observation skips inference.
+Only successful work updates the comparison point. Manual runs bypass
+the comparison.
+
 ## When a scheduled run fails
 
 A scheduled task or workflow that fails with nobody watching is told to the
@@ -50,7 +63,22 @@ The Core scheduler decides when a failure is final and calls the execution
 service's `unattended_run_failed(kind, definition, run)`. Core 1.2.3 and earlier
 do not call it, so with those versions no notice is raised.
 
+### Recover one delivery
+
+For a successful scheduled run with registered delivery routes, open the
+run and inspect the status of each destination. Check an uncertain send with
+the provider before retrying. Only a definite failure can be retried.
+Recovery reuses the saved output and its delivery key. It does not repeat
+the task or resend to other recipients. Access is checked again.
+
 ## Conversation goals and restarts
+
+When creating a goal, select any checks registered by the host. A required
+check can wait, pass, fail or ask for help. A model's answer cannot satisfy
+it. A receipt for an earlier revision cannot verify current work. Hosts
+supply their own data readers, checks and delivery adapters through Core
+`EngineExtensions`. The app shows only checks and routes the server provides.
+
 
 `/goal <objective>` (or the goal bar in the app) keeps the agent working in one
 conversation until the goal is achieved, blocked or out of continuations. The

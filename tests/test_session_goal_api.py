@@ -60,6 +60,16 @@ class SessionGoalAPI(unittest.IsolatedAsyncioTestCase):
         response = await self.client.request(method, f"/api/sessions/{sid}/goal", json=json)
         return response.status, await response.json()
 
+    async def test_verified_goal_requires_registered_names(self):
+        from types import SimpleNamespace
+        self.gateway.agent = SimpleNamespace(extensions=SimpleNamespace(goal_checks={"build": object()}))
+        self.assertEqual((await self.call("GET"))[1]["available_checks"], ["build"])
+        for checks in [["other"], ["build", "build"], [1], "build"]:
+            self.assertEqual((await self.call("PUT", {"objective": "Verify", "checks": checks}))[0], 400)
+        code, result = await self.call("PUT", {"objective": "Verify", "checks": ["build"]})
+        self.assertEqual(code, 200)
+        self.assertEqual(result["goal"]["checks"], ["build"])
+
     async def test_set_manage_and_clear_a_goal(self):
         status, empty = await self.call("GET")
         self.assertEqual((200, None), (status, empty["goal"]))

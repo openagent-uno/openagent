@@ -45,6 +45,8 @@ class PrivacyBootstrap(unittest.IsolatedAsyncioTestCase):
             try:
                 await service.start()
                 processor = service.official_connectors.privacy_processor
+                self.assertFalse(agent.extensions.acknowledge_procedure_edits)
+                self.assertIsNone(agent.extensions.procedure_document)
                 self.assertEqual(processor.covered_surfaces, processor.store.required_surfaces)
                 self.assertFalse(service.official_connectors.authorization_available('shopify'))
                 service.official_connectors.official_providers.add('shopify')

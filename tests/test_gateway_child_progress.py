@@ -108,7 +108,7 @@ class TelegramMessage:
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("live", [False, True])
-async def test_configured_telegram_turn_progress_over_gateway_websocket(tmp_path, live):
+async def test_configured_telegram_turn_progress_over_gateway_websocket(tmp_path, live, monkeypatch):
     from aiohttp import web
     from openagent_client_transport.stream.wire import event_to_wire
     from openagent_core.core.config import load_config
@@ -116,7 +116,9 @@ async def test_configured_telegram_turn_progress_over_gateway_websocket(tmp_path
     from openagent_core.stream.events import OutTextDelta, OutTextFinal, OutToolStatus, TurnComplete
     from openagent_server.server import _build_bridges
 
-    admitted = asyncio.Queue()
+    admitted = asyncio.get_running_loop().create_future()
+    previews_processed = asyncio.Event()
+    child, second = "child-fixture", "second-child-fixture"
     ingress = []
 
     async def gateway(request):
@@ -127,7 +129,7 @@ async def test_configured_telegram_turn_progress_over_gateway_websocket(tmp_path
             value = frame.json()
             ingress.append(value["type"])
             if value["type"] == "text_final":
-                await admitted.put((socket, value["session_id"]))
+                admitted.set_result((socket, value["session_id"]))
         return socket
 
     async def wait_visible(index, value):
@@ -151,12 +153,26 @@ async def test_configured_telegram_turn_progress_over_gateway_websocket(tmp_path
     target = TelegramMessage()
     bridge, = _build_bridges(load_config(config), {"telegram": f"ws://127.0.0.1:{port}/ws"})
     bridge.turn_edit_interval = 0  # Deterministic pacing, while keeping the real message pump.
+    handle_frame = bridge.transport._handle_gateway_frame
+
+    async def observe_progress(frame):
+        await handle_frame(frame)
+        if frame.get("type") == "response" and frame.get("session_id") == second:
+            previews_processed.set()
+
+    monkeypatch.setattr(bridge.transport, "_handle_gateway_frame", observe_progress)
     await bridge._ensure_transport_started()
     turn = asyncio.create_task(bridge.dispatch_turn(target, "tg:100", "fixture turn",
         context=bridge._bridge_context(target)))
     try:
-        socket, parent = await asyncio.wait_for(admitted.get(), 2)
-        child, second = "child-fixture", "second-child-fixture"
+        # Initial imports and connection setup can be slow on a busy host.
+        # Surface dispatch errors immediately, before checking visible progress.
+        ready, _ = await asyncio.wait((admitted, turn), timeout=10, return_when=asyncio.FIRST_COMPLETED)
+        if turn in ready:
+            await turn
+            pytest.fail(f"Turn ended before admission, received {ingress}")
+        assert admitted in ready, f"Gateway admission stalled, received {ingress}"
+        socket, parent = admitted.result()
 
         async def child_event(kind, text="", *, session=child):
             event = child_frame_to_event({"kind": kind, "session_id": session, "text": text})
@@ -204,7 +220,9 @@ async def test_configured_telegram_turn_progress_over_gateway_websocket(tmp_path
             await wait_visible(2, "Second final")
             assert "/discard/fictional" not in target.posts[1].text
         else:
-            await asyncio.sleep(.025)
+            # A quiet turn must still be silent after both previews have
+            # actually crossed the WebSocket and reached the local handler.
+            await asyncio.wait_for(previews_processed.wait(), 2)
             assert target.pulses >= 1 and target.posts == [] and not turn.done()
         await child_event("turn_complete")
         await child_event("turn_complete", session=second)
