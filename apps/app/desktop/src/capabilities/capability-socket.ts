@@ -176,6 +176,7 @@ export class CapabilitySocket {
         client_instance_id: this.options.clientInstanceId,
         generation: offer.generation,
         device_label: this.options.deviceLabel,
+        platform: process.platform,
         network_id: this.options.trustedAccountId,
         servers: offer.servers,
         media_protocols: this.options.openMedia ? ['openagent-video/1'] : [],

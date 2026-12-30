@@ -21,20 +21,20 @@ test('committed host-tools lock is the complete immutable public release index',
   const lock = JSON.parse(bytes.toString('utf8'));
   assert.equal(
     createHash('sha256').update(bytes).digest('hex'),
-    '1359624b06d93a8db4e66ef8da5349faca29d007a81bb125bfa90cad5f1095c0',
+    '52f8c021753304e40899489376a1f9ec016ac8bb19571e5f1521d7ce78bbf5c7',
   );
   assert.equal(lock.source_repository, 'openagent-uno/openagent');
-  assert.equal(lock.version, '1.0.2');
-  assert.equal(lock.host_tools_version, '1.0.2');
-  assert.equal(lock.source_ref, 'host-tools-v1.0.2');
-  assert.equal(lock.source_commit, '3acdfb28fac7b66a71c47d23f63b3cf6e9df9c64');
+  assert.equal(lock.version, '1.0.3');
+  assert.equal(lock.host_tools_version, '1.0.3');
+  assert.equal(lock.source_ref, 'host-tools-v1.0.3');
+  assert.equal(lock.source_commit, '79acc4d8c0434d27b1c459d2b5e1988debf0bec9');
   assert.deepEqual(Object.keys(lock.platforms).sort(), [
     'darwin-arm64', 'darwin-x64', 'linux-arm64', 'linux-x64',
     'win32-arm64', 'win32-x64',
   ]);
   assert.equal(
     lock.python_wheel.sha256,
-    '239333b04ab5cadc6f731717cdb20e1178b0187a3f60d3f4be87170958b88bf5',
+    '2054589a4b322fb745a8fc0367d4df14b0318ed30a252a6fab0980f34ec3fe06',
   );
 });
 

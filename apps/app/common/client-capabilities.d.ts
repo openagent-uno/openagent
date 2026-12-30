@@ -31,6 +31,8 @@ export interface CapabilityHello {
   client_instance_id: string;
   generation: number;
   device_label: string;
+  /** Optional platform hint for tool filtering, independent of the authenticated identity. */
+  platform?: string;
   /** Certified network expected on this already-authenticated channel. */
   network_id?: string;
   servers: ClientCapabilityServer[];

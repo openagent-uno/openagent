@@ -466,6 +466,7 @@ class CapabilityConnection:
     send_json: Callable[[Any, dict[str, Any]], Awaitable[bool]]
     catalog: dict[str, dict[str, Any]]
     media_protocols: tuple[str, ...] = ()
+    platform: str = "unknown"
     media: dict[str, asyncio.Queue] = field(default_factory=dict)
     owner_handle: str = ""
     owner_kind: str = "user"
@@ -490,6 +491,7 @@ class CapabilityConnection:
             client_instance_id=self.client_instance_id,
             generation=self.generation,
             device_label=self.device_label,
+            platform=self.platform,
             registry=registry,
             auth_epoch=self.auth_epoch,
         )
@@ -617,6 +619,7 @@ class CapabilityRegistry:
         auth_epoch: int = 0,
         auth_epoch_reader: Callable[[], int] | None = None,
         media_protocols: Any = None,
+        platform: str = "unknown",
         owner_handle: str = "",
         owner_kind: str = "user",
         ready: bool = True,
@@ -656,6 +659,7 @@ class CapabilityRegistry:
             client_instance_id=client_instance_id,
             generation=generation,
             device_label=device_label[:200],
+            platform=platform if platform in ("darwin", "macos", "win32", "windows", "linux") else "unknown",
             ws=ws,
             send_json=send_json,
             catalog=catalog,

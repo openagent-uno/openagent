@@ -288,6 +288,14 @@ the same Iroh Gateway transport as chat and negotiates
 `client-capabilities/1`. A host is keyed by the certificate-derived device ID,
 its boot-scoped `client_instance_id` and a connection generation.
 
+The desktop registration also reports an optional `platform` from the client
+process. The server recognizes macOS, Windows and Linux. Older clients and
+unrecognized values keep an unknown platform. This hint filters commands
+and helps distinguish the server from the connected computer. It cannot
+change a device identity, grant access or establish a browser sign-in.
+Keep actions on the observed window and process. If input is unconfirmed,
+check that same target before deciding what to do next.
+
 The protocol carries catalog registration/update, heartbeat, tool call/result,
 cancellation and artifact frames. Every call has a unique ID, canonical argument
 hash and deadline. The local host keeps an idempotency ledger: a completed

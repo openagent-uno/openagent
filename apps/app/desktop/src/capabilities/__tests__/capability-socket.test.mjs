@@ -119,6 +119,7 @@ function fixtureSocket(server, options) {
 }
 
 function acknowledge(ws, frame) {
+  assert.equal(frame.platform, process.platform);
   ws.send(JSON.stringify({
     type: 'capability_hello_ack', protocol: frame.protocol, accepted: true,
     account_id: 'fixture-network', device_id: 'fixture-device',

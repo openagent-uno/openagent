@@ -162,7 +162,7 @@ async def t_registry_exact_instance(ctx: TestContext) -> None:
 
     a = await registry.register(
         device_id="dev", account_id="network-1", client_instance_id="desktop", generation=1,
-        device_label="Mac", ws=_Ws(), send_json=send_a, servers=_catalog("A"),
+        device_label="Mac", platform="darwin", ws=_Ws(), send_json=send_a, servers=_catalog("A"),
         network_id="network-1",
     )
     b_ws = _Ws()
@@ -173,6 +173,7 @@ async def t_registry_exact_instance(ctx: TestContext) -> None:
     assert registry.origin_for("dev", "missing") is None
     origin = registry.origin_for("dev", "desktop")
     assert origin is not None and origin.client_instance_id == "desktop"
+    assert origin.platform == "darwin" and b.platform == "unknown"
 
     call = asyncio.create_task(registry.call_tool(
         origin, "filesystem", "read_file", {"path": "/client"},
@@ -2736,9 +2737,9 @@ async def t_stream_turn_security_context(ctx: TestContext) -> None:
     original_parse = content_parts_module.parse_response_content
     original_persist = artifact_module.persist_output_attachments
 
-    def recording_parse(text, *, allow_inline_ui=False):
+    def recording_parse(text, *, allow_inline_ui=False, **options):
         inline_ui_flags.append(bool(allow_inline_ui))
-        return original_parse(text, allow_inline_ui=allow_inline_ui)
+        return original_parse(text, allow_inline_ui=allow_inline_ui, **options)
 
     async def recording_persist(
         _db, _session_id, attachments, *, principal,

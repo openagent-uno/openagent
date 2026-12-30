@@ -43,6 +43,7 @@ import { sessionReadGuard } from '../stores/sessionReadAccess';
 import { useConnection } from '../stores/connection';
 import { useAutoScroll } from '../hooks/useAutoScroll';
 import Markdown from './Markdown';
+import { protectAssistantText } from '../../common/assistant-privacy';
 import MessageList from './MessageList';
 import { useSharedView } from './SharedPresence';
 import MessageComposer from './MessageComposer';
@@ -828,7 +829,7 @@ function TaskBody({ run, messageId, toolInvocationId }: {
   return (
     <>
       {run.output ? (
-        <AssistantBlock label="Output" text={run.output} />
+        <AssistantBlock label="Output" text={protectAssistantText(run.output)} />
       ) : !run.error ? (
         <EmptyNote text="This run produced no output." />
       ) : null}

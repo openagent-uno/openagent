@@ -37,6 +37,7 @@ import {
 import type { MessagePart } from '../../common/ui-views';
 import { attachmentKey } from '../../common/attachments';
 import { messageHeaderVisibility, messageTimestampMs, messageTurnTimeline } from '../../common/message-groups';
+import { protectAssistantRows } from '../../common/assistant-privacy';
 import { createSharedToolPlacement } from '../../common/shared-tool-placement';
 import {
   compactToolFallback,
@@ -129,9 +130,14 @@ function MessageListBase({
   const agentName = useConnection(activeAgentName);
   const appSessionId = sessionId ?? (transcript === activeMessages ? activeId ?? undefined : undefined);
   const placeTools = useMemo(() => createSharedToolPlacement(), [appSessionId, accountId]);
-  const messages = useMemo(() => placeTools(transcript), [placeTools, transcript]);
+  const { messages, canonical } = useMemo(() => {
+    const placed = placeTools(transcript);
+    const messages = protectAssistantRows(placed);
+    // Copy uses the complete source reply even when tools split its display.
+    const sources = placed === transcript ? messages : protectAssistantRows(transcript);
+    return { messages, canonical: new Map(sources.map(message => [message.id, message])) };
+  }, [placeTools, transcript]);
   const reducedMotion = useReducedMotion();
-  const canonical = useMemo(() => new Map(transcript.map(message => [message.id, message])), [transcript]);
   const singleUserRuns = useMemo(() => {
     const unique = new Set<string>();
     const repeated = new Set<string>();

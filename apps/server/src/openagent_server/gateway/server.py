@@ -2197,6 +2197,7 @@ class Gateway:
                 client_instance_id=hello.get("client_instance_id"),
                 generation=hello.get("generation"),
                 device_label=hello.get("device_label"),
+                platform=hello.get("platform"),
                 ws=ws,
                 send_json=self._safe_ws_send_json,
                 servers=hello.get("servers"),

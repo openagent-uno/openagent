@@ -1,3 +1,3 @@
 # Published OpenAgent distributions for the interactive console.
-openagent-device-tools @ https://github.com/openagent-uno/openagent-tools/releases/download/device-tools-v1.0.0/openagent_device_tools-1.0.0-py3-none-any.whl --hash=sha256:4995437a34d0548ecfe36687cbe8b7c94f89dcb2f923e7a09a9f5f00f03585f6
+openagent-device-tools @ https://github.com/openagent-uno/openagent-tools/releases/download/device-tools-v1.0.1/openagent_device_tools-1.0.1-py3-none-any.whl --hash=sha256:05aca06424cc6e016e2c2d3c3fce59fda29b6ae5b43493fc4d840fadf5d7eaa8
 openagent-tool-protocol @ https://github.com/openagent-uno/openagent-tools/releases/download/v1.0.0-beta.7/openagent_tool_protocol-1.0.0b2-py3-none-any.whl --hash=sha256:1e0cbdc1007ddcf96aae9538983727841228b40ebb50f481a915d2020115ea6c

@@ -513,6 +513,12 @@ async def handle_get_events(request):
         limit = 500
 
     events = await db.list_session_events(session_id, after_seq=after, limit=limit)
+    from openagent_core.session_transcript import mask_assistant_frame
+    events = [
+        {**event, "data": mask_assistant_frame(event["data"])}
+        if event.get("type") == "assistant/message" and isinstance(event.get("data"), dict)
+        else event for event in events
+    ]
 
     # Two invariants, reported rather than assumed — both borrowed from dsh.
     #

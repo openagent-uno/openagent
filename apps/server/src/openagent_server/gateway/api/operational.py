@@ -2009,6 +2009,9 @@ async def _validated_message_run_targets(
 
 def _message_json(row, *, compact_tools=False, **kwargs):
     result = _message_json_full(row, **kwargs)
+    if result.get("role") == "assistant":
+        from openagent_core.session_transcript import mask_assistant_frame
+        result = mask_assistant_frame(result)
     if compact_tools:
         from openagent_core.session_transcript import defer_tool_message_content
         return defer_tool_message_content(result)

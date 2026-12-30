@@ -204,6 +204,9 @@ async def t_endpoint_diagnostics(ctx: TestContext) -> None:
         async def fetchone(self):
             return self.row
 
+        async def fetchall(self):
+            return [] if self.row is None else [self.row]
+
     class _FakeConnection:
         async def execute(self, statement, _params=()):
             if "FROM sessions_v2" in statement:
@@ -226,6 +229,7 @@ async def t_endpoint_diagnostics(ctx: TestContext) -> None:
                 capabilities=[],
             )
             super().__init__(
+                auth_kind="device_cert",
                 device_cert=cert,
                 network_id="test-network",
                 user_handle="alice",
@@ -253,6 +257,24 @@ async def t_endpoint_diagnostics(ctx: TestContext) -> None:
     assert body["diagnostics"]["reconstructable"] is True
     assert body["diagnostics"]["unpaired_tool_calls"] == []
     assert body["last_seq"] == 4
+
+    # Previously stored assistant narration must be protected on both reads.
+    from unittest.mock import patch
+    from openagent_server.gateway.api import operational
+
+    sample = "password (`synthetic-literal`)"
+    data = {"text": sample, "parts": [{"kind": "text", "text": sample}],
+            "final_answer": {"text": "Done"}}
+    previous = _FakeDB([ev(1, "user/message", data), ev(2, "assistant/message", data)])
+    frames = json.loads((await api.handle_get_events(_Req(previous))).body)["events"]
+    assert frames[0]["data"] == data
+    assert "synthetic-literal" not in json.dumps(frames[1])
+    assert frames[1]["data"]["final_answer"] == {"text": "Done"}
+    for role in ("assistant", "user"):
+        with patch.object(operational, "_message_json_full", return_value={"role": role, **data}):
+            message = operational._message_json({})
+            assert ("synthetic-literal" in json.dumps(message)) == (role == "user")
+    assert data["text"] == sample and data["parts"][0]["text"] == sample
 
     # Un tool aperto e mai chiuso viene nominato.
     flailing = _FakeDB([ev(1, "tool/status", {"text": call})])

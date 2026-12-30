@@ -107,6 +107,14 @@ search anchors are fenced across revocation/regrant and account resets, so a
 delayed response cannot restore the previous grant's text. A temporary network
 disconnect retains the transcript until the server confirms access again.
 
+The client masks explicit credential disclosures in assistant prose on
+display and copy, including existing history, unfinished quoted values and
+text split by tool cards. It applies the filter to loaded text after tool
+placement. User input, fenced examples, stored messages and tool offsets
+are unchanged. This display safeguard cannot identify every secret, including
+an unlabeled value or a label outside the loaded history. It does not remove
+a credential from storage, exports or the transport.
+
 Run the shared protocol and transport tests with
 `node --experimental-strip-types --test common/__tests__/collaboration*.test.mjs`
 after installing Desktop dependencies, and type-check the service normally.
