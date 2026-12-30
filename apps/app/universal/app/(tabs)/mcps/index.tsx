@@ -13,9 +13,9 @@ import OfficialConnectorsPane from "../../../components/mcps/OfficialConnectorsP
  *     that matches an installed row shows "Installed"; others show a
  *     primary Install button that pushes to /mcps/install.
  *
- * Grid column count is derived from the *container's* measured width via
- * ``onLayout`` (not ``useWindowDimensions``), so it stays correct even
- * when the app-level chrome (sidebars, bottom tab bar, Electron window
+ * Grid column count is derived from the *container's* width (CSS on web,
+ * ``onLayout`` on native, never ``useWindowDimensions``), so it stays correct
+ * even when the app-level chrome (sidebars, bottom tab bar, Electron window
  * edges) reduces content width below the window width.
  */
 
@@ -41,7 +41,8 @@ import SectionTabs from '../../../components/SectionTabs';
 import { HeaderAction, useHeaderInset } from '../../../components/screenHeader';
 import { useConfirm } from '../../../components/ConfirmDialog';
 import McpTile from '../../../components/mcps/McpTile';
-import Grid from '../../../components/mcps/MarketplaceGrid';
+import Grid, { CONNECTOR_TILE_MAX_COLS, CONNECTOR_TILE_MIN_WIDTH } from '../../../components/mcps/MarketplaceGrid';
+import { MEASURES_COLUMNS, columnsForWidth } from '../../../components/TileGrid';
 import { ManagementSummaryTile } from '../../../components/ManagementOverview';
 import McpConfigForm, { type McpSubmitPayload } from '../../../components/mcps/McpConfigForm';
 
@@ -49,26 +50,10 @@ type Mode = 'builtin' | 'custom' | 'browse' | 'new' | 'installed';
 
 const MARKETPLACE_SOURCE_PREFIX = 'marketplace:registry.modelcontextprotocol.io/';
 const SEARCH_DEBOUNCE_MS = 300;
-const TILE_MIN_WIDTH = 280;
-const TILE_MAX_COLS = 6;
 
 function marketplaceTarget() {
   const { config, activeAccountId } = useConnection.getState();
   return config?.sidecarPort ? JSON.stringify([activeAccountId, config.sidecarPort, config.network, config.handle, config.agentHandle]) : '';
-}
-
-/**
- * Compute column count from the *container's* measured width. Base the
- * count on how many TILE_MIN_WIDTH-sized cells fit with gaps in between.
- * We use measured width (via onLayout) rather than window width so that
- * any outer chrome (Electron sidebar, bottom tab bar, padding) is
- * naturally accounted for.
- */
-function columnsForWidth(width: number, gap: number): number {
-  if (width <= 0) return 1;
-  // n cells need n*cell + (n-1)*gap <= width → n <= (width+gap)/(cell+gap)
-  const n = Math.floor((width + gap) / (TILE_MIN_WIDTH + gap));
-  return Math.max(1, Math.min(TILE_MAX_COLS, n));
 }
 
 /** Derive the registry server name a row was installed from (empty string for non-marketplace rows). */
@@ -124,7 +109,7 @@ export default function McpsScreen() {
     return () => { mktTargetRef.current = ''; mktRequestRef.current++; };
   }, [target]);
 
-  // Container-measured width. Starts at 0; first layout pass fills it.
+  // Container-measured width, for native only: on web CSS lays the tiles out.
   const [containerWidth, setContainerWidth] = useState(0);
   const onContainerLayout = useCallback((e: LayoutChangeEvent) => {
     const w = e.nativeEvent.layout.width;
@@ -134,7 +119,7 @@ export default function McpsScreen() {
   // ``bodyInner`` carries the horizontal padding; the grid draws inside
   // it so subtract that padding from the measured width.
   const cols = useMemo(
-    () => columnsForWidth(Math.max(0, containerWidth - 48), 14),
+    () => columnsForWidth(Math.max(0, containerWidth - 48), CONNECTOR_TILE_MIN_WIDTH, CONNECTOR_TILE_MAX_COLS),
     [containerWidth],
   );
 
@@ -327,7 +312,7 @@ export default function McpsScreen() {
         contentContainerStyle={styles.scrollContent}
         showsVerticalScrollIndicator={false}
       >
-        <View style={styles.bodyInner} onLayout={onContainerLayout}>
+        <View style={styles.bodyInner} onLayout={MEASURES_COLUMNS ? onContainerLayout : undefined}>
         {error && (
           <View style={[styles.errorBanner, { marginBottom: 14 }]}>
             <Feather name="alert-circle" size={13} color={colors.error} />

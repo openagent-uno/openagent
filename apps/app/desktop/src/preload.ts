@@ -18,6 +18,10 @@ const clientInstanceId = (() => {
   return /^[0-9a-f]{8}-[0-9a-f-]{27,}$/i.test(raw) ? raw : '';
 })();
 
+// The remembered theme, available before the page's first frame. It is only the
+// value at window creation; the page reports later changes.
+const themeMode = process.argv.includes('--openagent-theme=light') ? 'light' : 'dark';
+
 /**
  * Set up listeners for all known menu:* IPC channels and invoke a
  * single callback with the action name and any arguments.
@@ -70,6 +74,8 @@ contextBridge.exposeInMainWorld('desktop', {
   // Read-only boot identity. It binds renderer-originated session_open frames
   // to the Electron-main capability channel; it grants no local authority.
   clientInstanceId,
+  themeMode,
+  setThemeMode: (mode: 'light' | 'dark'): void => { ipcRenderer.send('window:theme', mode); },
   getPowerStatus: () => ipcRenderer.invoke('power:status'),
   setPowerPreferences: (input: { preventSleep?: boolean; closedLid?: boolean }) => ipcRenderer.invoke('power:preferences', input),
   reportSessionActivity: (accountId: string | null, active: boolean) => ipcRenderer.send('power:activity', accountId, active),

@@ -258,6 +258,12 @@ export const palettes: Record<ThemeMode, Palette> = {
 
 const THEME_STORAGE_KEY = 'oa-theme-mode-v1';
 
+/** The desktop process remembers the theme too: it paints the window before
+ *  this page exists, and it survives a change of the page's origin. */
+function desktopTheme(): { themeMode?: unknown; setThemeMode?: (mode: ThemeMode) => void } | undefined {
+  return isWeb && typeof window !== 'undefined' ? (window as any).desktop : undefined;
+}
+
 function loadInitialMode(): ThemeMode {
   if (isWeb && typeof window !== 'undefined' && window.localStorage) {
     try {
@@ -267,7 +273,7 @@ function loadInitialMode(): ThemeMode {
       // private mode / blocked storage — fall through to default
     }
   }
-  return 'dark';
+  return desktopTheme()?.themeMode === 'light' ? 'light' : 'dark';
 }
 
 let activeMode: ThemeMode = loadInitialMode();
@@ -590,6 +596,7 @@ export function setTheme(mode: ThemeMode): void {
       // quota / private mode — ignore, the in-memory switch still works
     }
   }
+  desktopTheme()?.setThemeMode?.(mode);
   if (isWeb) {
     ensureCssVariables();
   } else {
@@ -602,6 +609,7 @@ export function setTheme(mode: ThemeMode): void {
 
 ensureCssVariables();
 ensureGlobalCss();
+desktopTheme()?.setThemeMode?.(activeMode);
 
 /** Raw palette — actual hex values, never `var(--oa-*)` refs. Use this
  *  in contexts that can't resolve CSS variables at paint time (Canvas

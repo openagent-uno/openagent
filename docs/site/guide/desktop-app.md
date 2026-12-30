@@ -67,6 +67,14 @@ If the installation still uses a retired feed, get the current package
 from [Downloads](../downloads.md) and replace the app in place. Keep its
 profile and agent directories. The desktop feed does not update phone apps.
 
+## Appearance and window settings
+
+The app reopens with the theme you last chose, starting from the empty window.
+Panel sizes, voice and other settings kept by the page also survive a restart:
+they belong to the page's local address, so the app asks for the same local port
+at each start. If another program holds that port, the app takes a free one and
+those settings start from their defaults; the theme is kept.
+
 ## If the app cannot start
 
 A problem that stops the app before its window opens is shown in a dialog with

@@ -15,7 +15,7 @@ import ManagementOverview from '../ManagementOverview';
 import type { ManagementSummary } from '../../services/api';
 import ThemedSwitch from '../ThemedSwitch';
 import BudgetsPanel from '../BudgetsPanel';
-import { Grid, columnsForWidth } from '../TileGrid';
+import { Grid, MEASURES_COLUMNS, columnsForWidth } from '../TileGrid';
 import { useConfirm } from '../ConfirmDialog';
 import ProviderTile from './ProviderTile';
 import ProviderMark from './ProviderMark';
@@ -135,7 +135,7 @@ export default function ProviderGrid({ onNavigate }: { onNavigate?: () => void }
   const onLayout = (event: LayoutChangeEvent) => setWidth(event.nativeEvent.layout.width);
 
   if (summaries !== null) return <ManagementOverview items={summaries} title="No providers yet" icon="cpu" />;
-  return <View style={styles.wrap} onLayout={onLayout}>
+  return <View style={styles.wrap} onLayout={MEASURES_COLUMNS ? onLayout : undefined}>
     {error && <Notice tone="error" onDismiss={() => setError(null)}>{error}</Notice>}
     {notice && <Notice tone="success" onDismiss={() => setNotice(null)}>{notice}</Notice>}
     {active ? <>
@@ -153,7 +153,7 @@ export default function ProviderGrid({ onNavigate }: { onNavigate?: () => void }
       {tab === 'models' && <>
         <View style={styles.header}><Text style={styles.section}>Models</Text><Button icon="plus" label="Add models" disabled={connectionContract === null} onPress={() => connectionContract ? setCatalog(active.provider) : setConnecting(true)} /></View>
         <View style={styles.row}>{(['all', ...KIND_ORDER] as const).map((k) => <Chip key={k} label={k === 'all' ? 'All' : KIND_LABELS[k]} active={kind === k} count={active.models.filter((m) => k === 'all' || m.kind === k).length} onPress={() => setKind(k)} />)}</View>
-        <Grid cols={Math.min(cols, 2)}>{active.models.filter((m) => kind === 'all' || m.kind === kind).map((model) => <View key={model.id} style={styles.model} testID={`model-card-${model.id}`}>
+        <Grid cols={Math.min(cols, 2)} maxCols={2}>{active.models.filter((m) => kind === 'all' || m.kind === kind).map((model) => <View key={model.id} style={styles.model} testID={`model-card-${model.id}`}>
           <View style={styles.header}><Text style={styles.modelName}>{model.display_name || model.model}</Text><ThemedSwitch value={model.enabled} disabled={busy} onValueChange={() => { void run(() => model.enabled ? disableDbModel(model.id) : enableDbModel(model.id)); }} accessibilityLabel={`Enable model ${model.model}`} /></View>
           <Text style={styles.subtitle}>{KIND_LABELS[model.kind]}{model.is_classifier ? ' · Default' : ''}{fallbackPriority(model) !== null ? ` · Backup ${fallbackPriority(model)}` : ''}{!active.provider.enabled ? ' · Connection disabled' : ''}</Text>
           {model.kind === 'llm' && <ModalityChips value={modelModalities(model).list} compact />}
@@ -204,7 +204,7 @@ export default function ProviderGrid({ onNavigate }: { onNavigate?: () => void }
       <View style={styles.header}><View style={{ flex: 1 }}><Text style={styles.title}>Models & providers</Text><Text style={styles.subtitle}>Accounts and API connections work side by side. Open one to manage its models.</Text></View>{canManageConnections && <Button label="Connect provider" icon="plus" disabled={connectionContract === null} onPress={() => setConnecting(true)} />}</View>
       <Field label="Search connections" placeholder="Provider, account or connection" value={search} onChangeText={setSearch} />
       {loading && <Text style={styles.subtitle}>Loading connections…</Text>}
-      <Grid cols={cols}>{groups.flatMap(([vendor, group]) => group.map((card) => <ProviderTile key={card.key} card={card} budgets={budgets} usage={usage} busy={busy || (!canManageConnections && !!card.account)} onOpen={() => open(card)} onProviderBudget={() => setBudgetGroup(vendor)} onToggle={() => { void toggle(card); }} />))}</Grid>
+      <Grid cols={cols} maxCols={3}>{groups.flatMap(([vendor, group]) => group.map((card) => <ProviderTile key={card.key} card={card} budgets={budgets} usage={usage} busy={busy || (!canManageConnections && !!card.account)} onOpen={() => open(card)} onProviderBudget={() => setBudgetGroup(vendor)} onToggle={() => { void toggle(card); }} />))}</Grid>
       {!loading && !providers.length && <EmptyState icon="cpu" title="Connect your first provider" message="Add an API key, a subscription account or a local server, then choose its models." />}
       {!loading && providers.length > 0 && !groups.length && <Text style={styles.subtitle}>No connections match your search.</Text>}
       <Text style={styles.subtitle}>Each card represents one connection or subscription account. Disabling it keeps its settings.</Text>

@@ -16,6 +16,8 @@ const projectTask = {
 class ManagementGateway extends DeterministicGateway {
   skillName = 'Review checklist';
   member = false;
+  schedules = ['Nightly review'];
+  scheduleDelay = 0;
 
   async handleHttp(request, response) {
     const { pathname, searchParams } = new URL(request.url, 'http://fixture');
@@ -39,8 +41,9 @@ class ManagementGateway extends DeterministicGateway {
     }
     if (pathname === '/api/project-tasks/' + projectTask.id) data = projectTask;
     if (pathname === '/api/scheduled-tasks') {
-      data = { tasks: [{ id: 'fixture-schedule', name: 'Nightly review', cron_expression: '0 3 * * *',
-        prompt: 'Review the latest changes', enabled: true, run_once: false }] };
+      await new Promise(resolve => setTimeout(resolve, this.scheduleDelay));
+      data = { tasks: this.schedules.map((name, i) => ({ id: i ? `fixture-schedule-${i}` : 'fixture-schedule', name,
+        cron_expression: '0 3 * * *', prompt: 'Review the latest changes', enabled: true, run_once: false })) };
     }
     if (data) {
       response.writeHead(200, { 'Content-Type': 'application/json' }).end(JSON.stringify(data));
@@ -178,4 +181,33 @@ test('Projects and its task detail start below their translucent headers', async
   const instruction = page.getByText(projectTask.instruction, { exact: true }).filter({ visible: true });
   await expect(instruction).toBeVisible();
   expect((await instruction.boundingBox()).y).toBeGreaterThan((await headerBottom('Project task')) + 16);
+});
+
+test('Tile grids have their final columns from the first frame, and follow the window', async ({ management }) => {
+  const { page, gateway } = management;
+  gateway.schedules = ['Nightly review', 'Weekly review', 'Monthly review', 'Yearly review'];
+  gateway.scheduleDelay = 400;
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await page.evaluate(() => {
+    const frames = window.gridFrames = [];
+    const columns = () => {
+      const tiles = [...document.querySelectorAll('[data-testid="tile-grid"] > *')].filter(tile => tile.checkVisibility());
+      if (tiles.length) frames.push(new Set(tiles.map(tile => Math.round(tile.getBoundingClientRect().left))).size);
+    };
+    // A message posted from an animation frame is handled right after its paint.
+    const painted = new MessageChannel();
+    painted.port1.onmessage = columns;
+    const next = () => { painted.port2.postMessage(null); requestAnimationFrame(next); };
+    requestAnimationFrame(next);
+  });
+  await page.getByRole('button', { name: 'Scheduled', exact: true }).click();
+  const tiles = page.getByRole('button', { name: /^Open task / });
+  await expect(tiles).toHaveCount(4);
+  const drawn = await page.evaluate(() => [...new Set(window.gridFrames)]);
+  expect(drawn).toHaveLength(1);
+  expect(drawn[0]).toBeGreaterThan(1);
+
+  await page.setViewportSize({ width: 620, height: 800 });
+  const lefts = async () => new Set(await tiles.evaluateAll(all => all.map(tile => Math.round(tile.getBoundingClientRect().left)))).size;
+  await expect.poll(lefts).toBe(1);
 });

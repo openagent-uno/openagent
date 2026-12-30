@@ -30,6 +30,12 @@ import {
 } from './services/loopback';
 import { registerCredentialHandlers } from './services/credentials';
 import { DesktopPower, registerPowerHandlers } from './services/power';
+import {
+  isWindowTheme,
+  listenOnLoopback,
+  WINDOW_BACKGROUND,
+  WindowPreferences,
+} from './services/window-preferences';
 import { findWindowForVerifiedTarget } from './network/agent-window-routing';
 import { decodeTicket } from './network/ticket';
 import { CapabilityConsentStore } from './capabilities/consent-store';
@@ -240,6 +246,7 @@ let relayAgent: string | null = null;
 let primaryWindowId: number | null = null;
 let staticServer: http.Server | null = null;
 let staticPort = 0;
+let windowPreferences: WindowPreferences | null = null;
 let capabilityManager: CapabilityManager | null = null;
 let shutdownInProgress = false;
 let shutdownComplete = false;
@@ -313,6 +320,8 @@ function startStaticServer(): Promise<number> {
         const content = fs.readFileSync(filePath);
         res.writeHead(200, {
           'Content-Type': contentType,
+          // The origin outlives an app update; its files must not.
+          'Cache-Control': 'no-cache',
           'Content-Security-Policy': urlPath === DASHBOARD_FRAME_PATH ? DASHBOARD_FRAME_CSP
             : PRODUCTION_CSP.replace("frame-src 'self' blob:", "frame-src 'self' blob: "+(mcpApps?.origin??'')),
           'X-Content-Type-Options': 'nosniff',
@@ -328,15 +337,16 @@ function startStaticServer(): Promise<number> {
       }
     });
 
-    server.listen(0, '127.0.0.1', () => {
-      const addr = server.address();
-      const port = typeof addr === 'object' && addr ? addr.port : 0;
+    const preferred = windowPreferences?.rendererPort ?? null;
+    listenOnLoopback(server, preferred).then((port) => {
       staticServer = server;
+      server.on('error', (error) => console.error('[openagent] static server error:', error));
+      // Keep the first port even when it is busy today: its stored
+      // preferences come back as soon as it is free again.
+      if (preferred === null && windowPreferences) windowPreferences.rendererPort = port;
       console.log(`[openagent] static server listening on 127.0.0.1:${port} serving ${webBuildDir}`);
       resolve(port);
-    });
-
-    server.on('error', reject);
+    }).catch(reject);
   });
 }
 
@@ -375,6 +385,7 @@ function rendererBaseUrl(): string {
 function createWindow(opts: CreateWindowOptions = {}): BrowserWindow {
   const { route, markChild = false, connectAccountId } = opts;
   const isMac = process.platform === 'darwin';
+  const theme = windowPreferences?.theme ?? 'dark';
   const win = new BrowserWindow({
     title: 'OpenAgent',
     // Frameless on every desktop OS: the renderer draws its own
@@ -385,7 +396,7 @@ function createWindow(opts: CreateWindowOptions = {}): BrowserWindow {
       ? { titleBarStyle: 'hidden' as const, trafficLightPosition: { x: -200, y: 0 } }
       : { frame: false }),
     show: true,
-    backgroundColor: '#050810',  // match JARVIS dark theme bg
+    backgroundColor: WINDOW_BACKGROUND[theme],
     webPreferences: {
       preload: path.resolve(__dirname, 'preload.js'),
       contextIsolation: true,
@@ -398,7 +409,10 @@ function createWindow(opts: CreateWindowOptions = {}): BrowserWindow {
       webviewTag: false,
       navigateOnDragDrop: false,
       safeDialogs: true,
-      additionalArguments: [`--openagent-client-instance-id=${CLIENT_INSTANCE_ID}`],
+      additionalArguments: [
+        `--openagent-client-instance-id=${CLIENT_INSTANCE_ID}`,
+        `--openagent-theme=${theme}`,
+      ],
     },
   });
   // Electron 43 invalidates BrowserWindow.webContents before emitting
@@ -622,6 +636,20 @@ handleTrustedIpc('window:maximize', (event) => {
   const win = BrowserWindow.fromWebContents(event.sender);
   if (win && !win.isDestroyed()) {
     win.isMaximized() ? win.unmaximize() : win.maximize();
+  }
+});
+
+// The page owns the theme choice. Remember it for the next first frame, and
+// repaint what shows behind the page while a window is being resized.
+onTrustedIpc('window:theme', (_event, theme: unknown) => {
+  if (!isWindowTheme(theme)) return;
+  try {
+    if (windowPreferences) windowPreferences.theme = theme;
+  } catch (error) {
+    console.warn('[openagent] could not remember the theme:', error);
+  }
+  for (const { win } of getAllWindows()) {
+    if (!win.isDestroyed()) win.setBackgroundColor(WINDOW_BACKGROUND[theme]);
   }
 });
 
@@ -882,6 +910,7 @@ app.whenReady().then(async () => {
     return;
   }
 
+  windowPreferences = new WindowPreferences();
   registerStorageHandlers();
   registerCredentialHandlers();
   registerDialogHandlers();
