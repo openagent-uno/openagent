@@ -458,7 +458,7 @@ export function CodeBlock({ lang, code }: { lang: string; code: string }) {
       setHighlightedHtml(null);
       return;
     }
-    const key = `${resolvedLang} ${code}`;
+    const key = `${resolvedLang}\0${code}`;
     const cached = highlightCache.get(key);
     if (cached !== undefined) {
       setHighlightedHtml(cached);
