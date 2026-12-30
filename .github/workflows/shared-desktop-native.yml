@@ -108,7 +108,7 @@ jobs:
       - name: Verify final bundle hashes and identity-preserving launch
         shell: bash
         working-directory: packages/desktop-tools
-        run: node -e "const h=require('./dist').nativeHelper(); if(!h.command||h.version!=='0.1.7')throw Error('unqualified');"
+        run: node -e "const h=require('./dist').nativeHelper(); if(!h.command||h.version!=='0.2.0')throw Error('unqualified');"
       - name: Probe the actual native executable without capturing user data
         shell: bash
         working-directory: packages/desktop-tools
