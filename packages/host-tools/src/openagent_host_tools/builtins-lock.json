@@ -2,12 +2,12 @@
   "lock_version": 1,
   "servers": {
     "agent-in-chrome": {
-      "sha256": "1fb672540ffee1a7d46b4c98bacf08bcd0de3f164d81cb7d80949b5156b30d79",
-      "version": "3.1.0"
+      "sha256": "349953a221502fc6a0c7d12c842cdb2045b0bf42c84dbc4d97c359d24361a29f",
+      "version": "3.2.0"
     },
     "computer-control": {
-      "sha256": "e48e30be81b540e29f25a2e4d7dd17174c5d585782e8d75dbb377d9612ab4bb9",
-      "version": "0.1.7"
+      "sha256": "777f93eb300c30bdbbd945af72ef4d1d5bd77ca03d509498427c2f6c75948f82",
+      "version": "0.2.0"
     },
     "editor": {
       "sha256": "d16083b26e0fdaa642281f564a8325a0f1de8ffa761ada34d472654585bf9c69",

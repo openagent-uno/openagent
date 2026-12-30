@@ -7,6 +7,7 @@ import argparse
 import hashlib
 import json
 import os
+import re
 import shutil
 import stat
 import tarfile
@@ -103,7 +104,10 @@ def read_lock(lock_path: Path, platform_key: str) -> tuple[dict[str, Any], dict[
         lock.get("schema") != 1
         or not isinstance(platform, dict)
         or not version
-        or source_ref != f"v{version}"
+        or not (
+            (source_ref == f"host-tools-v{version}" and re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+", version))
+            or (source_ref == f"v{version}" and re.fullmatch(r"(?:0\.[0-9]+\.[0-9]+|[0-9]+\.[0-9]+\.[0-9]+b[0-9]+)", version))
+        )
         or not repository
         or not _hex_digest(source_commit, 40)
     ):

@@ -36,7 +36,7 @@ def test_server_acquires_only_consumer_pinned_regular_bundle_and_wheel(
     executable.write_bytes(b"server-pinned-host")
     manifest = {
         "manifest_version": 1,
-        "version": "0.1.0",
+        "version": "1.0.2",
         "platform": platform,
         "files": {
             executable.name: {
@@ -50,16 +50,16 @@ def test_server_acquires_only_consumer_pinned_regular_bundle_and_wheel(
     archive = tmp_path / f"openagent-host-tools-{platform}.tar.gz"
     with tarfile.open(archive, "w:gz") as bundle:
         bundle.add(staged, arcname=platform)
-    wheel = tmp_path / "openagent_host_tools-0.1.0-py3-none-any.whl"
+    wheel = tmp_path / "openagent_host_tools-1.0.2-py3-none-any.whl"
     wheel.write_bytes(b"server-pinned-wheel")
     lock = tmp_path / "host-tools.lock.json"
     lock.write_text(
         json.dumps(
             {
                 "schema": 1,
-                "version": "0.1.0",
-                "source_repository": "openagent-uno/openagent-host-tools",
-                "source_ref": "v0.1.0",
+                "version": "1.0.2",
+                "source_repository": "openagent-uno/openagent",
+                "source_ref": "host-tools-v1.0.2",
                 "source_commit": "a" * 40,
                 "python_wheel": {
                     "asset": wheel.name,
@@ -193,7 +193,8 @@ def test_server_committed_lock_and_python_dependency_are_immutable():
     lock_path = ROOT / "host-tools.lock.json"
     lock = json.loads(lock_path.read_text(encoding="utf-8"))
     assert lock["source_repository"] == "openagent-uno/openagent"
-    assert lock["source_ref"] == "v" + lock["version"]
+    prefix = "v" if "b" in lock["version"] else "host-tools-v"
+    assert lock["source_ref"] == prefix + lock["version"]
     assert len(lock["source_commit"]) == 40
     assert set(lock["platforms"]) == {
         "darwin-arm64", "darwin-x64", "linux-arm64", "linux-x64", "win32-arm64", "win32-x64",

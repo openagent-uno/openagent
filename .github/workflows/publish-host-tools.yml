@@ -26,6 +26,7 @@ concurrency:
   cancel-in-progress: false
 jobs:
   publish:
+    if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-24.04
     timeout-minutes: 40
     env:
@@ -44,7 +45,8 @@ jobs:
           import json,os,re,subprocess
           assert os.environ['BUILD_RUN'].isdigit()
           assert re.fullmatch('[a-f0-9]{40}',os.environ['BUILD_SOURCE'])
-          assert re.fullmatch(r'[0-9]+\.[0-9]+\.[0-9]+b[0-9]+',os.environ['HOST_VERSION'])
+          from scripts.publish_host_tools import native_tag
+          tag=native_tag(os.environ['HOST_VERSION'])
           assert re.fullmatch('[a-f0-9]{64}',os.environ['MANIFEST_SHA256'])
           repo=os.environ['GITHUB_REPOSITORY']
           def api(path):return json.loads(subprocess.check_output(['gh','api','repos/'+repo+path]))
@@ -55,7 +57,7 @@ jobs:
           jobs=api('/actions/runs/'+os.environ['BUILD_RUN']+'/jobs?per_page=100')['jobs']
           assert len(jobs)==8 and all(j['conclusion']=='success' for j in jobs)
           assert {j['name'] for j in jobs if not j['name'].startswith('bundle (')}=={'signing-inputs','assemble'}
-          ref=api('/git/ref/tags/v'+os.environ['HOST_VERSION'])
+          ref=api('/git/ref/tags/'+tag)
           assert ref['object']['type']=='commit' and ref['object']['sha']==os.environ['BUILD_SOURCE']
           PY
       - uses: actions/checkout@v4

@@ -200,7 +200,7 @@ def test_release_acquisition_verifies_consumer_owned_bundle_and_wheel_hashes(tmp
     executable.write_bytes(b"host-binary")
     manifest = {
         "manifest_version": 1,
-        "version": "0.1.0",
+        "version": "1.0.2",
         "platform": platform,
         "files": {
             executable.name: {
@@ -214,14 +214,14 @@ def test_release_acquisition_verifies_consumer_owned_bundle_and_wheel_hashes(tmp
     archive = tmp_path / f"openagent-host-tools-{platform}.tar.gz"
     with tarfile.open(archive, "w:gz") as bundle:
         bundle.add(staged, arcname=platform)
-    wheel = tmp_path / "openagent_host_tools-0.1.0-py3-none-any.whl"
+    wheel = tmp_path / "openagent_host_tools-1.0.2-py3-none-any.whl"
     wheel.write_bytes(b"wheel")
     lock = tmp_path / "host-tools.lock.json"
     lock.write_text(json.dumps({
         "schema": 1,
-        "version": "0.1.0",
-        "source_repository": "openagent-uno/openagent-host-tools",
-        "source_ref": "v0.1.0",
+        "version": "1.0.2",
+        "source_repository": "openagent-uno/openagent",
+        "source_ref": "host-tools-v1.0.2",
         "source_commit": "a" * 40,
         "python_wheel": {"asset": wheel.name, "sha256": _sha256(wheel)},
         "platforms": {
@@ -356,7 +356,7 @@ def test_current_host_producer_archive_is_accepted_when_available(tmp_path):
         "schema": 1,
         "version": producer_version,
         "source_repository": "openagent-uno/openagent-host-tools",
-        "source_ref": f"v{producer_version}",
+        "source_ref": ("v" if "b" in producer_version or producer_version.startswith("0.") else "host-tools-v") + producer_version,
         "source_commit": "b" * 40,
         "platforms": {
             platform: {
@@ -388,7 +388,8 @@ def test_committed_host_tools_lock_and_python_dependency_are_immutable():
     lock_path = ROOT / "host-tools.lock.json"
     lock = json.loads(lock_path.read_text(encoding="utf-8"))
     assert lock["source_repository"] == "openagent-uno/openagent"
-    assert lock["source_ref"] == "v" + lock["version"]
+    prefix = "v" if "b" in lock["version"] else "host-tools-v"
+    assert lock["source_ref"] == prefix + lock["version"]
     assert len(lock["source_commit"]) == 40
     assert set(lock["platforms"]) == {
         "darwin-arm64", "darwin-x64", "linux-arm64", "linux-x64", "win32-arm64", "win32-x64",

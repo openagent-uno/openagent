@@ -21,7 +21,7 @@ from typing import Any
 
 from ._version import __version__
 from .control import ControlReply, dispatch_control
-from .host import CapabilityHost
+from .host import CapabilityHost, _principal_id
 from .paths import HostPaths
 from .types import HostError, ToolResult
 
@@ -205,7 +205,7 @@ class LocalBrokerServer:
             principal = request.get("principal")
             if request_type in {"call", "provider_control", "read_resource"}:
                 principal = principal or "local-control-client"
-                principals[_principal_id(principal)] = principal
+                _remember_principal(principals, principal)
             current = asyncio.current_task()
             assert current is not None
             buffered: list[bytes] = []
@@ -395,7 +395,7 @@ class LocalBrokerServer:
                 request = json.loads(raw)
                 if request.get("type") in {"call", "provider_control", "read_resource"}:
                     principal = request.get("principal") or "local-control-client"
-                    principals[_principal_id(principal)] = principal
+                    _remember_principal(principals, principal)
                 future = asyncio.run_coroutine_threadsafe(
                     dispatch_buffered(request), loop
                 )
@@ -1206,21 +1206,16 @@ def _unix_socket_path(paths: HostPaths) -> Path:
     return Path(tempfile.gettempdir()) / f"openagent-host-tools-{uid}-{digest}.sock"
 
 
-def _principal_id(value: str | dict[str, Any]) -> str:
-    if isinstance(value, str):
-        return value.strip()
-    allowed = {
-        "kind": value.get("kind"),
-        "client_instance_id": value.get("client_instance_id"),
-        "device_label": value.get("device_label"),
-        "account_id": value.get("account_id"),
-        "network_id": value.get("network_id"),
-        "client_account_id": value.get("client_account_id"),
-        "channel_id": value.get("channel_id"),
-        "device_id": value.get("device_id"),
-        "generation": value.get("generation"),
-    }
-    return json.dumps(allowed, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
+def _remember_principal(
+    principals: dict[str, str | dict[str, Any]], principal: str | dict[str, Any]
+) -> None:
+    # Track exactly the same identity the host owns, including browser scope.
+    # A rejected principal cannot own resources. Let dispatch return its error.
+    try:
+        key = _principal_id(principal)
+    except HostError:
+        return
+    principals[key] = principal
 
 
 def _wire_classification_rules(value: Any) -> dict[str, dict[str, str]]:

@@ -1,4 +1,4 @@
-"""Minimal MCP stdio client used for configured plugins and optional sidecars."""
+"""Supervised per-principal MCP processes for stateful device sidecars."""
 
 from __future__ import annotations
 
@@ -36,7 +36,11 @@ _MAX_MCP_STDIO_LINE_BYTES = 128 * 1024 * 1024
 from openagent_capability_host.mcp_stdio import MCPStdioServer
 
 class PerPrincipalMCPPool:
-    """Lazy MCP stdio pool isolated by certified network and account.
+    """Lazy MCP stdio pool for isolated local interactions.
+
+    Native window and element handles live inside the helper process. Each
+    exact device principal owns one helper until released, including when
+    two clients observe the same window and element numbers.
 
     Agent-in-Chrome must never share a browser profile, extensions directory,
     or CDP port between networks, even when an account identifier is reused.
@@ -56,8 +60,10 @@ class PerPrincipalMCPPool:
         restart_limit: int = 5,
         restart_initial_delay: float = 0.25,
         restart_max_delay: float = 5.0,
+        environment: dict[str, str] | None = None,
     ):
         self.spec = spec
+        self.environment = environment
         self.placeholder = placeholder
         self.data_root = Path(data_root).expanduser().resolve()
         self.data_root.mkdir(parents=True, exist_ok=True)
@@ -105,7 +111,8 @@ class PerPrincipalMCPPool:
                 self._probe_ready = True
             finally:
                 await adapter.close()
-                lease.close()
+                if lease is not None:
+                    lease.close()
                 self._control_secrets.pop(probe_key, None)
 
     def supervise_initial_failure(self, error: BaseException) -> None:
@@ -164,13 +171,20 @@ class PerPrincipalMCPPool:
             if self._probe_restart_task is asyncio.current_task():
                 self._probe_restart_task = None
 
+    def _principal_key(self, principal: str | None) -> str:
+        if self.spec.name == "computer-control":
+            if not principal:
+                raise HostError("invalid_principal", "computer-control requires a local principal")
+            return principal
+        return _chrome_principal_key(principal)
+
     async def _principal_adapter(self):
         principal = current_principal.get()
-        key = _chrome_principal_key(principal)
+        key = self._principal_key(principal)
         assert principal is not None
         async with self._guard:
             if self._closing:
-                raise HostError("plugin_unavailable", "The exact browser pool is closing")
+                raise HostError("plugin_unavailable", "The device sidecar pool is closing")
             self._principal_accounts[principal] = key
             self._account_principals.setdefault(key, set()).add(principal)
             adapter = self._instances.get(key)
@@ -178,19 +192,27 @@ class PerPrincipalMCPPool:
                 adapter, lease = self._build(key)
                 try:
                     await adapter.start()
+                except asyncio.CancelledError:
+                    await adapter.close()
+                    if lease is not None:
+                        lease.close()
+                    self._control_secrets.pop(key, None)
+                    raise
                 except Exception as exc:
                     # Retain the failed generation so its bounded supervisor
                     # can recover without requiring another tool call.  The
                     # instance is scoped to this exact network/account and
                     # must not affect healthy instances in the pool.
                     self._instances[key] = adapter
-                    self._ports[key] = lease
+                    if lease is not None:
+                        self._ports[key] = lease
                     self._instance_health[key] = False
                     self._instance_reasons[key] = str(exc)
                     adapter.supervise_initial_failure(exc)
                     raise
                 self._instances[key] = adapter
-                self._ports[key] = lease
+                if lease is not None:
+                    self._ports[key] = lease
                 self._instance_health[key] = True
                 self._instance_reasons[key] = None
         return adapter
@@ -204,7 +226,9 @@ class PerPrincipalMCPPool:
     async def provider_control(self, tool: str, arguments: dict[str, Any], *, principal: str) -> ToolResult:
         """A trusted local UI decision, bound to an already attached principal."""
         from .mcp_stdio import call_provider_control
-        key = _chrome_principal_key(principal)
+        if self.spec.name != "agent-in-chrome":
+            raise HostError("invalid_provider_control", "operator decisions require a browser")
+        key = self._principal_key(principal)
         async with self._guard:
             if self._closing or self._principal_accounts.get(principal) != key:
                 raise HostError("provider_control_unavailable", "the exact local principal is not attached")
@@ -215,15 +239,15 @@ class PerPrincipalMCPPool:
         return await call_provider_control(adapter, tool, arguments, secret=secret)
 
     def availability_for_principal(self, principal: str) -> tuple[bool, str | None]:
-        """Return health for one certified network/account only.
+        """Return health for this principal only.
 
-        A per-principal Chrome process can be restarting while another account
+        A per-principal process can be restarting while another account
         on the same computer remains completely healthy.  The pool's public
         manifest therefore describes whether the module is installed, while
         dispatch consults this narrower health view.
         """
 
-        key = _chrome_principal_key(principal)
+        key = self._principal_key(principal)
         if key not in self._instances:
             return True, None
         return (
@@ -275,9 +299,7 @@ class PerPrincipalMCPPool:
             await _wait_until_port_free(lease.port)
             lease.close()
 
-    def _build(
-        self, key: str, *, supervise: bool = True
-    ) -> tuple[MCPStdioServer, "_PortLease"]:
+    def _chrome_spec(self, key: str) -> tuple[PluginSpec, "_PortLease"]:
         digest = hashlib.sha256(key.encode("utf-8")).hexdigest()
         principal_root = self.data_root / "principals" / digest[:24]
         profile = principal_root / "profile"
@@ -294,7 +316,15 @@ class PerPrincipalMCPPool:
             "OPENAGENT_CHROME_EXTENSIONS_DIR": str(extensions),
             "OPENAGENT_CHROME_CDP_PORT": str(lease.port),
         }
-        isolated = replace(self.spec, env=env)
+        return replace(self.spec, env=env), lease
+
+    def _build(
+        self, key: str, *, supervise: bool = True
+    ) -> tuple[MCPStdioServer, _PortLease | None]:
+        if self.spec.name == "computer-control":
+            isolated, lease = self.spec, None
+        else:
+            isolated, lease = self._chrome_spec(key)
 
         async def state_change(adapter: MCPStdioServer) -> None:
             await self._instance_state_changed(key, adapter)
@@ -302,6 +332,7 @@ class PerPrincipalMCPPool:
         return (
             MCPStdioServer(
                 isolated,
+                environment=self.environment,
                 placeholder=self.placeholder,
                 on_state_change=state_change if supervise else None,
                 restart_limit=self.restart_limit if supervise else 0,

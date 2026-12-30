@@ -141,3 +141,38 @@ def test_release_index_rejects_untrusted_archive_shapes(
     assert result.returncode != 0
     assert message in result.stderr
     assert not (tmp_path / "release-index.json").exists()
+
+
+def test_release_index_rejects_another_guest_version(tmp_path: Path):
+    _release_set(tmp_path)
+    wheel = next(tmp_path.glob("*.whl"))
+    wheel.rename(tmp_path / "openagent_host_tools-99.0.0-py3-none-any.whl")
+    result = _run_release_index(tmp_path)
+    assert result.returncode != 0
+    assert "exactly one wheel" in result.stderr
+    assert not (tmp_path / "release-index.json").exists()
+
+
+def test_offline_manifest_digest_matches_the_qualified_candidate(tmp_path: Path):
+    import os
+
+    product = ROOT.parents[1]
+    _release_set(tmp_path)
+    result = _run_release_index(tmp_path)
+    assert result.returncode == 0, result.stderr
+    index = json.loads((tmp_path / "release-index.json").read_bytes())
+    env = {
+        **os.environ,
+        "GITHUB_REPOSITORY": index["source_repository"],
+        "HOST_VERSION": __version__,
+        "BUILD_SOURCE": index["source_commit"],
+        "BUILD_RUN": "42",
+    }
+    result = subprocess.run(
+        [sys.executable, str(product / "scripts/publish_host_tools.py"), str(tmp_path), str(product), "--manifest-only"],
+        capture_output=True, text=True, env=env, check=False,
+    )
+    assert result.returncode == 0, result.stderr
+    assert result.stdout.strip() == _sha256(tmp_path / "manifest.json")
+    assert (tmp_path / "acquire-host-tools.py").read_bytes() == (product / "apps/server/scripts/acquire-host-tools.py").read_bytes()
+    assert index["source_ref"] == "host-tools-v" + __version__

@@ -2,6 +2,7 @@
 /** Stage all available OS/arch host-tool bundles for electron-builder. */
 const fs = require('node:fs');
 const path = require('node:path');
+const { matchesHostToolsRef } = require('./host-tools-ref');
 const crypto = require('node:crypto');
 
 const desktop = path.resolve(__dirname, '..');
@@ -11,8 +12,7 @@ const lockPath = path.resolve(
 const lock = JSON.parse(fs.readFileSync(lockPath, 'utf8'));
 if (
   lock.schema !== 1 ||
-  typeof lock.version !== 'string' || !lock.version ||
-  lock.source_ref !== `v${lock.version}` ||
+  !matchesHostToolsRef(lock) ||
   typeof lock.source_commit !== 'string' ||
   !/^[a-f0-9]{40}$/.test(lock.source_commit) ||
   !lock.platforms || typeof lock.platforms !== 'object'

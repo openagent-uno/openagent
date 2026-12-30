@@ -1,10 +1,12 @@
 #!/usr/bin/env python3
 """Publish qualified product delivery artifacts without rebuilding native code."""
+import argparse
 from concurrent.futures import ThreadPoolExecutor
 import hashlib
 import json
 import os
 from pathlib import Path
+import re
 import subprocess
 import sys
 import urllib.request
@@ -26,12 +28,24 @@ def receipt(path):
     return {'sha256': digest(path), 'bytes': path.stat().st_size}
 
 
+def native_tag(version):
+    if not re.fullmatch(r'[0-9]+\.[0-9]+\.[0-9]+', version):
+        raise ValueError('A stable Host Tools version is required')
+    return 'host-tools-v' + version
+
+
 def main():
-    root, source = map(lambda p: Path(p).resolve(), sys.argv[1:])
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('candidate', type=Path)
+    parser.add_argument('source', type=Path)
+    parser.add_argument('--manifest-only', action='store_true',
+                        help='Verify the local candidate and print its manifest digest without contacting GitHub')
+    options = parser.parse_args()
+    root, source = options.candidate.resolve(), options.source.resolve()
     repository = os.environ['GITHUB_REPOSITORY']
     version = os.environ['HOST_VERSION']
     revision = os.environ['BUILD_SOURCE']
-    tag = 'v' + version
+    tag = native_tag(version)
     index_path = root / 'release-index.json'
     original_index = index_path.read_bytes()
     index = json.loads(original_index)
@@ -59,7 +73,11 @@ def main():
     }
     manifest_path = root / 'manifest.json'
     manifest_path.write_text(json.dumps(manifest, indent=2) + '\n')
-    assert digest(manifest_path) == os.environ['MANIFEST_SHA256'], 'Installation cohort manifest differs'
+    reviewed = digest(manifest_path)
+    if options.manifest_only:
+        print(reviewed)
+        return
+    assert reviewed == os.environ['MANIFEST_SHA256'], 'Installation cohort manifest differs'
     files = sorted(root.glob('*.tar.gz')) + sorted(root.glob('*.sha256')) + [wheel, index_path, manifest_path, helper]
     expected = {p.name: p for p in files}
     info = json.loads(gh('release', 'view', tag, '--repo', repository,
@@ -67,6 +85,7 @@ def main():
     assert info['targetCommitish'] == revision
     draft = info['isDraft']
     release = json.loads(gh('api', info['apiUrl']))
+    assert release['tag_name'] == tag and not release['prerelease'], 'Expected the reviewed stable release'
     assert all(a['name'] in expected for a in release['assets']), 'Unrecognized draft assets'
     existing = {a['name']: a for a in release['assets']}
     for name, path in expected.items():
@@ -88,9 +107,9 @@ def main():
     for name, path in expected.items():
         assert assets[name]['digest'] == 'sha256:' + digest(path) and assets[name]['size'] == path.stat().st_size, name
     if draft:
-        gh('release', 'edit', tag, '--repo', repository, '--draft=false', '--prerelease', '--latest=false')
+        gh('release', 'edit', tag, '--repo', repository, '--draft=false', '--prerelease=false', '--latest=false')
     published = json.loads(gh('api', info['apiUrl']))
-    assert not published['draft']
+    assert published['tag_name'] == tag and not published['draft'] and not published['prerelease']
 
     def verify_public(asset):
         result = hashlib.sha256()

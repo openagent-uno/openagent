@@ -13,6 +13,7 @@ import argparse
 import hashlib
 import json
 import os
+import re
 import shutil
 import stat
 import tarfile
@@ -147,7 +148,10 @@ def main() -> None:
     archive_digest = str(platform.get("archive_sha256") or "")
     manifest_digest = str(platform.get("bundle_manifest_sha256") or "")
     if (
-        source_ref != f"v{version}"
+        not (
+            (source_ref == f"host-tools-v{version}" and re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+", version))
+            or (source_ref == f"v{version}" and re.fullmatch(r"(?:0\.[0-9]+\.[0-9]+|[0-9]+\.[0-9]+\.[0-9]+b[0-9]+)", version))
+        )
         or not repository
         or len(source_commit) != 40
         or any(char not in "0123456789abcdef" for char in source_commit)

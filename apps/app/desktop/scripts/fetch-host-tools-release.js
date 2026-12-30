@@ -4,6 +4,7 @@ const { spawnSync } = require('node:child_process');
 const crypto = require('node:crypto');
 const fs = require('node:fs');
 const path = require('node:path');
+const { matchesHostToolsRef } = require('./host-tools-ref');
 const tar = require('tar');
 
 const PLATFORM_RE = /^(darwin|linux|win32)-(arm64|x64)$/;
@@ -84,8 +85,7 @@ function validateLock(lock, platformKey) {
   const entry = lock?.platforms?.[platformKey];
   if (
     lock?.schema !== 1 ||
-    typeof lock.version !== 'string' || !lock.version ||
-    lock.source_ref !== `v${lock.version}` ||
+    !matchesHostToolsRef(lock) ||
     typeof lock.source_repository !== 'string' || !lock.source_repository ||
     typeof lock.source_commit !== 'string' || !/^[a-f0-9]{40}$/.test(lock.source_commit) ||
     !entry || typeof entry !== 'object' || Array.isArray(entry) ||

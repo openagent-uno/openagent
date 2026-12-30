@@ -27,6 +27,15 @@ because a GUI-launched app only inherits the launchd `PATH`. This is a
 host configuration API, not a routing argument accepted from a model or client.
 The selected-bundle tests verify these boundaries using a real shell process.
 
+The broker probes the computer-control catalog in a disposable process.
+After consent, it starts a native helper on the first request from each exact
+local principal. Window observations, text changes and element references are
+kept in that process. Disconnecting the principal closes it, and withdrawing
+consent closes all helpers. After reconnecting, observe the window again
+before using an element number. This separation does not restrict OS access to
+a particular window. The host still checks consent and serializes mutations
+across principals. Browser profiles keep their separate network/account scope.
+
 The usage reference below documents the preserved product behavior.
 
 The `1.0.0b4` source candidate composes device-tools `1.0.0b3`. Its local
@@ -121,7 +130,12 @@ than treating it as diagnostic text.
 
 ### Python task guest
 
-The [stable 1.0.1 guest](https://github.com/openagent-uno/openagent/releases/tag/host-tools-python-v1.0.1)
+[Host Tools 1.0.2](https://github.com/openagent-uno/openagent/releases/tag/host-tools-python-v1.0.2)
+uses Device Tools 1.0.0. The Python guest and the signed desktop bundles
+have independent release artifacts. Match the guest to its pinned wheels and
+verify the native release index before enabling a device.
+
+The [1.0.1 guest](https://github.com/openagent-uno/openagent/releases/tag/host-tools-python-v1.0.1)
 uses [Shell 1.0.0](https://github.com/openagent-uno/openagent-tools/releases/tag/v1.0.0).
 The host reports a running background command as kept work after the call
 returns. This protects the machine from idle suspension until the command
@@ -162,6 +176,13 @@ The bundle advertises local file and managed browser download attachments and
 can report a macOS file permission denial to the currently authorized client.
 
 ### Browser observations
+
+In 1.0.2 the browser returns text changes after an action. Use the tab
+identifier and element references from the same document. For native macOS
+controls, call `computer_observe` on the intended window and process, then
+`computer_act` with its local element numbers. An ambiguous window requires
+a fresh observation. Do not retry an uncertain input or take foreground
+control automatically.
 
 Host Tools `1.0.0b22` includes Device Tools `1.0.0b26` and the
 `agent-in-chrome` 3.1.0 catalog. When the connected target offers

@@ -121,9 +121,12 @@ def test_macos_capture_preflights_screen_recording_and_fails_closed():
     )
     assert "CGPreflightScreenCaptureAccess" in source
     assert "CGRequestScreenCaptureAccess" in source
-    # Full-screen, region, raw exact-display and exact-window capture preflight permission.
-    assert source.count("require_screen_recording_permission()?") == 4
-    assert "Err(anyhow!(MAC_SCREEN_RECORDING_HINT))" in source
+    for function in ("capture_primary_display_region", "capture_display_region", "window_picture",
+                     "capture_display_frame_rgba", "capture_primary_frame_rgba"):
+        body = source.split(f"pub fn {function}(", 1)[1].split("\n}", 1)[0]
+        assert "require_screen_recording_permission()?" in body, function
+    assert "Err(screen_recording_hint())" in source
+    assert "crate::permission::hint(crate::permission::Grant::ScreenRecording)" in source
 
 
 def test_computer_control_smoke_validates_cursor_png_and_tcc_errors(tmp_path: Path):

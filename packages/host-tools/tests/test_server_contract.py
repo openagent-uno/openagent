@@ -38,10 +38,20 @@ async def test_manifest_lock_covers_all_builtins(tmp_path: Path):
         assert {"computer_list_displays", "computer_list_windows", "computer_capture_window"} <= {
             tool["name"] for tool in computer["tools"]
         }
+        windows = {tool["name"]: tool for tool in computer["tools"]}
+        assert windows["computer_observe"]["classification"] == "read_only"
+        assert windows["computer_act"]["classification"] == "mutating"
+        schema = windows["computer_act"]["input_schema"]
+        steps = schema["properties"]["steps"]
+        assert steps["maxItems"] == 20 and steps["items"]["$ref"] == "#/$defs/Step"
+        assert "element" in schema["$defs"]["Step"]["properties"]
+        assert {"press", "set_value", "type", "wait"} <= {
+            item["const"] for item in schema["$defs"]["StepAction"]["oneOf"]
+        }
         browser = next(server for server in status["servers"] if server["name"] == "agent-in-chrome")
         schemas = {tool["name"]: tool["input_schema"] for tool in browser["tools"]}
         for action in ("navigate", "form_input", "computer"):
-            assert schemas[action]["properties"]["observe"]["const"] == "compact"
+            assert set(schemas[action]["properties"]["observe"]["enum"]) == {"changes", "compact", "none"}
             assert "observe" not in schemas[action].get("required", [])
         assert {"all", "interactive", "compact"} <= set(
             schemas["read_page"]["properties"]["filter"]["enum"]
@@ -286,7 +296,7 @@ def test_release_archive_contains_only_regular_files_and_directories(tmp_path: P
     lock = json.loads((bundle.parent / "release-index.json").read_text(encoding="utf-8"))
     assert lock["schema"] == 1
     assert lock["version"] == __version__
-    assert lock["source_ref"] == f"v{__version__}"
+    assert lock["source_ref"] == f"host-tools-v{__version__}"
     assert lock["source_commit"] == "a" * 40
     assert lock["platforms"]["linux-x64"]["asset"] == archive.name
     assert len(lock["platforms"]["linux-x64"]["archive_sha256"]) == 64

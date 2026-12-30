@@ -7,6 +7,7 @@ import argparse
 import hashlib
 import json
 import os
+import re
 import tarfile
 from pathlib import Path
 
@@ -42,6 +43,8 @@ def main() -> None:
         default=os.environ.get("GITHUB_REPOSITORY", "openagent-uno/openagent"),
     )
     args = parser.parse_args()
+    if not re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+", args.version):
+        raise SystemExit("expected a stable Host Tools version")
     source_commit = args.source_commit.strip().lower()
     if len(source_commit) != 40 or any(value not in "0123456789abcdef" for value in source_commit):
         raise SystemExit("--source-commit must be the exact 40-character release commit")
@@ -86,7 +89,7 @@ def main() -> None:
             "bundle_manifest_sha256": hashlib.sha256(manifest_bytes).hexdigest(),
         }
     wheels = sorted(root.glob("openagent_host_tools-*.whl"))
-    if set(assets) != set(SUPPORTED_PLATFORMS) or len(wheels) != 1:
+    if set(assets) != set(SUPPORTED_PLATFORMS) or wheels != [root / f"openagent_host_tools-{args.version}-py3-none-any.whl"]:
         raise SystemExit("expected exactly six native bundles and exactly one wheel")
     index = {
         "schema": 1,
@@ -95,7 +98,7 @@ def main() -> None:
         "host_tools_version": args.version,
         "bundle_manifest_version": 1,
         "source_repository": args.source_repository,
-        "source_ref": f"v{args.version}",
+        "source_ref": f"host-tools-v{args.version}",
         "source_commit": source_commit,
         "platforms": assets,
         "python_wheel": {"asset": wheels[0].name, "sha256": sha256(wheels[0])},

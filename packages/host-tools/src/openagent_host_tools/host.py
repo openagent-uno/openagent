@@ -153,6 +153,7 @@ class CapabilityHost(BaseCapabilityHost):
             except HostError as exc:
                 await self._audit_denial(call_id, principal, server, tool, args, exc.code)
                 raise
+        if server in {"computer-control", "agent-in-chrome"}:
             principal_health = getattr(
                 provider, "availability_for_principal", None
             )
@@ -170,7 +171,7 @@ class CapabilityHost(BaseCapabilityHost):
                     raise HostError(
                         "plugin_unavailable",
                         reason
-                        or "agent-in-chrome is restarting for this account",
+                        or f"{server} is restarting for this account",
                     )
         if server == "computer-control" and args.get("action") in {
             "start_screen_recording",
@@ -299,19 +300,19 @@ class CapabilityHost(BaseCapabilityHost):
                     "source": "sidecar",
                 }
                 continue
-            if candidate.name == "agent-in-chrome":
-                await self._start_chrome_pool(spec, placeholder=placeholder)
-            else:
-                await self._start_mcp(spec, placeholder=placeholder, source="sidecar")
+            await self._start_sidecar_pool(spec, placeholder=placeholder)
 
         for spec in configured.values():
             await self._start_mcp(spec, placeholder=None, source="plugin")
 
-    async def _start_chrome_pool(self, spec: PluginSpec, *, placeholder: ServerManifest) -> None:
+    async def _start_sidecar_pool(self, spec: PluginSpec, *, placeholder: ServerManifest) -> None:
+        native = spec.name == "computer-control"
+        source = "sidecar-per-principal" if native else "sidecar-per-network-account"
         adapter = PerPrincipalMCPPool(
             spec,
             placeholder=placeholder,
-            data_root=self.paths.internal / "agent-in-chrome",
+            data_root=self.paths.internal / spec.name,
+            environment=self.process_environment if native else None,
             on_state_change=self._on_external_state_change,
             restart_limit=self.external_restart_limit,
             restart_initial_delay=self.external_restart_initial_delay,
@@ -327,7 +328,7 @@ class CapabilityHost(BaseCapabilityHost):
         self._health[spec.name] = {
             "available": False,
             "reason": f"MCP {spec.name!r} is starting",
-            "source": "sidecar-per-network-account",
+            "source": source,
         }
         try:
             await adapter.start()
@@ -339,7 +340,7 @@ class CapabilityHost(BaseCapabilityHost):
             self._health[spec.name] = {
                 "available": False,
                 "reason": str(exc),
-                "source": "sidecar-per-network-account",
+                "source": source,
             }
             adapter.supervise_initial_failure(exc)
             return
@@ -347,7 +348,7 @@ class CapabilityHost(BaseCapabilityHost):
         self._health[spec.name] = {
             "available": True,
             "reason": None,
-            "source": "sidecar-per-network-account",
+            "source": source,
         }
 
 

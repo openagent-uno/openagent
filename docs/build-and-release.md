@@ -48,6 +48,21 @@ The [Python guest tests](../packages/host-tools/tests/test_selected_bundle.py)
 exercise the placement transport, read-only grant, controller generation
 and busy-to-idle transition of a real background process.
 
+Stable Host Tools use two independent tags in this repository. The Python
+guest uses `host-tools-python-vX.Y.Z`. To distribute the native bundles,
+run `host-tools-bundles.yml` on the reviewed main commit in CI signing mode.
+Review its six archives, wheel and generated release index. To verify the
+candidate locally and get its manifest digest before publishing, run
+`python scripts/publish_host_tools.py CANDIDATE_DIR REVIEWED_CHECKOUT --manifest-only`
+with `GITHUB_REPOSITORY`, `HOST_VERSION`, `BUILD_SOURCE` and `BUILD_RUN` set
+to the qualified repository, version, commit and build ID. Then create the
+`host-tools-vX.Y.Z` tag and stable draft on that commit. Run
+`publish-host-tools.yml` with the successful build ID, commit, version and
+reviewed manifest digest. Publication verifies the complete immutable set
+and keeps the server and app update feeds separate. Pin the verified native
+release index in clients before packaging. The acquisition scripts also accept
+legacy version-zero and beta lock names for previously published bundles.
+
 The server snapshot embeds the
 matching connector SDK and native bundle lock. The build manifest records the
 selected tags, manifest digests, wheels and generated input hashes. Qualification
