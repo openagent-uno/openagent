@@ -156,17 +156,22 @@ def test_computer_control_smoke_validates_cursor_png_and_tcc_errors(tmp_path: Pa
     accessibility = mcp_types.CallToolResult(
         isError=True,
         content=[
-            mcp_types.TextContent(type="text", text="macOS Accessibility permission required.")
+            mcp_types.TextContent(type="text", text="accessibility_permission_required: macOS has not granted Accessibility.")
         ],
     )
     screen_recording = mcp_types.CallToolResult(
         isError=True,
         content=[
-            mcp_types.TextContent(type="text", text="macOS Screen Recording permission required.")
+            mcp_types.TextContent(type="text", text="initial frame capture failed: screen_recording_permission_required: macOS has not granted Screen Recording.")
         ],
     )
     smoke_bundle._require_permission_error(accessibility, "Accessibility")
     smoke_bundle._require_permission_error(screen_recording, "Screen Recording")
+
+    with pytest.raises(RuntimeError, match="expected the stable macOS"):
+        smoke_bundle._require_permission_error(screen_recording, "Accessibility")
+    with pytest.raises(RuntimeError, match="call succeeded"):
+        smoke_bundle._require_permission_error(screenshot, "Screen Recording")
 
     invalid_image = mcp_types.CallToolResult(
         content=[
@@ -197,7 +202,7 @@ def test_computer_control_smoke_validates_cursor_png_and_tcc_errors(tmp_path: Pa
     )
     assert launchservices.macos_launchservices is True
     source = inspect.getsource(smoke_bundle._computer_control)
-    assert source.index('"start_screen_recording"') < source.index('"get_cursor_position"')
+    assert source.index('"get_cursor_position"') < source.index('"computer_accessibility_snapshot"') < source.index('"start_screen_recording"')
     assert 'with_name("launch_macos_app_stdio.sh")' in source
     if sys.platform != "darwin":
         with pytest.raises(RuntimeError, match="requires macOS and expect-denied"):

@@ -47,6 +47,10 @@ def test_computer_smoke_accepts_and_validates_real_cursor_and_png_results():
 
 def test_computer_smoke_accepts_only_stable_macos_tcc_denials(monkeypatch):
     monkeypatch.setattr(smoke.sys, "platform", "darwin")
+    recording = _text_result("screen_recording_permission_required: access denied", is_error=True)
+    assert smoke._validate_computer_result(recording, "get_screenshot") == "expected-os-denial"
+    with pytest.raises(RuntimeError, match="unexpected computer-control"):
+        smoke._validate_computer_result(recording, "get_cursor_position")
     denied = _text_result(
         "InputController init: macOS Accessibility permission required",
         is_error=True,

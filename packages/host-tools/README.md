@@ -196,3 +196,11 @@ If the page changes, read the current document to obtain fresh references.
 The host still applies the existing device consent and target permissions.
 Clients receive the new schema when they connect to the updated host and
 refresh their catalog.
+
+### macOS permission checks
+
+The clean CI runner reads the pointer position without requesting control.
+A read-only accessibility snapshot and a recording probe must each return
+their own permission code. Run the grant-resetting archive check only on a
+disposable runner. On a working desktop, test with owned windows and the
+existing permissions.

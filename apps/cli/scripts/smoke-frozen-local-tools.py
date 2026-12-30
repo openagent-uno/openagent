@@ -784,6 +784,7 @@ def _allowed_computer_denials(action: str) -> tuple[str, ...]:
         return (
             "macos accessibility permission required",
             "macos screen recording permission required",
+            "screen_recording_permission_required:",
         )
     if sys.platform.startswith("linux") and not (
         os.environ.get("DISPLAY") or os.environ.get("WAYLAND_DISPLAY")

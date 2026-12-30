@@ -47,8 +47,8 @@ def _require_permission_error(result: object, permission: str) -> None:
     if not getattr(result, "isError", False):
         raise RuntimeError(f"expected macOS {permission} denial, but the call succeeded")
     text = _result_text(result)
-    expected = f"macos {permission.lower()} permission required"
-    if expected not in text.lower():
+    code = permission.lower().replace(" ", "_") + "_permission_required:"
+    if not (text.startswith(code) or f": {code}" in text):
         raise RuntimeError(
             f"expected the stable macOS {permission} TCC error, got: {text or result!r}"
         )
@@ -331,10 +331,18 @@ async def _computer_control(
                         )
 
                     if mode == "expect-denied":
-                        # Exercise both independent native permission gates.
-                        # A screenshot also reads the cursor for its crosshair,
-                        # so use the recording probe to reach Screen Recording
-                        # without first requiring Accessibility.
+                        # Reading the pointer no longer requires Accessibility.
+                        cursor = await session.call_tool(
+                            "computer", {"action": "get_cursor_position"}
+                        )
+                        _validate_cursor_result(cursor)
+                        # AX checks permission before looking up the target. Use
+                        # the probe's PID so no user's window can be inspected.
+                        snapshot = await session.call_tool(
+                            "computer_accessibility_snapshot",
+                            {"window_id": 0, "pid": os.getpid(), "max_nodes": 1},
+                        )
+                        _require_permission_error(snapshot, "Accessibility")
                         with tempfile.TemporaryDirectory(
                             prefix="openagent-denied-recording-"
                         ) as denied_root:
@@ -348,10 +356,6 @@ async def _computer_control(
                                 },
                             )
                         _require_permission_error(recording, "Screen Recording")
-                        cursor = await session.call_tool(
-                            "computer", {"action": "get_cursor_position"}
-                        )
-                        _require_permission_error(cursor, "Accessibility")
                     else:
                         displays_result = await session.call_tool(
                             "computer_list_displays", {}
