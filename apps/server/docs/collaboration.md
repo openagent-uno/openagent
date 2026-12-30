@@ -52,8 +52,16 @@ independent presence lease, including two tabs using the same account.
   avatars from their own directory using these stable identities.
 - `shared_revoked`: discard that session's live cache immediately.
 - `resource_event`: refetch the affected resource through its normal API.
-- `auth_error` or disconnect: discard live text/presence and reconnect before
-  showing another snapshot. Opening/closing this socket never starts/stops work.
+- `auth_error` (close code 4001, or 4003 before the greeting): the gateway
+  refused this device. Discard every observed transcript and local draft of it.
+- Any other close: discard live text/presence and reconnect before showing
+  another snapshot. Keep the transcript and unconfirmed messages: nobody
+  withdrew access. The gateway closes with 1013 when it could not check access
+  or read storage, and answers the upgrade with 503 instead of 403. Back off
+  until a snapshot, presence or `pong` arrives; a greeting alone does not prove
+  that the storage behind it works.
+
+Opening/closing this socket never starts/stops work.
 
 Updates coalesce for 40 ms. Producers perform no observer network/authorization
 I/O. Replay is bounded to 128 sessions, eight turns/session and 131072 characters
@@ -115,6 +123,8 @@ The HTTP result contains `request_id`, `session_id`, `response`, and optional
 cancel execution. Retrying the same ID/payload/author returns the same task or
 result; changing the payload/author conflicts with 409. Authorization is checked
 again before admission, after queue waits, and before returning cached content.
+A refusal is 403. When access cannot be checked, the turn, stop and command
+routes answer 503: nothing was refused, and a turn can be retried with its ID.
 Deduplication is process-local and retained for 60 seconds **after completion**;
 it is not an exactly-once guarantee across restarts. Integrations needing that
 guarantee must maintain their own durable request ledger. At most 256 requests
@@ -159,11 +169,14 @@ runtime checks the cancellation against the current session policy.
 By default the gateway uses its canonical session/resource ACLs and certificate
 identity. Device revocation wakes observers and cancels only the revoked
 device's active shared turn. Every delivered snapshot is authorized again.
+A device roster that cannot be read closes the device's transports too, but it
+is recorded as unverified rather than denied and is never sent as `auth_error`.
 
 An embedding host may assign an async in-process callable to
 `gateway.collaboration_authorizer(request, targets, permission)`. It returns
 `{userId, name, allowed}`; `permission` is `view` or `admin`. The result may only
-narrow the requested target set. Device authentication/revocation checks still
+narrow the requested target set. Raise `PermissionError` to refuse the device;
+any other exception means that the policy could not answer. Device authentication/revocation checks still
 run before and after the callback. This is not a remotely configurable endpoint
 and cannot replace the authenticated tool principal with client-provided text.
 Native management operations retain their native authorization checks.

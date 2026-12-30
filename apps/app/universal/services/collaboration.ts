@@ -155,12 +155,15 @@ export class CollaborationClient {
         if (typeof event.data !== 'string' || event.data.length > 4 * 1024 * 1024) throw new Error('Invalid shared frame');
         const frame = JSON.parse(event.data);
         if (!frame || typeof frame !== 'object') throw new Error('Invalid shared frame');
+        // A greeting proves nothing about the storage behind the gateway.
+        // Keep backing off until an authorized frame actually arrives.
+        if (this.ready && (frame.type === 'shared_state' || frame.type === 'shared_revoked'
+            || frame.type === 'shared_presence' || frame.type === 'pong')) this.retry = 0;
         if (frame.type === 'auth_ok' && frame.shared === true) {
           if (this.greeting) clearTimeout(this.greeting);
           this.greeting = null;
           this.ready = true;
           this.heartbeat = frame.heartbeat === true;
-          this.retry = 0;
           this.sendObservation();
           this.armHealth(ws);
         } else if (frame.type === 'pong' && this.ready) {

@@ -12,12 +12,15 @@ import contextlib
 import contextvars
 import copy
 import json
+import logging
 import re
 import time
 import uuid
 from dataclasses import dataclass, field
 
 from .collaboration_access import authorize
+
+logger = logging.getLogger(__name__)
 
 KINDS = {"session", "workflow", "scheduled_task", "event"}
 IDENTIFIER = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.:@-]{0,127}\Z")
@@ -395,7 +398,7 @@ class SharedAgentHub:
                     await asyncio.wait_for(client.ws.send_json({"type": "pong", "id": pong}), 10)
         except asyncio.CancelledError:
             raise
-        except Exception:
+        except PermissionError:
             with contextlib.suppress(Exception):
                 await client.ws.send_json(
                     {
@@ -404,6 +407,13 @@ class SharedAgentHub:
                     }
                 )
                 await client.ws.close(code=4001)
+        except Exception as exc:
+            # A timeout or storage failure is not a refusal. ``auth_error``
+            # tells clients to discard transcripts and unconfirmed messages,
+            # so only end this attachment and let the client open another.
+            logger.warning("shared observation interrupted: %s", type(exc).__name__)
+            with contextlib.suppress(Exception):
+                await client.ws.close(code=1013, message=b"Try again later")
 
     async def handle(self, request):
         from aiohttp import web, WSMsgType
@@ -415,8 +425,11 @@ class SharedAgentHub:
         try:
             actor = request
             access = await authorize(actor, [])
-        except Exception:
+        except PermissionError:
             return web.Response(status=403)
+        except Exception as exc:
+            logger.warning("shared observation unavailable: %s", type(exc).__name__)
+            return web.Response(status=503)
         if len(self.clients) >= 32:
             return web.Response(status=503)
         ws = web.WebSocketResponse(heartbeat=10, max_msg_size=16384)
@@ -426,8 +439,12 @@ class SharedAgentHub:
         )
         try:
             await authorize(actor, [])  # recheck after the upgrade
-        except Exception:
+        except PermissionError:
             await ws.close(code=4003)
+            return ws
+        except Exception as exc:
+            logger.warning("shared observation unavailable: %s", type(exc).__name__)
+            await ws.close(code=1013, message=b"Try again later")
             return ws
         if self.closed or len(self.clients) >= 32:
             await ws.close(code=1013)

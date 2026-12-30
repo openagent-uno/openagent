@@ -94,6 +94,10 @@ class NetworkAuthState:
         # asynchronous close callback.  The lock keeps the counter safe if a
         # coordinator watcher invokes ``disconnect`` from another thread.
         self._device_epochs: dict[bytes, int] = {}
+        # Epoch of the last disconnect that followed an actual denial. Epochs
+        # advanced only because the roster could not be read stay above it, so
+        # a transport can close without claiming that access was withdrawn.
+        self._denied_epochs: dict[bytes, int] = {}
         self._device_epoch_lock = threading.Lock()
 
     def device_epoch(self, device_pubkey: bytes) -> int:
@@ -102,6 +106,17 @@ class NetworkAuthState:
         key = bytes(device_pubkey)
         with self._device_epoch_lock:
             return self._device_epochs.get(key, 0)
+
+    def device_denied_since(self, device_pubkey: bytes, epoch: int) -> bool:
+        """Whether *device* was actually refused after *epoch*.
+
+        ``False`` for a request whose epoch is stale means the roster could not
+        be read: the request must still fail, as unavailable, not as refused.
+        """
+
+        key = bytes(device_pubkey)
+        with self._device_epoch_lock:
+            return key in self.revoked_pubkeys or self._denied_epochs.get(key, 0) > epoch
 
     async def device_is_active(self, device_pubkey: bytes) -> bool:
         """Return live coordinator membership for a device.
@@ -132,20 +147,19 @@ class NetworkAuthState:
             return []
         keys = tuple(self._observed_active_devices)
 
-        async def check(key: bytes) -> tuple[bytes, bool]:
+        async def check(key: bytes) -> tuple[bytes, bool, bool]:
             try:
                 row = await self._device_lookup(key)
-                active = row is not None and getattr(row, "status", None) == "active"
             except Exception:  # noqa: BLE001 - roster uncertainty is fail-closed
-                active = False
-            return key, active
+                return key, False, False
+            return key, row is not None and getattr(row, "status", None) == "active", True
 
         disconnected: list[bytes] = []
-        for key, active in await asyncio.gather(*(check(key) for key in keys)):
+        for key, active, verified in await asyncio.gather(*(check(key) for key in keys)):
             if active:
                 continue
             self._observed_active_devices.discard(key)
-            self.disconnect(key)
+            self.disconnect(key, denied=verified)
             disconnected.append(key)
         return disconnected
 
@@ -160,16 +174,21 @@ class NetworkAuthState:
         self._observed_active_devices.discard(key)
         self.disconnect(key)
 
-    def disconnect(self, device_pubkey: bytes) -> None:
+    def disconnect(self, device_pubkey: bytes, *, denied: bool = True) -> None:
         """Close live transports without permanently revoking the pairing.
 
         Account suspension uses this path. The live roster rejects new
         streams while suspended, but reactivation can make the same device
         usable again. Device deletion/revocation uses :meth:`revoke` instead.
+
+        Pass ``denied=False`` when membership could not be read. Transports
+        close all the same; :meth:`device_denied_since` keeps the two apart.
         """
         key = bytes(device_pubkey)
         with self._device_epoch_lock:
-            self._device_epochs[key] = self._device_epochs.get(key, 0) + 1
+            epoch = self._device_epochs[key] = self._device_epochs.get(key, 0) + 1
+            if denied:
+                self._denied_epochs[key] = epoch
         for callback in tuple(self._revocation_listeners):
             try:
                 callback(key)

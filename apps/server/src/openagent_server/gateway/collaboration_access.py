@@ -17,15 +17,37 @@ from openagent_core.memory.operational.access import resource_is_visible
 from openagent_core.core.on_behalf_context import OnBehalfIdentity
 
 
+class AuthorizationUnavailable(RuntimeError):
+    """Access could not be checked. The operation fails, but nobody refused it."""
+
+
+async def _require_device(gateway, request, cert):
+    if cert is not None and await gateway._request_device_still_authorized(request, cert):
+        return
+    auth_state = getattr(getattr(gateway, "_network_state", None), "auth_state", None)
+    denied_since = getattr(auth_state, "device_denied_since", None)
+    epoch = request.get("device_auth_epoch")
+    if (
+        cert is not None
+        and callable(denied_since)
+        and isinstance(epoch, int)
+        and not denied_since(cert.device_pubkey, epoch)
+    ):
+        raise AuthorizationUnavailable("Device authorization could not be verified")
+    raise PermissionError("Device authorization changed")
+
+
 async def authorize(request, targets, permission="view"):
+    """Return the allowed targets, or raise.
+
+    ``PermissionError`` is a refusal. Any other exception means that access
+    could not be checked now: deny the operation without reporting a revocation.
+    """
     from .collaboration_hub import target_key
 
     gateway = request.app["gateway"]
     cert = request.get("device_cert")
-    if cert is None or not await gateway._request_device_still_authorized(
-        request, cert
-    ):
-        raise PermissionError("Device authorization changed")
+    await _require_device(gateway, request, cert)
     if permission not in {"view", "admin"}:
         raise PermissionError("Invalid permission")
     OnBehalfIdentity.from_certificate(
@@ -113,8 +135,7 @@ async def authorize(request, targets, permission="view"):
     ):
         raise PermissionError("Invalid collaboration scope")
     # A policy/DB read may yield across a device revocation.
-    if not await gateway._request_device_still_authorized(request, cert):
-        raise PermissionError("Device authorization changed")
+    await _require_device(gateway, request, cert)
     sessions = {t["id"] for t in result["allowed"] if t["kind"] == "session"}
     if sessions:
         guard = request.get("openagent_session_projection") or SessionProjectionGuard()

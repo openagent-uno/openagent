@@ -22,7 +22,7 @@ from dataclasses import dataclass, field
 from aiohttp import web
 from openagent_core.contracts import AdmissionCapacityExceeded, IdempotencyConflict
 
-from .collaboration_access import authorize
+from .collaboration_access import AuthorizationUnavailable, authorize
 from .collaboration_hub import IDENTIFIER, SharedAgentHub
 
 COMMANDS = {"compact", "model", "context", "status", "queue", "help", "usage", "stop", "goal"}
@@ -30,6 +30,14 @@ COMMANDS = {"compact", "model", "context", "status", "queue", "help", "usage", "
 
 class BusyError(Exception):
     pass
+
+
+def _access_unavailable():
+    return web.json_response(
+        {"error": "Session access could not be checked. Try again."},
+        status=503,
+        headers={"Retry-After": "1"},
+    )
 
 
 @dataclass
@@ -121,6 +129,8 @@ class Collaboration:
             return web.json_response({"turns": commands})
         except PermissionError:
             return web.json_response({"error": "Session unavailable"}, status=403)
+        except AuthorizationUnavailable:
+            return _access_unavailable()
 
     async def release_idle(self, sid):
         """Allow an idle text session to move back to its native media transport."""
@@ -744,8 +754,15 @@ class Collaboration:
         try:
             access = await self._check(request, sid)
             await self.prune()
-        except Exception:
+        except PermissionError:
             return web.json_response({"error": "Session unavailable"}, status=403)
+        except Exception as exc:
+            # Nothing was admitted. A 403 would tell the sender that the
+            # message was refused; this one can be retried with the same ID.
+            logging.getLogger(__name__).warning(
+                "Shared turn access check failed (%s)", type(exc).__name__
+            )
+            return _access_unavailable()
         key = (sid, request_id)
         fingerprint = (
             access["userId"],
@@ -876,8 +893,13 @@ class Collaboration:
             return web.json_response({"stopped": stopped, "request_id": request_id})
         except BusyError as exc:
             return web.json_response({"error": str(exc)}, status=409)
-        except Exception:
+        except PermissionError:
             return web.json_response({"error": "Session unavailable"}, status=403)
+        except Exception as exc:
+            logging.getLogger(__name__).warning(
+                "Shared turn stop failed (%s)", type(exc).__name__
+            )
+            return _access_unavailable()
 
 
 def service(gateway):

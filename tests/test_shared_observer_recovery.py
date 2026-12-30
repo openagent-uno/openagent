@@ -19,6 +19,8 @@ async def observer():
     async def authorize(_actor, targets):
         if "device" in allowed:
             raise PermissionError("revoked")
+        if "outage" in allowed:
+            raise TimeoutError("private storage detail")
         return {"userId": "user:viewer", "name": "Viewer",
                 "allowed": [target for target in targets if target["id"] in allowed]}
 
@@ -104,6 +106,47 @@ async def test_revoked_device_cannot_receive_health_ack_or_cached_snapshot():
         await ws.send_json({"type": "ping", "id": 4})
         assert (await until(ws, "auth_error"))["text"]
         assert (await ws.receive()).type in {WSMsgType.CLOSE, WSMsgType.CLOSED}
+
+
+@pytest.mark.asyncio
+async def test_temporary_failure_drops_the_reader_without_withdrawing_access():
+    async with observer() as (hub, ws, allowed):
+        hub.begin("chat", "Work", run_id="request")
+        await until(ws, "shared_state")
+        allowed.add("outage")
+        await ws.send_json({"type": "ping", "id": 5})
+        # ``auth_error`` makes a client discard the transcript and unconfirmed
+        # messages. An outage must only end this attachment.
+        closing = await ws.receive()
+        assert closing.type == WSMsgType.CLOSE, closing
+        assert ws.close_code == 1013
+        assert "private" not in (closing.extra or "")
+        assert hub.sessions["chat"]["turns"][0]["active"] is True
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("failure", "status"),
+    [(PermissionError("revoked"), 403), (TimeoutError("private storage detail"), 503)],
+)
+async def test_upgrade_reports_refusal_and_outage_separately(failure, status):
+    hub = SharedAgentHub()
+
+    @web.middleware
+    async def identity(request, handler):
+        request["device_cert"] = object()
+        return await handler(request)
+
+    async def authorize(_actor, _targets):
+        raise failure
+
+    app = web.Application(middlewares=[identity])
+    app.router.add_get("/ws/collaboration", hub.handle)
+    with patch("openagent_server.gateway.collaboration_hub.authorize", authorize):
+        async with TestServer(app) as server, ClientSession() as http:
+            async with http.get(server.make_url("/ws/collaboration")) as response:
+                assert response.status == status
+                assert "private" not in await response.text()
 
 
 @pytest.mark.asyncio

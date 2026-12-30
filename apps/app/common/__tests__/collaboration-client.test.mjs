@@ -82,6 +82,32 @@ test('withdrawn access is distinguished from a socket that merely dropped', t =>
   assert.equal(value.revoked('chat'), false);
 });
 
+test('a gateway outage after the greeting keeps access and backs off', t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const { value, sockets } = client(); t.after(() => value.dispose());
+  value.observe(['chat']);
+  sockets[0].receive({ type: 'auth_ok', shared: true });
+  sockets[0].receive(snapshot(1));
+  sockets[0].close(1013);
+  // The greeting succeeds but its storage does not: each attempt waits longer.
+  for (const [index, delay] of [250, 500, 1000, 2000].entries()) {
+    t.mock.timers.tick(delay - 1);
+    assert.equal(sockets.length, index + 1);
+    t.mock.timers.tick(1);
+    assert.equal(sockets.length, index + 2);
+    sockets[index + 1].receive({ type: 'auth_ok', shared: true });
+    assert.equal(value.revoked('chat'), false);
+    sockets[index + 1].close(1013);
+  }
+  t.mock.timers.tick(4000);
+  sockets[5].receive({ type: 'auth_ok', shared: true });
+  sockets[5].receive(snapshot(2));
+  assert.equal(value.snapshot('chat').revision, 2);
+  sockets[5].close();
+  t.mock.timers.tick(250);
+  assert.equal(sockets.length, 7);
+});
+
 test('logout marks every session withdrawn so no cached transcript survives', t => {
   const { value, sockets } = client();
   value.observe(['chat']);

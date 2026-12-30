@@ -438,8 +438,10 @@ class Gateway:
             return True
         try:
             active = await auth_state.device_is_active(cert.device_pubkey)
-        except Exception:  # noqa: BLE001 - authorization uncertainty is denial
-            auth_state.disconnect(cert.device_pubkey)
+        except Exception:  # noqa: BLE001 - uncertainty fails closed
+            # Not a denial: the reason stays distinguishable for clients that
+            # would otherwise discard content they may still read.
+            auth_state.disconnect(cert.device_pubkey, denied=False)
             return False
         if not active:
             auth_state.disconnect(cert.device_pubkey)

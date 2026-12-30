@@ -14,6 +14,8 @@ import aiohttp
 
 _ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.:@-]{0,127}\Z")
 _KINDS = {"session", "workflow", "scheduled_task", "event"}
+# The gateway refused this device. Every other close is worth another attempt.
+_REFUSED_CLOSE_CODES = {4001, 4003}
 
 
 def _identifier(value):
@@ -134,14 +136,19 @@ class CollaborationClient:
                     heartbeat=10,
                     max_msg_size=4 * 1024 * 1024,
                 ) as ws:
-                    greeting = await ws.receive_json(timeout=10)
+                    message = await ws.receive(timeout=10)
+                    if message.type != aiohttp.WSMsgType.TEXT:
+                        if ws.close_code in _REFUSED_CLOSE_CODES:
+                            raise PermissionError("Collaboration authentication failed")
+                        # The gateway is busy or could not check access yet.
+                        raise aiohttp.ClientConnectionError("Observer closed early")
+                    greeting = json.loads(message.data)
                     if (
                         not isinstance(greeting, dict)
                         or greeting.get("type") != "auth_ok"
                         or greeting.get("shared") is not True
                     ):
                         raise PermissionError("Collaboration authentication failed")
-                    retry = 0
                     await ws.send_json(
                         {"type": "observe", "sessions": sessions, "focus": focus}
                     )
@@ -163,6 +170,9 @@ class CollaborationClient:
                             "shared_presence",
                             "resource_event",
                         }:
+                            # A greeting alone proves nothing about the
+                            # storage behind it: keep backing off until data.
+                            retry = 0
                             yield frame
             except aiohttp.WSServerHandshakeError as exc:
                 if exc.status < 500:

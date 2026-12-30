@@ -11,6 +11,7 @@ class CollaborationTests(unittest.IsolatedAsyncioTestCase):
     async def asyncSetUp(self):
         self.posts, self.views = [], []
         self.connections = 0
+        self.refusals = []
 
         async def post(request):
             body = await request.json()
@@ -23,6 +24,9 @@ class CollaborationTests(unittest.IsolatedAsyncioTestCase):
             self.connections += 1
             ws = web.WebSocketResponse()
             await ws.prepare(request)
+            if self.refusals:
+                await ws.close(code=self.refusals.pop(0))
+                return ws
             await ws.send_json({"type": "auth_ok", "shared": True})
             self.views.append(await ws.receive_json())
             await ws.send_json(
@@ -83,6 +87,24 @@ class CollaborationTests(unittest.IsolatedAsyncioTestCase):
         self.assertGreaterEqual(
             sum(frame["type"] == "shared_reset" for frame in frames), 2
         )
+
+    async def test_busy_gateway_is_retried_before_the_greeting(self):
+        self.refusals = [1013]
+        iterator = self.client.observe(["chat"])
+        async with asyncio.timeout(3):
+            async for frame in iterator:
+                if frame["type"] == "shared_state":
+                    break
+        await iterator.aclose()
+        self.assertEqual(self.connections, 2)
+
+    async def test_refused_device_is_not_retried(self):
+        self.refusals = [4003]
+        with self.assertRaises(PermissionError):
+            async with asyncio.timeout(3):
+                async for _frame in self.client.observe(["chat"]):
+                    pass
+        self.assertEqual(self.connections, 1)
 
     async def test_invalid_input_never_reaches_transport(self):
         for sid, mode in [("../private", "queue"), ("chat", "invalid")]:
