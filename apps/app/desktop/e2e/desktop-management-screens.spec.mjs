@@ -1,4 +1,5 @@
-import { mkdtemp, rm } from 'node:fs/promises';
+import { once } from 'node:events';
+import { mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { fileURLToPath } from 'node:url';
 import { dirname, join, resolve } from 'node:path';
@@ -19,12 +20,36 @@ class ManagementGateway extends DeterministicGateway {
   schedules = ['Nightly review'];
   scheduleDelay = 0;
   notices = [];
+  learning = { paused: false, defaults: {}, procedures: [] };
+  decisions = [];
+  savedSchedules = [];
 
   async handleHttp(request, response) {
     const { pathname, searchParams } = new URL(request.url, 'http://fixture');
     const skill = { name: this.skillName, description: 'Review changes', category: 'Quality', archived: false };
     const skills = [skill, { ...skill, name: 'Retired checklist', archived: true }];
     let data;
+    if (pathname === '/api/vault/graph') data = { nodes: [], edges: [] };
+    if (pathname === '/api/me/learning') {
+      if (request.method === 'PATCH') {
+        let payload = '';
+        for await (const chunk of request) payload += chunk;
+        const change = JSON.parse(payload);
+        this.decisions.push(change);
+        if (change.clear_procedures) this.learning.procedures = [];
+        if ('paused' in change) this.learning.paused = change.paused;
+        if (change.profile) {
+          this.learning.procedures = [{ task: 'reports', revision: 'v1', origin: 'profile',
+            steps: '1. Collect input\n2. Prepare a table', before: '1. Read input\n2. Summarize', state: 'draft' }];
+        }
+        if (change.action === 'approve') {
+          Object.assign(this.learning.procedures[0], { state: 'active', revision: 'v2', suggest_schedule: true });
+        }
+        if (change.action === 'dismiss_schedule') this.learning.procedures[0].suggest_schedule = false;
+        if (change.action === 'paused') this.learning.procedures[0].state = 'paused';
+      }
+      data = this.learning;
+    }
     if (pathname === '/api/skills') data = { skills };
     if (pathname === '/api/skills/search') {
       const query = searchParams.get('q')?.toLowerCase() ?? '';
@@ -41,7 +66,12 @@ class ManagementGateway extends DeterministicGateway {
         tasks: [projectTask], next_cursor: null };
     }
     if (pathname === '/api/project-tasks/' + projectTask.id) data = projectTask;
-    if (pathname === '/api/scheduled-tasks') {
+    if (pathname === '/api/scheduled-tasks' && request.method === 'POST') {
+      let payload = '';
+      for await (const chunk of request) payload += chunk;
+      data = JSON.parse(payload);
+      this.savedSchedules.push(data);
+    } else if (pathname === '/api/scheduled-tasks') {
       await new Promise(resolve => setTimeout(resolve, this.scheduleDelay));
       data = { tasks: this.schedules.map((name, i) => ({ id: i ? `fixture-schedule-${i}` : 'fixture-schedule', name,
         cron_expression: '0 3 * * *', prompt: 'Review the latest changes', enabled: true, run_once: false })) };
@@ -85,7 +115,36 @@ const test = base.extend({
       await expect(page.getByRole('button', { name: 'New session', exact: true })).toBeVisible();
       await use({ page, gateway });
     } finally {
-      try { await app?.close(); } finally {
+      try {
+        // On macOS closing the final window can leave the main process alive.
+        // Exercise the product shutdown path and wait for its process to exit.
+        if (app) {
+          const child = app.process();
+          if (child.exitCode == null && child.signalCode == null) {
+            const receipt = join(profile, 'electron-quit');
+            const exited = once(child, 'exit');
+            await app.evaluate(({ app }, file) => {
+              const fs = process.getBuiltinModule('node:fs');
+              app.once('quit', (_event, code) => fs.writeFileSync(file, String(code)));
+              setImmediate(() => app.quit());
+            }, receipt);
+            // The test runner can retain an Electron process after the
+            // application has emitted quit. Reap only this fixture child.
+            const cleanup = setTimeout(() => child.kill('SIGKILL'), 20_000);
+            try {
+              const [code, signal] = await exited;
+              if (signal === 'SIGKILL') {
+                expect(await readFile(receipt, 'utf8')).toBe('0');
+                console.warn('Reaped the disposable Electron process after a clean app quit.');
+              } else {
+                expect(code).toBe(0);
+              }
+            } finally {
+              clearTimeout(cleanup);
+            }
+          }
+        }
+      } finally {
         await gateway.close();
         await rm(profile, { recursive: true, force: true });
       }
@@ -244,4 +303,38 @@ test('A failed schedule is told once, over any screen, and opens its run', async
   await expect(page).toHaveURL(/\/runs\/run-one\?kind=task&parentId=fixture-schedule$/);
   await expect(alerts).toHaveCount(0);
   await expect.poll(() => gateway.notices).toEqual([]);
+});
+
+test('Private learning previews a method, fences decisions and creates no live schedule', async ({ management }) => {
+  const { page, gateway } = management;
+  const click = name => page.getByRole('button', { name, exact: true }).click();
+  await click('Memory');
+  await click('Personal learning');
+  await click('Pause learning');
+  await click('Resume learning');
+  await page.getByLabel('Procedure profile').fill(JSON.stringify({version: 1, task: 'reports', steps: ['collect', 'table']}));
+  await click('Preview import');
+  await expect(page.getByText(/Prepare a table/)).toBeVisible();
+  await expect(page.getByText('Before 1. Read input 2. Summarize', {exact: true})).toBeVisible();
+  expect(gateway.savedSchedules).toHaveLength(0);
+  await click('Approve');
+  await click('Review schedule');
+  expect(gateway.savedSchedules).toHaveLength(0);
+  await click('Save disabled');
+  await expect(page.getByText(/Saved disabled/)).toBeVisible();
+  await click('Pause');
+  await expect(page.getByRole('button', { name: 'Resume', exact: true })).toBeVisible();
+  expect(gateway.decisions.slice(-3)).toEqual([
+    {task: 'reports', revision: 'v1', action: 'approve'},
+    {task: 'reports', revision: 'v2', action: 'dismiss_schedule'},
+    {task: 'reports', revision: 'v2', action: 'paused'},
+  ]);
+  expect(gateway.savedSchedules).toHaveLength(1);
+  expect(gateway.savedSchedules[0]).toMatchObject({enabled: false, timezone: 'UTC', cron_expression: '0 9 * * 1'});
+  await click('Forget all procedures');
+  expect(gateway.decisions.at(-1)).not.toHaveProperty('clear_procedures');
+  await click('Forget all');
+  await expect(page.getByText('All procedures and drafts removed.')).toBeVisible();
+  expect(gateway.learning.procedures).toEqual([]);
+  expect(gateway.savedSchedules).toHaveLength(1);
 });

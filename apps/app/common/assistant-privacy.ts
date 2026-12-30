@@ -48,10 +48,23 @@ function sensitiveRanges(text: string): [number, number][] {
 
 /** Scan the whole utterance so ordered parts and intervening tools cannot
  * split a credential away from its label. Offsets refer to unmodified text. */
+function internalHeader(text: string): number {
+  const offset = text.search(/<openagent-turn-context>|<session-id>|Private procedure for this task only\.|Personal defaults for this user only\./i);
+  if (offset >= 0) return offset;
+  // A partial XML header can be the last fragment received before a disconnect.
+  const start = text.lastIndexOf('<');
+  if (start < 0 || text.length - start > 24) return text.length;
+  const tail = text.slice(start).toLowerCase();
+  return tail.length > 1 && ('<openagent-turn-context>'.startsWith(tail) || '<session-id>'.startsWith(tail))
+    ? start : text.length;
+}
+
 function protectChunks(chunks: string[]): string[] {
   const text = chunks.join('');
-  if (text.search(label) < 0) return chunks;
-  const ranges = sensitiveRanges(text);
+  const cut = internalHeader(text);
+  const prose = text.slice(0, cut);
+  const ranges = prose.search(label) < 0 ? [] : sensitiveRanges(prose);
+  if (cut < text.length) ranges.push([cut, text.length]);
   if (!ranges.length) return chunks;
   let offset = 0;
   let range = 0;

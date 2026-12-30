@@ -1136,16 +1136,17 @@ export const useChat = create<ChatState>((set, get) => ({
     } catch (error) {
       failure = error instanceof Error && error.message ? error.message : 'The conversation could not be loaded.';
     } finally {
-      if (transcriptLoadAttempts.get(id) !== current) return;
-      transcriptLoadAttempts.delete(id);
-      set((s) => {
-        const { [id]: _done, ...loading } = s.transcriptLoading;
-        if (!current()) return { transcriptLoading: loading };
-        const checked = { ...s.transcriptChecked, [id]: true as const };
-        return failure
-          ? { transcriptLoading: loading, transcriptChecked: checked, transcriptLoadError: { ...s.transcriptLoadError, [id]: failure } }
-          : { transcriptLoading: loading, transcriptChecked: checked };
-      });
+      if (transcriptLoadAttempts.get(id) === current) {
+        transcriptLoadAttempts.delete(id);
+        set((s) => {
+          const { [id]: _done, ...loading } = s.transcriptLoading;
+          if (!current()) return { transcriptLoading: loading };
+          const checked = { ...s.transcriptChecked, [id]: true as const };
+          return failure
+            ? { transcriptLoading: loading, transcriptChecked: checked, transcriptLoadError: { ...s.transcriptLoadError, [id]: failure } }
+            : { transcriptLoading: loading, transcriptChecked: checked };
+        });
+      }
     }
   },
 

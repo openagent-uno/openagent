@@ -23,7 +23,7 @@ export interface SplitNote {
   body: string;
 }
 
-const OPEN = /^﻿?---[ \t]*\r?\n/;
+const OPEN = /^\uFEFF?---[ \t]*\r?\n/;
 const CLOSE = /^(?:---|\.\.\.)[ \t]*$/m;
 
 function scalar(v: unknown): string {

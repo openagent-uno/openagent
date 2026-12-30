@@ -25,7 +25,7 @@ import { HeaderRight, HeaderIconButton, HeaderAction, useHeaderInset } from '../
 import { MemorySearchBar } from '../../../components/memory/MemorySearch';
 import { useConnection } from '../../../stores/connection';
 import { useVault } from '../../../stores/vault';
-import { setBaseUrl } from '../../../services/api';
+import { changeLearning, currentAgentScope, setBaseUrl } from '../../../services/api';
 import { colors, font, radius } from '../../../theme';
 
 // ── In-file search helpers ──
@@ -75,6 +75,18 @@ export default function MemoryNoteScreen() {
     lastWarnings, lastCommit, lastErrors,
     loadNotes, loadGraph, selectNote, updateEditor, saveNote, moveNote,
   } = useVault();
+
+  const [learningError, setLearningError] = useState(false);
+  async function propose() {
+    const scope = currentAgentScope();
+    setLearningError(false);
+    try {
+      await changeLearning({ document: notePath });
+      if (currentAgentScope() === scope) router.push('/(tabs)/memory/learning');
+    } catch {
+      if (currentAgentScope() === scope) setLearningError(true);
+    }
+  }
 
   const [rawMode, setRawMode] = useState(false);
 
@@ -232,6 +244,7 @@ export default function MemoryNoteScreen() {
     navigation.setOptions({
       headerRight: () => (
         <HeaderRight>
+          {!editorDirty && <HeaderIconButton icon="book-open" accessibilityLabel="Propose a procedure from this saved note" onPress={() => { void propose(); }} />}
           <HeaderIconButton icon="clock" accessibilityLabel="History" onPress={openHistory} />
           <HeaderIconButton
             icon="search"
@@ -386,6 +399,7 @@ export default function MemoryNoteScreen() {
 
   return (
     <View style={[styles.editorContainer, { paddingTop: headerInset }]}>
+      {learningError && <Text style={{ color: colors.error, padding: 12 }}>No new procedure. Check that the saved note contains a complete method, document memory is active and learning is enabled.</Text>}
       {showStatus && (
         <View style={styles.statusStrip}>
           {/* The quality gate rejected the last save — the note was NOT

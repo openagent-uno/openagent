@@ -19,7 +19,6 @@ export default function ComputerMedia({sessionId,target,width,paused,send,onFram
     let renewal: ReturnType<typeof setTimeout>;
     const url=new URL(apiUrl(`${computerEndpoint(sessionId)}-stream`),window.location.href);url.protocol=url.protocol==='https:'?'wss:':'ws:';
     const ws=new WebSocket(url.href);
-    let decoder:VideoCanvasDecoder;
     const fail=(message:string)=>{
       if(!alive)return;
       alive=false;clearTimeout(renewal);ws.close();decoder?.close();
@@ -27,7 +26,7 @@ export default function ComputerMedia({sessionId,target,width,paused,send,onFram
       if(next){recovery.current=next;setGeneration(next.generation);}
       else onError(message);
     };
-    decoder=new VideoCanvasDecoder(()=>canvas.current,packet=>{
+    const decoder=new VideoCanvasDecoder(()=>canvas.current,packet=>{
       const frame={uri:'',width:packet.width,height:packet.height,input_width:packet.input_width,input_height:packet.input_height};
       setGeometry(frame);onFrame(frame);
       // The public stream has a bounded lifetime. Renew the viewing transport

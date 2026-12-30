@@ -19,7 +19,7 @@ import { ActivityIndicator, Modal, Platform, Pressable, ScrollView, StyleSheet, 
 import Feather from '@expo/vector-icons/Feather';
 import {
   clearSessionGoal,
-  getSessionGoal,
+  getSessionGoalOptions,
   isUnsupportedByAgent,
   setSessionGoal,
   updateSessionGoal,
@@ -30,7 +30,7 @@ import { useEvents } from '../stores/events';
 import { colors, font, glassSurface, radius, spacing } from '../theme';
 import Button from './Button';
 
-type State = { key: string; goal: Goal | null; loading: boolean; unsupported: boolean; error: string | null };
+type State = { available?: string[]; key: string; goal: Goal | null; loading: boolean; unsupported: boolean; error: string | null };
 
 /** Core caps an objective at 4000 characters (``session_goal.MAX_OBJECTIVE``). */
 const MAX_OBJECTIVE = 4000;
@@ -85,8 +85,8 @@ function useSessionGoal(sessionId: string | undefined, isProcessing: boolean | u
     if (!sessionId) return;
     const controller = new AbortController();
     setState((previous) => previous.key === key ? { ...previous, loading: true } : { key, goal: null, loading: true, unsupported: false, error: null });
-    getSessionGoal(sessionId, controller.signal).then(
-      (goal) => { if (!controller.signal.aborted) setState({ key, goal, loading: false, unsupported: false, error: null }); },
+    getSessionGoalOptions(sessionId, controller.signal).then(
+      ({ goal, available_checks }) => { if (!controller.signal.aborted) setState({ key, goal, available: available_checks, loading: false, unsupported: false, error: null }); },
       (error) => {
         if (controller.signal.aborted) return;
         setState({ key, goal: null, loading: false, unsupported: isUnsupportedByAgent(error), error: isUnsupportedByAgent(error) ? null : String(error?.message ?? error) });
@@ -115,10 +115,10 @@ function useSessionGoal(sessionId: string | undefined, isProcessing: boolean | u
   const setError = useCallback((error: string | null) => setState((previous) => ({ ...previous, error })), []);
   // Editing keeps an active or paused goal running with its budget; saving
   // over an achieved goal (or with none) starts a new one.
-  const save = useCallback(async (objective: string) => {
+  const save = useCallback(async (objective: string, checks: string[]) => {
     if (!sessionId) return;
     if (goal && goal.status !== 'achieved') await updateSessionGoal(sessionId, { objective });
-    else await setSessionGoal(sessionId, objective);
+    else await setSessionGoal(sessionId, objective, undefined, checks);
     announceGoalChange(sessionId);
   }, [sessionId, goal]);
   const clear = useCallback(async () => {
@@ -171,7 +171,7 @@ function useNow(active: boolean): number {
  *  how long it has been running, a pause/resume control and a button that
  *  opens the goal dialog (read, edit, remove). Renders nothing without a goal. */
 export function SessionGoalBar({ sessionId, isProcessing }: { sessionId?: string; isProcessing?: boolean }) {
-  const { goal, save, clear, setStatus } = useSessionGoal(sessionId, isProcessing);
+  const { state, goal, save, clear, setStatus } = useSessionGoal(sessionId, isProcessing);
   const [dialogOpen, setDialogOpen] = useState(false);
   const [busy, setBusy] = useState(false);
   const now = useNow(goal?.status === 'active');
@@ -224,6 +224,7 @@ export function SessionGoalBar({ sessionId, isProcessing }: { sessionId?: string
         goal={goal}
         startEditing={false}
         onClose={() => setDialogOpen(false)}
+        available={state.available}
         onSave={save}
         onClear={clear}
       />
@@ -264,6 +265,7 @@ export default function SessionGoal({ sessionId, isProcessing }: { sessionId?: s
       goal={goal}
       startEditing={!goal}
       onClose={() => setDialogOpen(false)}
+      available={state.available}
       onSave={save}
       onClear={clear}
     />
@@ -317,14 +319,16 @@ export default function SessionGoal({ sessionId, isProcessing }: { sessionId?: s
 }
 
 /** The whole goal: read it, edit its objective, or set a new one. */
-function GoalDialog({ visible, goal, startEditing, onClose, onSave, onClear }: {
+function GoalDialog({ available, visible, goal, startEditing, onClose, onSave, onClear }: {
   visible: boolean;
   goal: Goal | null;
   startEditing: boolean;
   onClose: () => void;
-  onSave: (objective: string) => Promise<void>;
+  available?: string[];
+  onSave: (objective: string, checks: string[]) => Promise<void>;
   onClear: () => Promise<void>;
 }) {
+  const [checks, setChecks] = useState<string[]>([]);
   const [editing, setEditing] = useState(startEditing);
   const [draft, setDraft] = useState('');
   const [saving, setSaving] = useState(false);
@@ -332,6 +336,7 @@ function GoalDialog({ visible, goal, startEditing, onClose, onSave, onClear }: {
 
   useEffect(() => {
     if (!visible) return;
+    setChecks([]);
     setEditing(startEditing);
     setDraft(goal?.objective ?? '');
     setError(null);
@@ -356,7 +361,7 @@ function GoalDialog({ visible, goal, startEditing, onClose, onSave, onClear }: {
     setSaving(true);
     setError(null);
     try {
-      await onSave(objective);
+      await onSave(objective, checks);
       onClose();
     } catch (reason: any) {
       setError(String(reason?.message ?? reason));
@@ -414,6 +419,19 @@ function GoalDialog({ visible, goal, startEditing, onClose, onSave, onClear }: {
                 style={styles.dialogInput}
                 accessibilityLabel="Goal objective"
               />
+              {(!goal || replacing) && !!available?.length && (
+                <ScrollView style={{ maxHeight: 120 }}>
+                  <Text style={styles.dialogDetail}>Required checks</Text>
+                  {available.map((name) => (
+                    <Pressable key={name} accessibilityRole="checkbox" disabled={saving}
+                      accessibilityState={{ checked: checks.includes(name) }}
+                      onPress={() => setChecks((items) => items.includes(name)
+                        ? items.filter((item) => item !== name) : [...items, name].slice(0, 8))}>
+                      <Text style={styles.dialogDetail}>{checks.includes(name) ? '✓ ' : '○ '}{name}</Text>
+                    </Pressable>
+                  ))}
+                </ScrollView>
+              )}
               <Text style={styles.counter}>
                 {draft.length} / {MAX_OBJECTIVE}
                 {replacing ? ' · Saving starts a new goal.' : goal ? ' · The goal keeps its status and budget.' : ''}
@@ -422,6 +440,7 @@ function GoalDialog({ visible, goal, startEditing, onClose, onSave, onClear }: {
           ) : goal ? (
             <ScrollView style={styles.dialogBody} contentContainerStyle={{ paddingRight: 6 }}>
               <Text selectable style={styles.dialogObjective}>{goal.objective}</Text>
+              {!!goal.checks?.length && <Text style={styles.dialogDetail}>{goal.completed_by === 'verified' ? 'Verified' : 'Required'} · {goal.checks.join(', ')}</Text>}
               {goal.note ? <Text selectable style={styles.dialogDetail}>Note: {goal.note}</Text> : null}
               {goal.status === 'paused' && goal.paused_reason ? <Text selectable style={styles.dialogDetail}>Paused: {goal.paused_reason}</Text> : null}
               {goal.status === 'achieved' && goal.outcome ? <Text selectable style={styles.dialogDetail}>Outcome: {goal.outcome}</Text> : null}

@@ -52,6 +52,7 @@ export default function TaskEditScreen() {
 
   const [form, setForm] = useState<TaskForm>(EMPTY_FORM);
   // The zone the task fires in: the schedule preview is computed there.
+  const [changeOnly, setChangeOnly] = useState(false);
   const [taskTimezone, setTaskTimezone] = useState<string | null>(null);
   const [loading, setLoading] = useState(!isNew);
   const [loadError, setLoadError] = useState<string | null>(null);
@@ -86,6 +87,7 @@ export default function TaskEditScreen() {
             model: t.model ?? null,
           });
           setAuthorizationRequired(Boolean(t.authorization_required));
+          setChangeOnly(Boolean(t.change_only));
           setTaskTimezone(t.timezone ?? null);
         }
       } catch (e: any) {
@@ -196,6 +198,7 @@ export default function TaskEditScreen() {
               onAuthorized={() => setAuthorizationRequired(false)}
             />
           ) : null}
+          {changeOnly && <Text style={styles.hint}>A registered monitor skips scheduled runs when the watched data is unchanged.</Text>}
           <Text style={styles.label}>Name</Text>
           <TextInput
             ref={nameRef}

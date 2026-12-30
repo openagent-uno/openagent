@@ -692,6 +692,7 @@ export interface WorkflowRunDetail {
 }
 
 export interface ScheduledRunDetail {
+  deliveries?: Record<string, string>;
   id: OpaqueId;
   task_id: OpaqueId;
   title: string;

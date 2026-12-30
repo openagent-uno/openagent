@@ -1700,6 +1700,7 @@ export interface HealthResponse {
 // ── Scheduled Tasks ──
 
 export interface ScheduledTask {
+  change_only?: boolean;
   id: string;
   name: string;
   cron_expression: string;
@@ -1760,6 +1761,7 @@ export type UpdateScheduledTaskInput = Partial<
 export type TaskRunStatus = 'running' | 'success' | 'failed';
 
 export interface TaskRun {
+  deliveries?: Record<string, string>;
   id: string;
   task_id: string;
   trigger: string; // 'schedule' for a cron fire, 'manual' for a hand-run, …

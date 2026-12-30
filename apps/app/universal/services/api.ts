@@ -1983,6 +1983,9 @@ export async function unpinSessionModel(sessionId: string): Promise<void> {
 export type SessionGoalStatus = 'active' | 'paused' | 'achieved';
 
 export interface SessionGoal {
+  checks?: string[];
+  completed_by?: string;
+  wait_kind?: string;
   session_id: string;
   objective: string;
   status: SessionGoalStatus;
@@ -1998,17 +2001,23 @@ export interface SessionGoal {
 }
 
 export async function getSessionGoal(sessionId: string, signal?: AbortSignal): Promise<SessionGoal | null> {
-  const body = await get<{ goal: SessionGoal | null }>(`/api/sessions/${encodeURIComponent(sessionId)}/goal`, signal);
+  const body = await getSessionGoalOptions(sessionId, signal);
   return body.goal;
+}
+
+export async function getSessionGoalOptions(sessionId: string, signal?: AbortSignal) {
+  return get<{ goal: SessionGoal | null; available_checks?: string[] }>(`/api/sessions/${encodeURIComponent(sessionId)}/goal`, signal);
 }
 
 export async function setSessionGoal(
   sessionId: string,
   objective: string,
   maxContinuations?: number,
+  checks: string[] = [],
 ): Promise<SessionGoal | null> {
   const body = await put<{ goal: SessionGoal | null }>(`/api/sessions/${encodeURIComponent(sessionId)}/goal`, {
     objective,
+    ...(checks.length ? { checks } : {}),
     ...(maxContinuations != null ? { max_continuations: maxContinuations } : {}),
   });
   return body.goal;
@@ -2392,3 +2401,29 @@ export interface ProjectPreviewFrame { mime: 'text/html' | 'image/png'; data: st
 export function projectSurface<T>(id: string, op: string, body: object, signal?: AbortSignal) {
   return post<T>(taskPath(id) + '/surface', { op, ...body }, signal);
 }
+
+export type ProcedureHealth = {
+  verified: number; method_error: number; corrected: number; stale: boolean; review: boolean;
+};
+export type PersonalLearning = {
+  paused: boolean;
+  defaults: Record<string, { current: string; previous: string | null; revision: string }>;
+  procedures: {
+    task: string; revision: string; state: 'draft' | 'paused' | 'active' | 'pinned' | 'suspended';
+    origin: string; suggest_schedule: boolean; steps: string; before: string | null;
+    health: ProcedureHealth | null; previous_health: ProcedureHealth | null;
+  }[];
+};
+export type LearningChange = { clear_procedures: true } | { document: string } | { profile: unknown } | { paused: boolean } | {
+  action: 'approve' | 'reject' | 'paused' | 'active' | 'pinned' | 'forget' | 'undo' | 'undo_default' | 'dismiss_schedule';
+  task: string; revision: string;
+};
+export const personalLearning = (signal: AbortSignal) => get<PersonalLearning>('/api/me/learning', signal);
+export const changeLearning = (change: LearningChange) => patch<PersonalLearning>('/api/me/learning', change);
+
+export const exportMethod = (task: string, revision: string) =>
+  patch<{ version: number; task: string; steps: string[] }>('/api/me/learning', { action: 'export_profile', task, revision });
+export const checkDelivery = (task: string, run: string, destination: string) =>
+  post<{ deliveries: Record<string, string> }>(
+    `/api/scheduled-tasks/${encodeURIComponent(task)}/runs/${encodeURIComponent(run)}/delivery`, { destination },
+  );

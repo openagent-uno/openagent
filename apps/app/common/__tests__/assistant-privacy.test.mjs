@@ -84,3 +84,28 @@ test('rendered text parts can carry a disclosure absent from the message fallbac
   assert.equal(message.parts.map(p => p.text).join(''), 'Password: ••••••');
   assert.equal(raw.parts.at(-1).text, sample);
 });
+
+test('private headers stop assistant replay across rows, ordered parts and tools', () => {
+  for (const header of ['<OpenAgent-turn-context>', '<session-id>', 'Private procedure for this task only.', 'Personal defaults for this user only.']) {
+    const source = 'Visible ' + header + 'fixture-only-value';
+    for (let i = 0; i <= source.length; i++) {
+      const first = source.slice(0, i);
+      const last = source.slice(i);
+      const rows = [
+        { ...assistant('a', first), parts: [part(first)] },
+        { id: 'tool', role: 'tool', text: 'progress' },
+        { ...assistant('b', last), parts: [part(last)] },
+        { id: 'user', role: 'user', text: 'unchanged' },
+        assistant('c', 'next answer'),
+      ];
+      const safe = protectAssistantRows(rows);
+      assert.ok(!JSON.stringify(safe).includes('fixture-only-value'));
+      assert.ok(!(safe[0].text + safe[2].text).includes(header));
+      assert.equal(safe[1], rows[1]);
+      assert.equal(safe[3], rows[3]);
+      assert.equal(safe[4], rows[4]);
+    }
+  }
+  assert.ok(!protectAssistantText('password: sample <openagent-turn-').includes('sample'));
+  assert.equal(protectAssistantText('Hello <strong>there</strong>'), 'Hello <strong>there</strong>');
+});

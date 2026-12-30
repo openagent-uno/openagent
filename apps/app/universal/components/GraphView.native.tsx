@@ -56,7 +56,7 @@ type Drag =
 
 /** Full circle as a path segment, so many nodes share one <Path>. */
 function circlePath(cx: number, cy: number, r: number): string {
-  const x = cx.toFixed(1), y = cy.toFixed(1), rr = r.toFixed(2), d = (r * 2).toFixed(2);
+  const y = cy.toFixed(1), rr = r.toFixed(2), d = (r * 2).toFixed(2);
   return `M${(cx - r).toFixed(1)} ${y}a${rr} ${rr} 0 1 0 ${d} 0a${rr} ${rr} 0 1 0 -${d} 0`;
 }
 

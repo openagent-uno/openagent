@@ -59,6 +59,7 @@ export default function MemoryGraphScreen() {
     });
   };
 
+  const openLearning = useCallback(() => router.push('/(tabs)/memory/learning'), [router]);
   const openHistory = useCallback(() => router.push('/(tabs)/memory/history'), [router]);
   const openHealth = useCallback(() => router.push('/(tabs)/memory/health'), [router]);
   const openSearch = useCallback(() => setSearchVisible(true), []);
@@ -74,6 +75,7 @@ export default function MemoryGraphScreen() {
       title: 'Memory',
       headerRight: () => (
         <HeaderRight>
+          <HeaderIconButton icon="book-open" accessibilityLabel="Personal learning" onPress={openLearning} />
           <HeaderIconButton icon="activity" accessibilityLabel="Vault health" onPress={openHealth} />
           <HeaderIconButton icon="clock" accessibilityLabel="History" onPress={openHistory} />
           <HeaderIconButton
@@ -85,7 +87,7 @@ export default function MemoryGraphScreen() {
         </HeaderRight>
       ),
     });
-  }, [navigation, openHistory, openHealth, openSearch, searchVisible]);
+  }, [navigation, openLearning, openHistory, openHealth, openSearch, searchVisible]);
 
   return (
     <View style={styles.mainArea}>

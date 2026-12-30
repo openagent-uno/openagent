@@ -28,7 +28,7 @@ import {
 } from 'react-native';
 import { colors, font, radius } from '../theme';
 import {
-  getWorkflowRun, getScheduledRunDetail, getEventDelivery,
+  checkDelivery, getWorkflowRun, getScheduledRunDetail, getEventDelivery,
   fetchSessionRuns, runMsgToChat, getSessionContext,
   listSessionMessages, getToolInvocationDetail,
 } from '../services/api';
@@ -436,6 +436,7 @@ export function RunDetailView({
           const found: TaskRun = {
             id: detail.id,
             task_id: detail.task_id,
+            deliveries: detail.deliveries,
             trigger: detail.trigger || 'schedule',
             status: detail.status === 'success'
               ? 'success' : detail.status === 'running' ? 'running' : 'failed',
@@ -804,6 +805,36 @@ function RunLink({
   );
 }
 
+function Deliveries({ run }: { run: TaskRun }) {
+  const [data, setData] = useState(run.deliveries);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState(false);
+  if (!data) return null;
+  async function check(destination: string) {
+    setBusy(true);
+    setError(false);
+    try {
+      setData((await checkDelivery(run.task_id, run.id, destination)).deliveries);
+    } catch {
+      setError(true);
+    } finally {
+      setBusy(false);
+    }
+  }
+  return <View style={{ paddingVertical: 8, gap: 8 }}>
+    {Object.entries(data).map(([destination, status]) => (
+      <View key={destination} style={{ gap: 4 }}>
+        <Text style={{ color: colors.text }}>{destination} · {status}</Text>
+        {status !== 'confirmed' && <TouchableOpacity disabled={busy} accessibilityRole="button"
+          onPress={() => { void check(destination); }}>
+          <Text style={{ color: colors.primary }}>{status === 'failed' ? 'Retry this delivery only' : 'Check delivery status'}</Text>
+        </TouchableOpacity>}
+      </View>
+    ))}
+    {error && <ErrorBlock text="Delivery could not be verified. Reload before attempting another delivery." />}
+  </View>;
+}
+
 function TaskBody({ run, messageId, toolInvocationId }: {
   run: TaskRun;
   messageId?: string;
@@ -816,6 +847,7 @@ function TaskBody({ run, messageId, toolInvocationId }: {
     // inline here, so it stays fixed while the transcript scrolls.
     return (
       <>
+        <Deliveries key={run.id} run={run} />
         <SessionTranscript
           sessionId={run.session_id}
           live={run.status === 'running'}
@@ -828,6 +860,7 @@ function TaskBody({ run, messageId, toolInvocationId }: {
   }
   return (
     <>
+      <Deliveries key={run.id} run={run} />
       {run.output ? (
         <AssistantBlock label="Output" text={protectAssistantText(run.output)} />
       ) : !run.error ? (

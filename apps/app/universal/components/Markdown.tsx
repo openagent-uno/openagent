@@ -56,7 +56,7 @@ export default memo(MarkdownBase);
 
 type ListItem = { text: string; checked?: boolean; depth: number; number?: number };
 type Alignment = 'left' | 'center' | 'right';
-const listMarker = /^([ 	]*)([-+*•]|[0-9]{1,9}[.)])[ 	]+(.*)$/;
+const listMarker = /^([ \t]*)([-+*•]|[0-9]{1,9}[.)])[ \t]+(.*)$/;
 type Block =
   | { type: 'paragraph'; text: string }
   | { type: 'code'; lang: string; text: string }
@@ -538,7 +538,7 @@ export function CodeBlock({ lang, code }: { lang: string; code: string }) {
 }
 
 function safeMarkdownUrl(raw: string, image = false): string | undefined {
-  if (!raw || raw.length > 8192 || /[\x00-\x20\x7f]/.test(raw)) return undefined;
+  if (!raw || raw.length > 8192 || Array.from(raw).some(c => c.charCodeAt(0) <= 32 || c.charCodeAt(0) === 127)) return undefined;
   try {
     const url = new URL(raw);
     if (url.username || url.password) return undefined;

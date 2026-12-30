@@ -820,13 +820,17 @@ test('client tool events queue until hello acknowledgement and are acknowledged'
   }
 });
 
-test('client tool events survive a stale/lost ACK and retry on heartbeat', async () => {
+test('client tool events survive a stale/lost ACK and retry on heartbeat', { timeout: 10000 }, async (t) => {
+  // The protocol is at-least-once. Drive heartbeats after the peer has
+  // received each ACK, independent of OS scheduling or event-loop load.
+  t.mock.timers.enable({ apis: ['setInterval'] });
   const server = new WebSocketServer({ host: '127.0.0.1', port: 0 });
   await new Promise((resolve) => server.once('listening', resolve));
   const address = server.address();
   assert.equal(typeof address, 'object');
 
   let eventFrames = 0;
+  let heartbeats = 0;
   const acknowledged = new Promise((resolve, reject) => {
     server.on('connection', (ws) => {
       ws.on('message', (raw) => {
@@ -838,6 +842,11 @@ test('client tool events survive a stale/lost ACK and retry on heartbeat', async
             client_instance_id: frame.client_instance_id,
             generation: frame.generation, accepted: true,
           }));
+        } else if (frame.type === 'capability_heartbeat') {
+          if (++heartbeats === 2) {
+            // Fence one more heartbeat so any trailing retry is seen.
+            ws.ping();
+          } else if (heartbeats === 3) resolve();
         } else if (frame.type === 'client_tool_event') {
           eventFrames += 1;
           if (eventFrames === 1) {
@@ -852,10 +861,14 @@ test('client tool events survive a stale/lost ACK and retry on heartbeat', async
               type: 'client_tool_event_ack', generation: frame.generation,
               shell_id: frame.event.shell_id, accepted: true, duplicate: true,
             }));
-            resolve();
+          }
+          if (eventFrames <= 2) {
+            // A pong fences the preceding ACK in the same ordered socket.
+            ws.ping();
           }
         }
       });
+      ws.on('pong', () => t.mock.timers.tick(25));
       ws.on('error', reject);
     });
   });
@@ -877,11 +890,7 @@ test('client tool events survive a stale/lost ACK and retry on heartbeat', async
     type: 'shell_completed', shell_id: 'retry-shell', status: 'exited', exit_code: 0,
   });
   try {
-    await Promise.race([
-      acknowledged,
-      new Promise((_, reject) => setTimeout(() => reject(new Error('event retry timed out')), 3000)),
-    ]);
-    await new Promise((resolve) => setTimeout(resolve, 70));
+    await acknowledged;
     assert.equal(eventFrames, 2, 'valid ACK must stop subsequent heartbeat retries');
   } finally {
     socket.stop();
