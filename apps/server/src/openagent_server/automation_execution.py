@@ -54,6 +54,10 @@ def _definition_enabled(definition) -> bool:
     return bool(value)
 
 
+class EventTurnDeferred(RuntimeError):
+    """An event turn failed for a passing reason before it changed anything."""
+
+
 class _Operation:
     def __init__(self, operation):
         self.operation = operation
@@ -130,6 +134,8 @@ class NativeAutomationExecution:
         context = await self.service.automations.resolve(
             kind, canonical, str(occurrence), session_id
         )
+        if kind == "event":
+            identifier = await self._event_attempt(identifier, context)
         parent = current_run_id()
         if parent:
             caller = current_execution_context()
@@ -210,6 +216,27 @@ class NativeAutomationExecution:
                             definition_id=canonical["id"],
                             error_type=type(error).__name__,
                         )
+
+    async def _event_attempt(self, identifier, context):
+        """Run ID of the attempt this dispatch of an event delivery belongs to.
+
+        A delivery keeps one run, so a replay returns its stored outcome and
+        repeats nothing. Only a deferred run, which declared that it changed
+        nothing, gives way to a new one. The delivery's replay budget bounds
+        how often that happens.
+        """
+        attempt, number = identifier, 1
+        while True:
+            try:
+                record = await self.service.runtime.get_run(attempt, context)
+            except LookupError:
+                return attempt
+            if record.status != "failed" or (
+                (record.output or {}).get("error_type") != EventTurnDeferred.__name__
+            ):
+                return attempt
+            attempt = str(uuid5(NAMESPACE_URL, f"{identifier}:attempt:{number}"))
+            number += 1
 
     async def run_task(self, scheduler, task, *, trigger, request_id, payload, execute):
         occurrence = (
@@ -382,7 +409,8 @@ class NativeAutomationExecution:
                 "completed",
                 "skipped",
             }:
-                raise RuntimeError("Event action did not complete successfully")
+                error = EventTurnDeferred if result.get("safe_to_rerun") else RuntimeError
+                raise error("Event action did not complete successfully")
             return result
 
         # The delivery's claim lease must stay alive for the whole dispatch,
