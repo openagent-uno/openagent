@@ -1,46 +1,46 @@
 {
   "bundle_manifest_version": 1,
-  "host_tools_version": "1.0.0b21",
+  "host_tools_version": "1.0.2",
   "manifest_version": 1,
   "platforms": {
     "darwin-arm64": {
-      "archive_sha256": "c8d48dc1aef59badaafa76c1ff703723914b337c44505e70ba13498aed61cbbe",
+      "archive_sha256": "6d4c8bd0ef20a9caebd9f8e7937fa1366a0203c8d842f3e1342155622dbf13e1",
       "asset": "openagent-host-tools-darwin-arm64.tar.gz",
-      "bundle_manifest_sha256": "ce509c422dab45b9788969b1a60c28193fe577307ee008411aea38da722d2f3f"
+      "bundle_manifest_sha256": "e1a05703bc2d8548fbb3e94dafd46b084c0b60da8bed50414b47030456b189a3"
     },
     "darwin-x64": {
-      "archive_sha256": "782d6d7d1d59eb9b7901b901f823463b55e5bccb8da05e72c67d6506c3d43764",
+      "archive_sha256": "ac97de5e25bd2c83f808855a46143d62f3603de0154941a8c8d2df91c9cecc75",
       "asset": "openagent-host-tools-darwin-x64.tar.gz",
-      "bundle_manifest_sha256": "d206b0e058c194d826f5e83c6733f6f377213f7a414feb12e87d6efe7f366e5f"
+      "bundle_manifest_sha256": "90bdc36aa0a4fff371c104df7f5b859690786dc7801aad02204db29103307f2e"
     },
     "linux-arm64": {
-      "archive_sha256": "458ee7a3ba648a23d19551757f7f74e71f6d228a23bfe79743b510c477fbf07e",
+      "archive_sha256": "deb5cfce5b7321f23570c079ec670c4616a18373a083f4a0cbbb8b1bf968e113",
       "asset": "openagent-host-tools-linux-arm64.tar.gz",
-      "bundle_manifest_sha256": "fbbd0681a1f672e6923bcff08a02001b98e94cce5d78e2497beb1283bae55d25"
+      "bundle_manifest_sha256": "b6dd53021c582938fba734c1f78eb36f72e59a0f3d859ec5c8e4cc60d7e92717"
     },
     "linux-x64": {
-      "archive_sha256": "ceb7bbb5e77f3bf7e6882d51e17e7c541f23e54e5afbc69eeeca8e0895e96198",
+      "archive_sha256": "d9910b0f49065f7ee52f12386288787cbe6c4a7f4b790a8c8c1dab0c98f0d30f",
       "asset": "openagent-host-tools-linux-x64.tar.gz",
-      "bundle_manifest_sha256": "b3c3b7de1e49b1cd545614fb34e4753cf58837433832c508d31f28cde809e8e6"
+      "bundle_manifest_sha256": "e4dc8730a327d636a8143f6e84fae56b80209050011508f93d9e5fb2422c2c4a"
     },
     "win32-arm64": {
-      "archive_sha256": "fbabd1058eab3b5a7fc39564dbee23aa714efc29a42e7264a39eef8ed3e3076e",
+      "archive_sha256": "aecf7b38e475ce94d7dbc8d4e635a6f4b39c0b271c40105d742b91e71bd5871e",
       "asset": "openagent-host-tools-win32-arm64.tar.gz",
-      "bundle_manifest_sha256": "f9dfde95d2c8699867228c027eea202998ade4aa2e9fcbfcdf7e5ce9af1c9688"
+      "bundle_manifest_sha256": "8b6f70270333ac0d9437045ceb6ffd1ca5cd029df5e6caf6da87161b654c2c9d"
     },
     "win32-x64": {
-      "archive_sha256": "ef80fd4f038ce030bdb9ffa465880a68f45c331493564c6f7a0721bae53fed10",
+      "archive_sha256": "04359616156ae6f3dee1ff835d685cf5ff256897749ccd17805e4dd8ddf1b897",
       "asset": "openagent-host-tools-win32-x64.tar.gz",
-      "bundle_manifest_sha256": "b132308a64e1f53b01a22bc9eb5d2023a73f26447e0bbcbb33f9e7970216ba24"
+      "bundle_manifest_sha256": "a9ba6d16826371d3dba3b147edb73fc1c751bc7b291142d6cbf9ce2f4476a1b1"
     }
   },
   "python_wheel": {
-    "asset": "openagent_host_tools-1.0.0b21-py3-none-any.whl",
-    "sha256": "a9d6eeee1090bc72d831ee1f1cc3c8c286ec62818ceb02d1f42453ae3898ccd8"
+    "asset": "openagent_host_tools-1.0.2-py3-none-any.whl",
+    "sha256": "239333b04ab5cadc6f731717cdb20e1178b0187a3f60d3f4be87170958b88bf5"
   },
   "schema": 1,
-  "source_commit": "9c045bdb9707d665fbee77e03cc344e9e5f6e2bc",
-  "source_ref": "v1.0.0b21",
+  "source_commit": "3acdfb28fac7b66a71c47d23f63b3cf6e9df9c64",
+  "source_ref": "host-tools-v1.0.2",
   "source_repository": "openagent-uno/openagent",
-  "version": "1.0.0b21"
+  "version": "1.0.2"
 }
