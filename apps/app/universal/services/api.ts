@@ -2444,7 +2444,9 @@ export type WorkTeam = Versioned & {
   title: string; state: string; context: string; spent: number; budget: number;
   strategy: string; owner?: string; automatic?: boolean; sources?: string[];
   tasks: { index: number; instruction: string; needs: number[]; state: string; answer: string;
-    feedback: string; role: string; attempts: { worker: string; reviewer: string; role: string }[] }[];
+    feedback: string; role: string; attempts: { worker: string; reviewer: string; role: string }[];
+    /** Passages behind each sentence of the answer, for example `crew.md:2`. */
+    support?: string[][] }[];
 };
 export type Workroom = {
   automation?: { available: boolean; enabled: boolean; revision: string; budget: number };

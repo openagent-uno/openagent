@@ -176,3 +176,16 @@ python scripts/score_private_teams.py --documents "$SMALL.new.jsonl" "$LARGE.new
 python scripts/score_private_teams.py --reading "$SMALL.reading.jsonl" "$LARGE.reading.jsonl"
 python scripts/score_private_teams.py --original-documents "$SMALL.original.jsonl" "$LARGE.original.jsonl"
 ```
+
+## Core 1.2.16 through the gateway
+
+On 31 December 2026 five open questions went through the signed HTTP gateway
+with the published Core 1.2.16 wheels and Qwen3 4B Instruct 2507. Three of them
+used a file between 8,700 and 9,500 characters. Four answers reached the board
+with their passages. The fifth ended as "Analysis incomplete" because some
+claims had no matching passage. One answer gave the usual time and the delay
+without adding them up. After an edit to a source, the board withdrew the old
+answer and its passages. These questions had already been used while developing
+Core, so this run checks the connection and not accuracy. The
+[Core trials](https://github.com/openagent-uno/openagent-core/blob/v1.2.16/docs/qualification/verified-work.md)
+cover accuracy and their limits.

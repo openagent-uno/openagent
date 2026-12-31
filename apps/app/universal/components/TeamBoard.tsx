@@ -35,6 +35,8 @@ export default function TeamBoard({ team, session, busy, paused, submit }: Props
   const differs = team.strategy === 'independent' && opinions.length === 2 &&
     opinions.every(t => /^\S{1,80}$/.test(t.answer.trim())) &&
     new Set(opinions.map(t => t.answer.trim().replace(/\.$/, '').toLowerCase())).size > 1;
+  const passages = [...new Set((result?.support ?? []).flat())]
+    .sort((a, b) => a.localeCompare(b, undefined, { numeric: true }));
   return <Card rail={working}>
     <Text style={styles.status}>{team.state.toUpperCase()}  ·  {team.spent} of {team.budget} calls reserved</Text>
     <Text style={styles.goal}>{team.title}</Text>
@@ -78,6 +80,9 @@ export default function TeamBoard({ team, session, busy, paused, submit }: Props
     {(detail || differs) && <Text selectable style={styles.hint}>{team.context}</Text>}
     {(review || team.state === 'accepted') && !!result?.answer &&
       <Text selectable style={styles.result}>{result.answer}</Text>}
+    {(review || team.state === 'accepted') && !!passages.length &&
+      <Text selectable style={styles.hint}>Checked against passages · {passages.slice(0, 12).join(' · ')}
+        {passages.length > 12 ? ` · ${passages.length - 12} more` : ''}</Text>}
     {resume && remaining < needed && <Text style={styles.hint}>Insufficient budget to complete the remaining tasks.</Text>}
     {(working || resume) && !session && <Text style={styles.hint}>Reopen the original private chat to control this team.</Text>}
     <View style={styles.buttons}>
