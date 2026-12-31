@@ -281,9 +281,16 @@ async def kanban(room, message, root, options):
 
 
 async def main(opts):
+    cases = CASES
+    if getattr(opts, "documents", False):
+        from private_document_cases import CASES as cases
+
+    elif getattr(opts, "reading", False):
+        from private_reading_cases import CASES as cases
+
     model = Local(opts.model)
     with opts.output.open("x") as out:
-        for index, (case, message, files, expected) in enumerate(CASES):
+        for index, (case, message, files, expected) in enumerate(cases):
             if opts.case and case not in opts.case:
                 continue
             for name in (
@@ -329,5 +336,16 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     for key in ["model", "hermes", "python", "output"]:
         parser.add_argument(key, type=Path)
+    selection = parser.add_mutually_exclusive_group()
+    selection.add_argument(
+        "--documents",
+        action="store_true",
+        help="Run the separate document transfer suite",
+    )
+    selection.add_argument(
+        "--reading",
+        action="store_true",
+        help="Run the separate prose reading stress test",
+    )
     parser.add_argument("--case", action="append")
     asyncio.run(main(parser.parse_args()))

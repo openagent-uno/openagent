@@ -169,6 +169,37 @@ class WorkroomCases(base.Acceptance):
             flush=True,
         )
 
+    async def test_real_documents(self):
+        path = "/api/me/workroom"
+
+        async def save(name, value, revision=""):
+            state = json.loads(await self.request("PATCH", path, json={
+                "op": "save", "name": name, "text": value, "revision": revision,
+            }))
+            return next(item["revision"] for item in state["files"] if item["name"] == name)
+
+        revision = await save("prima.md", "Attivo: B2, F6. Perso: X9.")
+        await save("seconda.md", "Attivo: X9, F6. Perso: B2.")
+        question = ("Confronta prima.md e seconda.md. Quale codice è attivo in entrambi gli elenchi? "
+                    "Restituisci solo il codice.")
+        result = await self.turn("letters", "document-session", question)
+        self.assertEqual(result["output"], "F6")
+        (team,) = json.loads(await self.request("GET", path))["teams"]
+        self.assertEqual(team["state"], "review")
+        self.assertEqual(team["spent"], len(self.model.calls))
+        self.assertLessEqual(team["spent"], team["budget"])
+        self.assertNotIn("Attivo: B2", json.dumps(team))
+
+        # Invalidate the evidence, then ask the identical question again.
+        await save("prima.md", "Attivo: B2, X9. Perso: F6.", revision)
+        (old,) = json.loads(await self.request("GET", path))["teams"]
+        self.assertEqual(old["state"], "unavailable")
+        self.assertEqual(old["tasks"], [])
+        updated = await self.turn("letters-new", "document-session", question)
+        self.assertEqual(updated["output"], "X9")
+        print(json.dumps({"documents": True, "before": result["output"], "after": updated["output"],
+                          "stale_board": old["state"], "calls": len(self.model.calls)}), flush=True)
+
     async def test_real_automatic(self):
         path = "/api/me/workroom"
         for name, value in (("current.csv", 6), ("pending.csv", 7)):
@@ -345,7 +376,7 @@ if __name__ == "__main__":
     parser.add_argument("model")
     parser.add_argument(
         "--case",
-        choices=["workroom", "observations", "team", "selection", "automatic", "all"],
+        choices=["workroom", "observations", "team", "selection", "automatic", "documents", "all"],
         default="all",
     )
     parser.add_argument(
@@ -355,6 +386,8 @@ if __name__ == "__main__":
     )
     base.options = parser.parse_args()
     base.options.product_prompts = True
+    if base.options.desktop and base.options.case == "documents":
+        parser.error("The documents case exercises the HTTP gateway directly")
     if base.options.desktop:
         result = unittest.TextTestRunner(verbosity=2).run(
             WorkroomCases(
@@ -365,7 +398,7 @@ if __name__ == "__main__":
     result = unittest.TextTestRunner(verbosity=2).run(
         unittest.TestSuite(
             WorkroomCases("test_real_" + name)
-            for name in ("workroom", "observations", "team", "selection", "automatic")
+            for name in ("workroom", "observations", "team", "selection", "automatic", "documents")
             if base.options.case in ("all", name)
         )
     )

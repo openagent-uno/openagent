@@ -206,6 +206,25 @@ model session. A recognized request with two to four named sources can use a
 team. Short English and Italian requests work best. Other requests can still
 go to the regular assistant.
 
+With Core 1.2.13 you can also compare short documents. For example, save
+`prima.md` containing `Attivo: B2, F6. Perso: X9.` and `seconda.md` containing
+`Attivo: X9, F6. Perso: B2.` Then send this message in private chat.
+
+> Confronta prima.md e seconda.md. Quale codice è attivo in entrambi gli elenchi? Restituisci solo il codice.
+
+The shared active code is `F6`. Replace the first file with
+`Attivo: B2, X9. Perso: F6.` and ask again. The earlier analysis becomes
+unavailable and the new answer should be `X9`.
+
+Keep each document within 4,000 characters and 80 passages. For short
+answers the team checks the original wording and asks a second reader to
+solve the question independently. It can check some lists, dated decisions,
+explicitly missing fields and options with price or capacity limits directly.
+For a summary, ask for filenames and reasons so you can check each claim.
+Two readers can make the same mistake. See the
+[document trials](https://github.com/openagent-uno/openagent/blob/main/docs/qualification/document-reasoning.md)
+for examples and limits.
+
 Only use information you want the configured model to see. The coordinator
 can read your private copies and any read-only sources explicitly connected
 by your host. It cannot pick arbitrary paths or grant itself access. Changes
