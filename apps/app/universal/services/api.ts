@@ -2440,7 +2440,14 @@ export type WorkPlan = Versioned & {
   title: string; state: string; context: string; spent: number; budget: number;
   tasks: { index: number; state: string; instruction: string; needs: number[]; answer: string; feedback: string; worker: string }[];
 };
+export type WorkTeam = Versioned & {
+  title: string; state: string; context: string; spent: number; budget: number;
+  strategy: string; owner: string;
+  tasks: { index: number; instruction: string; needs: number[]; state: string; answer: string;
+    feedback: string; role: string; attempts: { worker: string; reviewer: string; role: string }[] }[];
+};
 export type Workroom = {
+  teams?: WorkTeam[];
   paused: boolean; generated: number;
   inbox: { id: string; title: string; kind: string; key: string }[];
   methods: WorkMethod[]; plans: WorkPlan[]; files: WorkFile[];
@@ -2448,6 +2455,9 @@ export type Workroom = {
 };
 type Ref = { key: string; revision: string };
 export type WorkChange =
+  | { op: 'coordinate'; goal: string; context: string; budget: number; session: string }
+  | ({ op: 'team'; action: 'accept' | 'forget' } & Ref)
+  | ({ op: 'team'; action: 'pause' | 'resume'; session: string } & Ref)
   | { op: 'seen'; tokens: string[] }
   | { op: 'remind'; label: string; due: number; repeat: number }
   | ({ op: 'complete'; remove: boolean } & Ref)

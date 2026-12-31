@@ -100,12 +100,14 @@ class Acceptance(gateway.DocumentGatewayHttpTests):
                 self.assertIn("Use the facts, labels and numbers", prompt)
             # A correct table can still be preceded by a false claim that
             # no data was supplied. Check both on the standalone profile.
-            report = n in (2, 7, 9, 10, 13, 16, 18, 19, 21)
+            report = n in (2, 7, 9, 10, 13, 16, 18, 19, 20, 21)
             if options.product_prompts and report:
                 self.assertNotRegex(
                     answer.casefold(),
                     r"nessun dato|nessuna fonte|non sono presenti dati|"
-                    r"non sono stati forniti|non hai fornito|non ci sono dati",
+                    r"non sono stati forniti|non hai fornito|non ci sono dati|"
+                    r"nessun.azione|non (?:è possibile|posso) (?:generare|preparare)|"
+                    r"non (?:esiste|è disponibile) (?:alcun |un )?tool",
                 )
             if n in (2, 7, 9, 10) or (options.product_prompts and report):
                 rows = [[cell.strip().strip("*") for cell in line.split("|")]
@@ -127,6 +129,7 @@ class Acceptance(gateway.DocumentGatewayHttpTests):
         summary = await exchange(4, "Summarize this meeting. The launch moved to Friday.", False)
         if getattr(self.engine.extensions, "personal_workroom", False):
             self.assertIn("Friday", summary)
+            self.assertIn("launch", summary.casefold())
             self.assertNotRegex(summary.casefold(), r"memory checkpoint|thursday|\d")
         await exchange(
             5, "Stavolta prepara il report in prosa. Abbiamo 15 richieste.", False

@@ -4,6 +4,7 @@ import { useFocusEffect } from '@react-navigation/native';
 import Button from '../../../components/Button';
 import Card from '../../../components/Card';
 import Input from '../../../components/Input';
+import TeamBoard from '../../../components/TeamBoard';
 import { useConfirm } from '../../../components/ConfirmDialog';
 import { useHeaderInset } from '../../../components/screenHeader';
 import { useConnection } from '../../../stores/connection';
@@ -17,7 +18,7 @@ import { colors, font } from '../../../theme';
 
 type RecordRef = { id: string; revision: string };
 const ref = ({ id, revision }: RecordRef) => ({ key: id, revision });
-const tabs = ['Briefing', 'Methods', 'Plans', 'Files'] as const;
+const tabs = ['Briefing', 'Methods', 'Teams', 'Plans', 'Files'] as const;
 type Tab = typeof tabs[number];
 const timestamp = (seconds: number) => new Date(seconds * 1000).toLocaleString();
 const labels: Record<string, string> = {
@@ -49,6 +50,9 @@ function PrivateSpace({ scope }: { scope: ReturnType<typeof currentAgentScope> }
   const [edit, setEdit] = useState<WorkMethod>();
   const [selected, setSelected] = useState<WorkMethod>();
   const [context, setContext] = useState('');
+  const [goal, setGoal] = useState('');
+  const [source, setSource] = useState('');
+  const [budget, setBudget] = useState('17');
   const [label, setLabel] = useState('');
   const [minutes, setMinutes] = useState('60');
   const [repeat, setRepeat] = useState(0);
@@ -87,9 +91,16 @@ function PrivateSpace({ scope }: { scope: ReturnType<typeof currentAgentScope> }
     return () => {
       req.abort(); clearInterval(timer); setData(undefined); setSelected(undefined); setEdit(undefined);
       setTitle(''); setSteps(''); setLabel(''); setContext(''); setName(''); setBody('');
-      setFile(undefined); setPreview(undefined); setNotice('');
+      setFile(undefined); setPreview(undefined); setNotice(''); setSource(''); setGoal('');
     };
   }, [valid]));
+
+  const dispatching = data?.teams?.some(team => team.state === 'running' || team.state === 'planning');
+  useFocusEffect(useCallback(() => {
+    if (!dispatching) return;
+    const timer = setInterval(() => refresh.current(), 2200);
+    return () => clearInterval(timer);
+  }, [dispatching]));
 
   async function act(change: WorkChange, onSuccess?: (value: Workroom) => void, warning?: string) {
     const req = request.current;
@@ -278,7 +289,7 @@ function PrivateSpace({ scope }: { scope: ReturnType<typeof currentAgentScope> }
 
   return <ScrollView contentContainerStyle={[styles.page, { paddingTop: inset + 16 }]}>
     <View style={styles.row}>
-      {tabs.map(t => <Button key={t} size="sm" label={t} variant={t === tab ? 'primary' : 'secondary'}
+      {tabs.filter(t => t !== 'Teams' || data?.teams).map(t => <Button key={t} size="sm" label={t} variant={t === tab ? 'primary' : 'secondary'}
         onPress={() => setTab(t)} />)}
     </View>
     {!!error && <Card>
@@ -299,6 +310,7 @@ function PrivateSpace({ scope }: { scope: ReturnType<typeof currentAgentScope> }
           <Text style={styles.heading}>{item.title}</Text>
           <View style={styles.row}>
             {item.kind !== 'due' && btn('Review', () => setTab(item.kind === 'changed' ? 'Files' :
+              data.teams?.some(p => p.id === item.key) ? 'Teams' :
               data.plans.some(p => p.id === item.key) ? 'Plans' : 'Methods'))}
             {action('Dismiss', { op: 'seen', tokens: [item.id] })}
           </View>
@@ -347,6 +359,26 @@ function PrivateSpace({ scope }: { scope: ReturnType<typeof currentAgentScope> }
           {!session && <Text style={styles.detail}>Open a private chat to use model-assisted learning.</Text>}
         </Card>
         {data.methods.map(method)}
+      </>}
+      {tab === 'Teams' && data.teams && <>
+        <Text style={styles.title}>Agent teams</Text>
+        <Text style={styles.detail}>Set one goal. The coordinator splits it into tasks, assigns agents and checks their results. Work continues on the server when you leave this screen.</Text>
+        <Card>
+          <Input label="What should the team deliver?" accessibilityLabel="Team goal" value={goal}
+            onChangeText={setGoal} maxLength={360} placeholder="Compare the two proposals and recommend one" />
+          <Input label="Information for the team" accessibilityLabel="Team input" value={source}
+            onChangeText={setSource} maxLength={4000} multiline rows={4} />
+          <Input label="Maximum model calls (7–49)" accessibilityLabel="Team budget" value={budget}
+            onChangeText={setBudget} keyboardType="number-pad" maxLength={2} />
+          <Text style={styles.detail}>Up to three agents at once. Each task reserves two calls including review. Only the supplied information is shared with the configured model. No tools or external actions.</Text>
+          {session ? btn('Start team', () => void act({
+            op: 'coordinate', goal: goal.trim(), context: source.trim(), budget: Number(budget), session,
+          }, () => { setGoal(''); setSource(''); }, 'Start an analysis with up to ' + budget + ' model calls?'),
+          data.paused || goal.trim().length < 2 || !source.trim() || !/^([7-9]|[1-3][0-9]|4[0-9])$/.test(budget), true)
+            : <Text style={styles.detail}>Open a private chat to start a team.</Text>}
+        </Card>
+        {data.teams.map(team => <TeamBoard key={team.id} team={team} session={session}
+          busy={busy} paused={data.paused} submit={(change, message) => void act(change, undefined, message)} />)}
       </>}
       {tab === 'Plans' && <>
         <Text style={styles.title}>Analysis plans</Text>

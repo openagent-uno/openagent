@@ -169,13 +169,112 @@ class WorkroomCases(base.Acceptance):
             flush=True,
         )
 
-    async def test_real_desktop(self):
+    async def test_real_team(self):
+        await self.turn("before-team", "e2e-session", "Il mio briefing")
+        self.assertFalse(self.model.calls)
+        path = "/api/me/workroom"
+        if base.options.desktop:
+            await self._desktop("Automatic agent team through signed gateway")
+        else:
+            await self.request(
+                "PATCH",
+                path,
+                json={
+                    "op": "coordinate",
+                    "session": "e2e-session",
+                    "budget": 17,
+                    "goal": "Calculate the total items across both groups. Return just the number.",
+                    "context": "First group has 8 items. Second group has 5 items.",
+                },
+            )
+        row = await self._completed_team(path)
+        self.assertEqual(row["state"], "accepted" if base.options.desktop else "review")
+        self.assertLessEqual(len(self.model.calls), row["spent"])
+        self.assertLessEqual(row["spent"], 17)
+        self.assertEqual(row["tasks"][-1]["answer"], "13")
+        self.assertGreaterEqual(sum(not t["needs"] for t in row["tasks"]), 2)
+        children = await self.service.runtime.services.store.children(row["owner"])
+        self.assertGreaterEqual(len({child.session_id for child in children}), 6)
+        self.assertTrue(all(c.parent_run_id == row["owner"] for c in children))
+        print(
+            json.dumps(
+                {"children": len(children), "desktop": bool(base.options.desktop)}
+            ),
+            flush=True,
+        )
+
+    async def _completed_team(self, path):
+        async with asyncio.timeout(240):
+            while True:
+                (row,) = json.loads(await self.request("GET", path))["teams"]
+                if row["state"] not in {"planning", "running"}:
+                    break
+                await asyncio.sleep(0.5)
+        print(
+            json.dumps(
+                {
+                    "team": row["state"],
+                    "spent": row["spent"],
+                    "strategy": row["strategy"],
+                    "tasks": [
+                        {
+                            k: t[k]
+                            for k in (
+                                "instruction",
+                                "needs",
+                                "state",
+                                "answer",
+                                "feedback",
+                            )
+                        }
+                        for t in row["tasks"]
+                    ],
+                    "model_outputs": [answer[:240] for _, answer in self.model.calls],
+                }
+            ),
+            flush=True,
+        )
+        return row
+
+    async def test_real_selection(self):
+        # Run the same decision twice, with a different order and a fresh session.
+        places = [
+            "Iris has 15 seats and a lift.",
+            "Maple has 25 seats but no lift.",
+            "Cedar has 22 seats and a lift.",
+        ]
+        for index, order in enumerate((places, places[::-1])):
+            self.model.calls.clear()
+            run = await self.turn(
+                f"choose-{index}",
+                f"selection-{index}",
+                "Avvia un team (17): Choose the only venue that fits all guests and has a lift. "
+                "Return just its name.\nWe need 20 seats and a lift. "
+                + " ".join(order),
+            )
+            self.assertIn("Team avviato", run["output"])
+            row = await self._completed_team("/api/me/workroom")
+            self.assertLessEqual(len(self.model.calls), row["spent"])
+            self.assertLessEqual(row["spent"], 17)
+            self.assertEqual(row["state"], "review")
+            self.assertEqual(row["tasks"][-1]["answer"].casefold().rstrip("."), "cedar")
+            self.assertGreaterEqual(sum(not t["needs"] for t in row["tasks"]), 2)
+            await self.request(
+                "PATCH",
+                "/api/me/workroom",
+                json={
+                    "op": "team",
+                    "key": row["id"],
+                    "revision": row["revision"],
+                    "action": "forget",
+                },
+            )
+
+    async def _desktop(self, scenario):
         # The test device is provided by the desktop fixture. Only the workroom
         # route crosses into this temporary authenticated gateway.
         cli = base.options.desktop.resolve() / "node_modules/.bin/playwright"
         self.assertTrue(cli.is_file(), "Build the disposable desktop test app first")
-        await self.turn("before-ui", "e2e-session", "Il mio briefing")
-        self.assertFalse(self.model.calls)
         origin = str(self.client.make_url("/").origin())
         proc = await asyncio.create_subprocess_exec(
             str(cli),
@@ -183,7 +282,7 @@ class WorkroomCases(base.Acceptance):
             "e2e/desktop-management-screens.spec.mjs",
             "--workers=1",
             "-g",
-            "Private analysis through MLX",
+            scenario,
             cwd=base.options.desktop.resolve(),
             env={**os.environ, "OPENAGENT_WORKROOM_MLX_ORIGIN": origin},
         )
@@ -193,6 +292,11 @@ class WorkroomCases(base.Acceptance):
             if proc.returncode is None:
                 proc.terminate()
                 await proc.wait()
+
+    async def test_real_desktop(self):
+        await self.turn("before-ui", "e2e-session", "Il mio briefing")
+        self.assertFalse(self.model.calls)
+        await self._desktop("Private analysis through MLX")
         state = json.loads(await self.request("GET", "/api/me/workroom"))
         (plan,) = state["plans"]
         self.assertEqual(plan["state"], "accepted")
@@ -211,7 +315,9 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("model")
     parser.add_argument(
-        "--case", choices=["workroom", "observations", "all"], default="all"
+        "--case",
+        choices=["workroom", "observations", "team", "selection", "all"],
+        default="all",
     )
     parser.add_argument(
         "--desktop",
@@ -222,13 +328,15 @@ if __name__ == "__main__":
     base.options.product_prompts = True
     if base.options.desktop:
         result = unittest.TextTestRunner(verbosity=2).run(
-            WorkroomCases("test_real_desktop")
+            WorkroomCases(
+                "test_real_team" if base.options.case == "team" else "test_real_desktop"
+            )
         )
         sys.exit(not result.wasSuccessful())
     result = unittest.TextTestRunner(verbosity=2).run(
         unittest.TestSuite(
             WorkroomCases("test_real_" + name)
-            for name in ("workroom", "observations")
+            for name in ("workroom", "observations", "team", "selection")
             if base.options.case in ("all", name)
         )
     )

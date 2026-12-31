@@ -81,6 +81,7 @@ class DocumentGatewayHttpTests(unittest.IsolatedAsyncioTestCase):
 
             async def run_stream(self, message, **kwargs):
                 context = current_execution_context()
+                test.chat_context = context
                 if message == "read the note":
                     catalog = service.runtime.capabilities
                     test.tool_ref = await catalog.resolve_tool_ref("fixture-app", "show", context)
@@ -228,6 +229,75 @@ class DocumentGatewayHttpTests(unittest.IsolatedAsyncioTestCase):
         await change("complete", remove=True, **ref(reminder))
         await self.request("PATCH", "/api/me/learning", json={"paused": True})
         await self.request("PATCH", path, 403, json={"op": "propose", "title": "Review", "steps": ["Read", "Write"], "revision": ""})
+
+    async def test_private_team_dispatch(self):
+        path = "/api/me/workroom"
+        if not hasattr(self.engine.extensions, "personal_workroom"):
+            await self.request("GET", path, 404)
+            return
+        from openagent_core.models.base import ModelResponse
+
+        class Model:
+            calls = 0
+
+            async def generate(self, messages, system, tools, session_id):
+                assert tools == []
+                self.calls += 1
+                if system.startswith("Decompose"):
+                    return ModelResponse(
+                        '[{"task":"Review the options","needs":[]},{"task":"Review constraints","needs":[]}]'
+                    )
+                return ModelResponse(
+                    "PASS" if system.startswith("Independently") else "Option B"
+                )
+
+        model = self.engine.model = Model()
+        await self.turn("before-team", "team-session", "Hi")
+        if "teams" not in json.loads(await self.request("GET", path)):
+            return
+        body = {
+            "op": "coordinate",
+            "goal": "Recommend an option",
+            "context": "Option B fits the criteria.",
+            "budget": 13,
+        }
+        await self.request("PATCH", path, 400, json=body)
+        body["session"] = "team-session"
+        await self.request("PATCH", path, 400, json={**body, "owner": "someone"})
+        await self.request("PATCH", path, 400, json={**body, "budget": True})
+        self.assertEqual(model.calls, 0)
+        (team,) = json.loads(await self.request("PATCH", path, json=body))["teams"]
+        # Wait on the admitted coordinator with the private chat's identity.
+        # Avoid competing with the children by repeatedly reading the entire board.
+        record = await asyncio.wait_for(
+            self.service.runtime.wait(team["owner"], self.chat_context), 30
+        )
+        self.assertEqual(record.status, "success")
+        (team,) = json.loads(await self.request("GET", path))["teams"]
+        self.assertEqual(team["state"], "review", team)
+        self.assertEqual(model.calls, 7)
+        self.assertEqual(team["spent"], 7)
+        self.assertEqual(team["tasks"][-1]["answer"], "Option B")
+        response = await self.request(
+            "GET", "/api/runtime/runs/" + team["owner"] + "/events"
+        )
+        self.assertNotIn("Option B", response)
+        self.assertIn("run.child", response)
+        ack = {
+            "op": "team",
+            "key": team["id"],
+            "revision": team["revision"],
+            "action": "accept",
+        }
+        (accepted,) = json.loads(await self.request("PATCH", path, json=ack))["teams"]
+        self.assertEqual(accepted["state"], "accepted")
+        await self.request("PATCH", path, 409, json=ack)
+        await self.request(
+            "PATCH",
+            path,
+            json={**ack, "revision": accepted["revision"], "action": "forget"},
+        )
+        self.assertFalse(json.loads(await self.request("GET", path))["teams"])
 
     async def test_private_learning_roundtrip(self):
         path = "/api/me/learning"

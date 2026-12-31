@@ -73,7 +73,10 @@ class ManagementGateway extends DeterministicGateway {
           if (plan.revision === 'p1') Object.assign(plan, {revision: 'p2', spent: 4});
           else Object.assign(plan, {revision: 'p3', spent: 6, state: 'review'});
         }
-        if (change.action === 'accept') data.plans[0].state = 'accepted';
+        if (change.action === 'accept') {
+          const board = change.op === 'team' ? data.teams[0] : data.plans[0];
+          board.state = 'accepted';
+        }
         if (change.op === 'remind') data.reminders = [{...change, id: 'r', revision: 'r1'}];
         if (change.op === 'complete') data.reminders = [];
         if (change.op === 'save') data.files = [{
@@ -480,3 +483,60 @@ if (process.env.OPENAGENT_WORKROOM_MLX_ORIGIN) {
     await expect(page.getByText('Crate audit · accepted')).toBeVisible();
   });
 }
+
+if (process.env.OPENAGENT_WORKROOM_MLX_ORIGIN) {
+  test('Automatic agent team through signed gateway', async ({ management }) => {
+    test.setTimeout(240_000);
+    const { page, gateway } = management;
+    const origin = process.env.OPENAGENT_WORKROOM_MLX_ORIGIN;
+    expect(origin).toMatch(/^http:\/\/127\.0\.0\.1:\d+$/);
+    gateway.modelOrigin = origin;
+    const click = name => page.getByRole('button', { name, exact: true }).click({ timeout: 15_000 });
+    await page.goto(new URL('/chat?session=e2e-session', gateway.baseUrl).href);
+    await click('Memory');
+    await click('Private workspace');
+    await click('Teams');
+    await page.getByLabel('Team goal').fill('Calculate the total items across both groups. Return just the number.');
+    await page.getByLabel('Team input').fill('First group has 8 items. Second group has 5 items.');
+    await click('Start team');
+    await click('Continue');
+    await expect(page.getByText(/calls reserved/)).toBeVisible();
+    await click('Files');
+    await expect(page.getByLabel('File name')).toBeVisible();
+    await click('Teams');
+    await expect(page.getByText(/^(REVIEW|EXHAUSTED|BLOCKED|PAUSED)\s+·/)).toBeVisible({ timeout: 195_000 });
+    await expect(page.getByText(/^REVIEW\s+·/)).toBeVisible();
+    await expect(page.getByText('13', { exact: true })).toBeVisible();
+    await click('Show details');
+    expect(await page.getByText(/^Agent .+ · reviewer /).count()).toBeGreaterThanOrEqual(3);
+    await click('Accept team result');
+    await expect(page.getByText(/^ACCEPTED\s+·/)).toBeVisible();
+  });
+}
+
+
+test('Team review exposes different independent answers before acceptance', async ({ management }) => {
+  const { page, gateway } = management;
+  const click = name => page.getByRole('button', { name, exact: true }).click({ timeout: 15000 });
+  gateway.workspace.teams = [{
+    id: 'group', title: 'Choose a venue', context: 'Only Oak has a ramp.', revision: 'v3',
+    strategy: 'independent', state: 'review', budget: 17, spent: 7,
+    tasks: ['Ash', 'Oak', 'Oak'].map((answer, index) => ({
+      index, answer, role: index === 2 ? 'synthesizer' : 'analyst',
+      instruction: 'Find the accessible venue', needs: index === 2 ? [0, 1] : [],
+      state: 'checked', attempts: [], feedback: '',
+    })),
+  }];
+  await page.goto(new URL('/chat?session=e2e-session', gateway.baseUrl).href);
+  await click('Memory');
+  await click('Private workspace');
+  await click('Teams');
+  await expect(page.getByText(/Independent answers differ .*Ash .*Oak/)).toBeVisible();
+  await expect(page.getByText('Only Oak has a ramp.')).toBeVisible();
+  await click('Accept team result');
+  await expect(page.getByText(/The agents gave different answers/)).toBeVisible();
+  expect(gateway.changes).toHaveLength(0);
+  await click('Continue');
+  await expect(page.getByText(/^ACCEPTED\s+·/)).toBeVisible();
+  expect(gateway.changes.at(-1)).toEqual({ op: 'team', key: 'group', revision: 'v3', action: 'accept' });
+});

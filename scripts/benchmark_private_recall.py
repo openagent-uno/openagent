@@ -171,7 +171,9 @@ async def main():
     parser.add_argument("model", type=Path)
     parser.add_argument("reference", type=Path)
     parser.add_argument("output", type=Path)
-    parser.add_argument("--suite", choices=["numbers", "workflows"], default="numbers")
+    parser.add_argument(
+        "--suite", choices=["numbers", "workflows", "transfer"], default="numbers"
+    )
     args = parser.parse_args()
     digest = hashlib.sha256(
         (args.reference / "tools/memory_tool_store.py").read_bytes()
@@ -186,7 +188,7 @@ async def main():
         else "Return one uppercase word."
     )
 
-    def run(system, user):
+    def run(system, user, instruction):
         chat = [
             {
                 "role": "system",
@@ -213,22 +215,28 @@ async def main():
             "tokens_out": response.generation_tokens,
         }
 
-    run("Return the number.", "5")
+    run("Return the number.", "5", instruction)
     results = {"OpenAgent": [], "Hermes": []}
     with tempfile.TemporaryDirectory() as working, args.output.open("x") as out:
         root = Path(working)
         os.environ["HERMES_HOME"] = str(root / "empty")
         sys.path.insert(0, str(args.reference.resolve()))
+        from private_recall_transfer import transfer_cases
         from tools.memory_tool_store import MemoryStore
 
-        for i, case in enumerate(
-            cases() if args.suite == "numbers" else workflow_cases()
-        ):
+        suites = {
+            "numbers": cases,
+            "workflows": workflow_cases,
+            "transfer": transfer_cases,
+        }
+        for i, case in enumerate(suites[args.suite]()):
+            if args.suite == "transfer":
+                instruction = "Follow the saved output format."
             path = root / str(i)
             path.mkdir()
             contexts = await render_case(path, case, MemoryStore)
             for label in list(contexts)[:: (-1 if i % 2 else 1)]:
-                result = run(contexts[label], case["input"])
+                result = run(contexts[label], case["input"], instruction)
                 row = dict(
                     case=case,
                     system=label,

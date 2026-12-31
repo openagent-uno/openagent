@@ -99,7 +99,10 @@ async def handle_workroom(request):
     try:
         sid = "workroom-" + uuid4().hex
         body = await request.json() if request.method == "PATCH" else None
-        if isinstance(body, dict) and body.get("op") in ("advance", "distill"):
+        if isinstance(body, dict) and (
+            body.get("op") in ("advance", "distill", "coordinate")
+            or (body.get("op") == "team" and body.get("action") in ("pause", "resume"))
+        ):
             sid = body.pop("session", None)
             if not isinstance(sid, str) or not 1 <= len(sid) <= 256:
                 raise web.HTTPBadRequest(text="An existing private session is required")
