@@ -178,7 +178,7 @@ Your `system_prompt` in `openagent.yaml` should stay short — just identity and
 
 ## Private workspace preview
 
-With a compatible Core candidate, open **Memory → Private workspace**. The number beside Memory counts pending items. Your methods, plans, reminders and file copies are private to the current account and agent. Hosts with sealed connectors or owner report learning keep their existing feature set. An older Core leaves this screen hidden.
+With Server 1.1.17 and Core 1.2.12, open **Memory → Private workspace**. The number beside Memory counts pending items. Your methods, plans, reminders and file copies are private to the current account and agent. Hosts with sealed connectors or owner report learning keep their existing feature set. An older Core leaves this screen hidden.
 
 * **Methods** lets you teach a method, propose an edit, review an example, give feedback, pin a method, undo a change or remove a method and its plans. In a private chat try `Impara metodo chiusura cassa: Conta le scatole; Verifica la tara`. Approve the draft, then use `Usa chiusura cassa` in a new chat. A recurring demonstration can also create a proposal. Review it for private details, omissions and incorrect steps.
 * **Teams** takes one goal and your source material. Open a private chat, choose **Teams**, enter the goal and data, set a limit and choose **Start team**. You can also send the example below in a private chat. The coordinator plans, assigns up to three tasks at a time and sends each answer to a separate reviewer. It can reassign a rejected task and continue dependent work automatically. In **Show details** you can inspect the assignments and results, then accept the final answer or delete the board.
@@ -188,7 +188,40 @@ With a compatible Core candidate, open **Memory → Private workspace**. The num
 
 The host setting `personal_workroom: false` disables the workspace. Pausing personal learning suspends new drafts and method execution. Independent file history and reminder controls stay available.
 
-### Starting a team in chat
+### Automatic analysis in private chat
+
+Save two private CSV files named `current.csv` and `pending.csv`, each with
+columns `units` and `state`. Try `Somma units in current.csv e pending.csv dove state=ready.`
+The coordinator reads each source separately, checks each subtotal, combines
+the results and replies in chat. You can inspect the sources and review the
+answer under **Teams**. Acceptance is a separate choice.
+
+For a supported operation on one table, such as `Sum units in current.csv where state=ready`,
+the coordinator can calculate the result without a model call. Supported
+operations include sum, count, minimum, maximum and the absolute difference
+between two totals. Use complete CSV, TSV or flat JSON tables with one optional
+equality filter. Each source can have up to 2,000 rows, 64 columns and 32 KiB.
+For an open question about one document the coordinator can use a single
+model session. A recognized request with two to four named sources can use a
+team. Short English and Italian requests work best. Other requests can still
+go to the regular assistant.
+
+Only use information you want the configured model to see. The coordinator
+can read your private copies and any read-only sources explicitly connected
+by your host. It cannot pick arbitrary paths or grant itself access. Changes
+to a source or loss of permission can invalidate results. Check important
+conclusions against the source files, especially decisions based on written
+constraints. The [paired trials](../../qualification/automatic-teams.md)
+show examples of incorrect answers that passed model review.
+
+Select **Turn off automatic analysis** under **Teams**, or send
+`Disattiva i team automatici` in private chat. To restore it, select
+**Turn on automatic analysis** or send `Attiva i team automatici`.
+This setting affects future requests. Pause an active team separately.
+The host can disable this feature. Pausing learning also prevents automatic
+analysis. Only a private conversation with the owner as sole recipient qualifies.
+
+### Starting a team in chat manually
 
 ```text
 Avvia un team (13): Scegli la sala adatta. Restituisci solo il nome.
@@ -197,4 +230,4 @@ Servono almeno 20 posti e un ascensore. Iris ha 15 posti e un ascensore. Acero h
 
 The optional limit in parentheses defaults to 17 model calls. The supported range is 7 to 49. Each attempt reserves two calls, including review. Model planning reserves one. A simple choice with quantities in the same unit can use a fixed comparison plan and skip the planning call. The limit counts calls, so cost can vary with the amount of text. Rejected and interrupted attempts count against it. The team runs on the server when you leave this page. In the original private chat you can pause work or resume unfinished tasks if the budget allows. After a server interruption, allow up to 150 seconds for recovery to become available. Checked results are kept on resume.
 
-When the coordinator uses two independent analyses and they return different single-word answers, the board highlights both and shows the original input. Review it before confirming the synthesis. All roles use the configured model in separate sessions, with no tools or external actions. Only provide information you want that model to process. Recheck important decisions before accepting them. Teams require a compatible Core and gateway with private learning and delegation enabled. See the [local qualification report](../../qualification/private-teams.md).
+When the coordinator uses two independent analyses and they return different single-word answers, the board highlights both and shows the original input. Review it before confirming the synthesis. Each role uses the configured model in a separate session. Only the coordinator can use the authorized readers and calculator. Only provide information you want that model to process. Recheck important decisions before accepting them. Teams require a compatible Core and gateway with private learning and delegation enabled. See the [local qualification report](../../qualification/private-teams.md).

@@ -14,5 +14,10 @@ ones you need. Monitored tasks show when the scheduler checks for changes.
 If a scheduled delivery stops, an administrator can inspect one destination
 without repeating the entire job.
 
+Open **Memory → Private workspace → Teams** to inspect automatic analyses.
+The board shows which sources were read, what each role returned and how
+many model calls were reserved. You can turn off new automatic analyses
+or pause an active team separately. Accepting a result records your review.
+
 Use [Server 1.1.17](v1.1.17.md) for these features. A server may restrict
 learning, verification or delivery recovery according to its configuration.
