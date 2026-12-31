@@ -44,7 +44,7 @@ function PrivateSettings({ scope }: { scope: ReturnType<typeof currentAgentScope
     if (busy || !request) return;
     if ('clear_procedures' in input && !await confirm({
       title: 'Forget all procedures?',
-      message: 'Remove all methods, earlier versions and drafts here, including hidden ones from unavailable notes. Your notes, defaults, chats and scheduled tasks will stay.',
+      message: 'Remove all methods, their plans, earlier versions and drafts here, including hidden ones from unavailable notes. Your notes, defaults, chats and scheduled tasks will stay.',
       confirmLabel: 'Forget all',
     })) return;
     if ('action' in input && input.action === 'forget' && !await confirm({

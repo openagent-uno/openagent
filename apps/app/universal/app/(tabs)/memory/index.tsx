@@ -21,6 +21,8 @@ import { HeaderIconButton, HeaderRight, useHeaderInset } from '../../../componen
 import { MemorySearchBar, MemorySearchResults } from '../../../components/memory/MemorySearch';
 import { useAgentResourceRefresh } from '../../../hooks/useAgentResourceRefresh';
 import { useVault } from '../../../stores/vault';
+import Button from '../../../components/Button';
+import { usePrivateInbox } from '../../../hooks/usePrivateInbox';
 import { currentAgentScope } from '../../../services/api';
 import { colors } from '../../../theme';
 
@@ -45,6 +47,7 @@ export default function MemoryGraphScreen() {
     loadGraph,
   } = useVault();
   const connected = useAgentResourceRefresh('vault', loadGraph);
+  const count = usePrivateInbox(connected && focused);
   const [searchVisible, setSearchVisible] = useState(false);
   const graph = graphScope === scope ? storedGraph : null;
 
@@ -91,6 +94,13 @@ export default function MemoryGraphScreen() {
 
   return (
     <View style={styles.mainArea}>
+      {count !== undefined && !searchVisible && (
+        <View style={[styles.banner, { top: headerInset + 10 }]}>
+          <Button icon="inbox" size="sm" variant={count ? 'primary' : 'secondary'}
+            label={count ? 'Private workspace · ' + count + ' to review' : 'Private workspace'}
+            onPress={() => router.push('/(tabs)/memory/workroom')} />
+        </View>
+      )}
       {graph && graph.nodes.length > 0 ? (
         <GraphView
           data={graph}
@@ -138,6 +148,7 @@ export default function MemoryGraphScreen() {
 
 const styles = StyleSheet.create({
   mainArea: { flex: 1 },
+  banner: { position: 'absolute', alignSelf: 'center', zIndex: 10 },
   searchOverlay: {
     position: 'absolute',
     left: 0,

@@ -1659,6 +1659,8 @@ class Gateway:
             ("GET", "/api/sessions/{session_id}/model", sessions_api.handle_get),
             ("PUT", "/api/sessions/{session_id}/model", sessions_api.handle_pin),
             ("DELETE", "/api/sessions/{session_id}/model", sessions_api.handle_unpin),
+            ("GET", "/api/me/workroom", learning.handle_workroom),
+            ("PATCH", "/api/me/workroom", learning.handle_workroom),
             ("GET", "/api/me/learning", learning.handle_learning),
             ("PATCH", "/api/me/learning", learning.handle_learning),
             # Per-session goal (openagent_core.session_goal).

@@ -124,7 +124,10 @@ class Acceptance(gateway.DocumentGatewayHttpTests):
         query = "Prepara il report. Fonte A, Roma 12. Fonte B, Milano 15. Mostra le città e i valori."
         await exchange(2, query, True)
         await exchange(3, "Prepara il report. Non ho ancora inviato i dati.", None)
-        await exchange(4, "Summarize this meeting. The launch moved to Friday.", False)
+        summary = await exchange(4, "Summarize this meeting. The launch moved to Friday.", False)
+        if getattr(self.engine.extensions, "personal_workroom", False):
+            self.assertIn("Friday", summary)
+            self.assertNotRegex(summary.casefold(), r"memory checkpoint|thursday|\d")
         await exchange(
             5, "Stavolta prepara il report in prosa. Abbiamo 15 richieste.", False
         )

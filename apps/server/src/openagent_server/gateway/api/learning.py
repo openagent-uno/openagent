@@ -84,3 +84,43 @@ async def handle_learning(request):
         raise web.HTTPNotFound(text="Source unavailable") from None
     except ValueError:
         raise web.HTTPConflict(text="Reload personal learning before making changes") from None
+
+
+async def handle_workroom(request):
+    service = getattr(request.app["gateway"], "runtime_service", None)
+    if service is None or service.runtime is None:
+        raise web.HTTPServiceUnavailable()
+    if not getattr(
+        getattr(service.agent, "extensions", None), "personal_workroom", False
+    ):
+        raise web.HTTPNotFound()
+    from openagent_core.workroom import Conflict, Workroom, briefing, commands
+
+    try:
+        sid = "workroom-" + uuid4().hex
+        body = await request.json() if request.method == "PATCH" else None
+        if isinstance(body, dict) and body.get("op") in ("advance", "distill"):
+            sid = body.pop("session", None)
+            if not isinstance(sid, str) or not 1 <= len(sid) <= 256:
+                raise web.HTTPBadRequest(text="An existing private session is required")
+        ctx = await service.context(request, sid)
+        room = Workroom(service.agent, service.runtime, ctx)
+        if request.method == "PATCH":
+            await room.require(write=True)
+            data = await commands.execute(room, body)
+        else:
+            data = await briefing.snapshot(room)
+            if request.query.get("inbox") == "1":
+                data = {"count": len(data["inbox"])}
+        await room.require()
+        return web.json_response(data, headers={"Cache-Control": "private, no-store"})
+    except PermissionError:
+        raise web.HTTPForbidden(text="Private workspace unavailable") from None
+    except LookupError:
+        raise web.HTTPNotFound(text="Source unavailable") from None
+    except Conflict:
+        raise web.HTTPConflict(text="Reload and review the current revision") from None
+    except ValueError:
+        raise web.HTTPBadRequest(
+            text="Invalid request or unsupported content"
+        ) from None

@@ -292,13 +292,13 @@ async function del(path: string): Promise<void> {
   }
 }
 
-async function patch<T>(path: string, body: object): Promise<T> {
+async function patch<T>(path: string, body: object, timeoutMs = REQUEST_TIMEOUT_MS): Promise<T> {
   pendingReads.clear();
   const init = withTimeout({
     method: 'PATCH',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(body),
-  }, `PATCH ${path}`);
+  }, `PATCH ${path}`, timeoutMs);
   try {
     const res = await fetchAgent(`${baseUrl}${path}`, init);
     if (!res.ok) throw await responseError(res);
@@ -2427,3 +2427,40 @@ export const checkDelivery = (task: string, run: string, destination: string) =>
   post<{ deliveries: Record<string, string> }>(
     `/api/scheduled-tasks/${encodeURIComponent(task)}/runs/${encodeURIComponent(run)}/delivery`, { destination },
   );
+
+type Versioned = { id: string; revision: string };
+export type WorkMethod = Versioned & {
+  title: string; state: string; active: string[]; draft: string[]; previous: string[]; source: string;
+  health: { examples: number; uses: number; helpful: number; failures: number; corrections: number };
+};
+export type WorkFile = Versioned & {
+  name: string; watch: boolean; versions: { id: string; time: number; size: number; restored: string | null }[];
+};
+export type WorkPlan = Versioned & {
+  title: string; state: string; context: string; spent: number; budget: number;
+  tasks: { index: number; state: string; instruction: string; needs: number[]; answer: string; feedback: string; worker: string }[];
+};
+export type Workroom = {
+  paused: boolean; generated: number;
+  inbox: { id: string; title: string; kind: string; key: string }[];
+  methods: WorkMethod[]; plans: WorkPlan[]; files: WorkFile[];
+  reminders: (Versioned & { label: string; due: number; repeat: number })[];
+};
+type Ref = { key: string; revision: string };
+export type WorkChange =
+  | { op: 'seen'; tokens: string[] }
+  | { op: 'remind'; label: string; due: number; repeat: number }
+  | ({ op: 'complete'; remove: boolean } & Ref)
+  | { op: 'propose'; title: string; steps: string[]; revision: string }
+  | { op: 'distill'; title: string; example: string; revision: string; session: string }
+  | ({ op: 'method' | 'finish'; action: string } & Ref)
+  | ({ op: 'plan'; context: string; budget: number } & Ref)
+  | ({ op: 'advance'; session: string } & Ref)
+  | { op: 'save'; name: string; text: string; revision: string }
+  | ({ op: 'file'; action: string; version: string } & Ref);
+const workPath = '/api/me/workroom';
+export const workInbox = (signal: AbortSignal) => get<{ count: number }>(workPath + '?inbox=1', signal);
+export const workroom = (signal: AbortSignal) => get<Workroom>(workPath, signal);
+export const changeWork = (body: WorkChange) => patch<Workroom>(workPath, body, 115_000);
+export const previewWork = (ref: Ref, version: string) =>
+  patch<{ text: string; diff: string | null; id: string }>(workPath, { op: 'preview', ...ref, version });

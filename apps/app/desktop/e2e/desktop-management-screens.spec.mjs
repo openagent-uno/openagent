@@ -22,14 +22,68 @@ class ManagementGateway extends DeterministicGateway {
   notices = [];
   learning = { paused: false, defaults: {}, procedures: [] };
   decisions = [];
+  workspace = { inbox: [], methods: [], files: [], reminders: [], plans: [], generated: 100, paused: false };
+  changes = [];
   savedSchedules = [];
 
   async handleHttp(request, response) {
-    const { pathname, searchParams } = new URL(request.url, 'http://fixture');
+    const { pathname, searchParams, search } = new URL(request.url, 'http://fixture');
     const skill = { name: this.skillName, description: 'Review changes', category: 'Quality', archived: false };
     const skills = [skill, { ...skill, name: 'Retired checklist', archived: true }];
     let data;
     if (pathname === '/api/vault/graph') data = { nodes: [], edges: [] };
+    if (pathname === '/api/me/workroom') {
+      // Only the opt-in MLX scenario forwards workspace calls to a disposable
+      // loopback gateway. The test device and unrelated screens stay local.
+      if (this.modelOrigin) {
+        const payload = [];
+        for await (const chunk of request) payload.push(chunk);
+        const result = await fetch(this.modelOrigin + pathname + search, {
+          method: request.method, redirect: 'error',
+          headers: { 'Content-Type': 'application/json' },
+          body: payload.length ? Buffer.concat(payload) : undefined,
+        });
+        response.writeHead(result.status, { 'Content-Type': 'application/json' }).end(await result.text());
+        return;
+      }
+      data = searchParams.has('inbox') ? { count: this.workspace.inbox.length } : this.workspace;
+      if (request.method === 'PATCH') {
+        let payload = '';
+        for await (const chunk of request) payload += chunk;
+        const change = JSON.parse(payload);
+        this.changes.push(change);
+        if (change.op === 'propose') data.methods = [{
+          title: change.title, id: 'm', revision: 'v1', state: 'draft', draft: change.steps, active: [], previous: [],
+          source: 'manual', health: { uses: 0, helpful: 0, failures: 0, corrections: 0, examples: 0 },
+        }];
+        if (change.action === 'approve') {
+          const m = data.methods[0];
+          Object.assign(m, { state: 'active', active: m.draft, draft: [], revision: 'v2' });
+        }
+        if (change.op === 'plan') data.plans = [{
+          id: 'p', revision: 'p1', title: 'Stock check', state: 'ready', spent: 0,
+          budget: change.budget, context: change.context, tasks: [],
+        }];
+        if (change.op === 'advance') {
+          const plan = data.plans[0];
+          if (plan.revision !== change.revision || change.session !== 'e2e-session') {
+            response.writeHead(409).end();
+            return;
+          }
+          if (plan.revision === 'p1') Object.assign(plan, {revision: 'p2', spent: 4});
+          else Object.assign(plan, {revision: 'p3', spent: 6, state: 'review'});
+        }
+        if (change.action === 'accept') data.plans[0].state = 'accepted';
+        if (change.op === 'remind') data.reminders = [{...change, id: 'r', revision: 'r1'}];
+        if (change.op === 'complete') data.reminders = [];
+        if (change.op === 'save') data.files = [{
+          id: 'f', revision: 'f2', name: change.name, watch: false,
+          versions: [{id: 'second', time: 12, size: 3}, {id: 'first', time: 10, size: 2}],
+        }];
+        if (change.op === 'preview') data = {id: change.version, text: change.version === 'first' ? 'Hi' : 'Bye', diff: '-Bye +Hi'};
+        if (change.action === 'restore') data.files[0].versions.unshift({id: 'third', time: 13, size: 2, restored: 'first'});
+      }
+    }
     if (pathname === '/api/me/learning') {
       if (request.method === 'PATCH') {
         let payload = '';
@@ -338,3 +392,91 @@ test('Private learning previews a method, fences decisions and creates no live s
   expect(gateway.learning.procedures).toEqual([]);
   expect(gateway.savedSchedules).toHaveLength(1);
 });
+
+test('Private workspace previews a method, stages a plan, completes a reminder and restores a copy', async ({ management }) => {
+  const { page, gateway } = management;
+  const click = name => page.getByRole('button', { name, exact: true }).click({ timeout: 10000 });
+  await page.goto(new URL('/chat?session=e2e-session', gateway.baseUrl).href);
+  await click('Memory');
+  await click('Private workspace');
+  await page.getByLabel('Reminder', {exact: true}).fill('Review quantities');
+  await click('Daily');
+  await click('Add reminder');
+  await expect(page.getByText('Review quantities')).toBeVisible();
+  expect(gateway.changes.at(-1)).toMatchObject({op: 'remind', repeat: 86400});
+  await click('Done');
+  await click('Methods');
+  await page.getByLabel('Method name').fill('Stock check');
+  await page.getByLabel('Steps or example').fill('Count boxes | Count bags\nCheck totals');
+  await click('Save draft');
+  await click('Approve');
+  expect(gateway.changes.at(-1)).toEqual({op: 'method', action: 'approve', key: 'm', revision: 'v1'});
+  await click('Plan');
+  await page.getByLabel('Plan input').fill('3 boxes and 2 bags');
+  await click('Create plan');
+  await expect(page.getByText('Stock check · ready')).toBeVisible();
+  expect(gateway.changes.at(-1)).toMatchObject({op: 'plan', key: 'm', revision: 'v2', budget: 12});
+  await click('Run all stages');
+  await click('Run plan');
+  await expect(page.getByText('Stock check · review')).toBeVisible();
+  expect(gateway.changes.filter(x => x.op === 'advance').map(x => x.revision)).toEqual(['p1', 'p2']);
+  await click('Accept result');
+  await expect(page.getByText('Stock check · accepted')).toBeVisible();
+  await page.evaluate(() => {
+    window.syntheticLocalFile = 'Bye';
+    window.showOpenFilePicker = async () => [{
+      name: 'notes.md',
+      getFile: async () => new File([window.syntheticLocalFile], 'notes.md'),
+      createWritable: async () => {
+        let next;
+        return { write: async value => { next = value; }, close: async () => { window.syntheticLocalFile = next; }, abort: async () => {} };
+      },
+    }];
+  });
+  await click('Files');
+  await page.getByLabel('File name').fill('notes.md');
+  await page.getByLabel('File contents').fill('Bye');
+  await click('Save copy');
+  await click('Preview version 1');
+  await expect(page.getByText('-Bye +Hi')).toBeVisible();
+  await click('Restore local file');
+  expect(await page.evaluate(() => window.syntheticLocalFile)).toBe('Bye');
+  await click('Replace file');
+  await expect(page.getByText(/Local file restored/)).toBeVisible();
+  expect(await page.evaluate(() => window.syntheticLocalFile)).toBe('Hi');
+  await click('Restore version');
+  expect(gateway.changes.at(-1).op).toBe('preview');
+  await click('Continue');
+  await expect(page.getByText(/bytes · restored/)).toBeVisible();
+  expect(gateway.changes.at(-1)).toEqual({op: 'file', action: 'restore', key: 'f', revision: 'f2', version: 'first'});
+});
+
+if (process.env.OPENAGENT_WORKROOM_MLX_ORIGIN) {
+  test('Private analysis through MLX and signed workspace gateway', async ({ management }) => {
+    test.setTimeout(240_000);
+    const { page, gateway } = management;
+    const origin = process.env.OPENAGENT_WORKROOM_MLX_ORIGIN;
+    expect(origin).toMatch(/^http:\/\/127\.0\.0\.1:\d+$/);
+    gateway.modelOrigin = origin;
+    const click = name => page.getByRole('button', { name, exact: true }).click({ timeout: 15_000 });
+    await page.goto(new URL('/chat?session=e2e-session', gateway.baseUrl).href);
+    await click('Memory');
+    await click('Private workspace');
+    await click('Methods');
+    await page.getByLabel('Method name').fill('Crate audit');
+    await page.getByLabel('Steps or example').fill(
+      'Read the crate count | Read the pallet count\nAdd both counts and return just the number');
+    await click('Save draft');
+    await click('Approve');
+    await click('Plan');
+    await page.getByLabel('Plan input').fill('There are 6 crates and 4 pallets.');
+    await click('Create plan');
+    await click('Run all stages');
+    await click('Run plan');
+    await expect(page.getByText('Crate audit · review')).toBeVisible({ timeout: 195_000 });
+    await expect(page.getByText('10', { exact: true })).toBeVisible();
+    await expect(page.getByText('6 of 12 calls reserved')).toBeVisible();
+    await click('Accept result');
+    await expect(page.getByText('Crate audit · accepted')).toBeVisible();
+  });
+}

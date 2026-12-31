@@ -36,6 +36,7 @@ import {
 } from 'react-native';
 import Feather from '@expo/vector-icons/Feather';
 import { useRouter, useSegments, useGlobalSearchParams } from 'expo-router';
+import { usePrivateInbox } from '../hooks/usePrivateInbox';
 import { useChat } from '../stores/chat';
 import SharedPresence from './SharedPresence';
 import { ToolShine } from './TranscriptMotion';
@@ -302,6 +303,7 @@ function RecentFeed({
   const segments = useSegments();
   const params = useGlobalSearchParams<{ id?: string }>();
   const isConnected = useConnection((s) => s.isConnected);
+  const inbox = usePrivateInbox(isConnected && activeSeg !== 'memory');
 
   // A single run detail (``/runs/{id}``) is open: highlight its feed row
   // (and suppress the chat row's selection, since the active session isn't
@@ -570,7 +572,7 @@ function RecentFeed({
                       style={[styles.rowLabel, isActive && styles.rowLabelActive]}
                       numberOfLines={1}
                     >
-                      {item.label}
+                      {item.label}{item.match === 'memory' && inbox ? ' · ' + inbox : ''}
                     </Text>
                   </Pressable>
                 );

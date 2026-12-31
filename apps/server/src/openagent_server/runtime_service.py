@@ -647,6 +647,8 @@ class NativeRuntimeService:
                     document = self.document_vault.procedure_document
                 self.agent.extensions = replace(
                     self.agent.extensions, acknowledge_procedure_edits=True, procedure_document=document,
+                    **({"personal_workroom": self.agent.config.get("personal_workroom", True) is True}
+                       if hasattr(self.agent.extensions, "personal_workroom") else {}),
                 )
             from openagent_product_config.prompts import ProductPromptProvider
 

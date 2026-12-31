@@ -179,6 +179,56 @@ class DocumentGatewayHttpTests(unittest.IsolatedAsyncioTestCase):
                 if frame.get("type") == kind and marker in str(frame):
                     return frame
 
+    async def test_private_workroom(self):
+        path = "/api/me/workroom"
+        if not hasattr(self.engine.extensions, "personal_workroom"):
+            await self.request("GET", path, 404)
+            return
+        from openagent_core.models.base import ModelResponse
+
+        class Model:
+            async def generate(self, messages, system, tools, session_id):
+                assert not tools and session_id.startswith("private-analysis-")
+                return ModelResponse(content="PASS" if system.startswith("Independently") else "42")
+
+        self.engine.model = Model()
+        await self.turn("init-session","private-chat","Hello")
+
+        async def change(op, **body):
+            return json.loads(await self.request("PATCH", path, json=dict(op=op, **body)))
+
+        def ref(row):
+            return dict(key=row["id"], revision=row["revision"])
+
+        await self.request("PATCH", path, 400, json={"op": "save", "user": "other"})
+        self.assertEqual(json.loads(await self.request("GET", path + "?inbox=1")), {"count": 0})
+        draft, = (await change("propose", title="Review stock", steps=["Count items", "Verify totals"], revision=""))["methods"]
+        active, = (await change("method", action="approve", **ref(draft)))["methods"]
+        await self.request("PATCH", path, 409, json=dict(op="method", action="approve", **ref(draft)))
+        plan, = (await change("plan", context="42 items", budget=4, **ref(active)))["plans"]
+        for _ in range(2):
+            plan, = (await change("advance", session="private-chat", **ref(plan)))["plans"]
+        self.assertEqual(plan["state"], "review", plan)
+        done, = (await change("finish", action="accept", **ref(plan)))["plans"]
+        self.assertEqual(done["state"], "accepted")
+        active, = json.loads(await self.request("GET",path))["methods"]
+        result = await change("method", action="forget", **ref(active))
+        self.assertFalse(result["plans"])
+        file, = (await change("save", name="ideas.txt", text="First", revision=""))["files"]
+        file, = (await change("file", action="watch", version="", **ref(file)))["files"]
+        result = await change("save", name="ideas.txt", text="Next", revision=file["revision"])
+        self.assertEqual(result["inbox"][0]["kind"], "changed")
+        self.assertNotIn("First", str(result))
+        file = result["files"][0]
+        old = file["versions"][-1]["id"]
+        self.assertEqual((await change("preview", **ref(file), version=old))["text"], "First")
+        await change("file", action="restore", **ref(file), version=old)
+        await self.request("PATCH", path, 409, json=dict(op="file", action="restore", **ref(file), version=old))
+        reminder, = (await change("remind", label="Review", due=1, repeat=0))["reminders"]
+        await change("complete", remove=True, **ref(reminder))
+        await self.request("PATCH", "/api/me/learning", json={"paused": True})
+        await self.request("PATCH", path, 403, json={"op": "propose", "title": "Review", "steps": ["Read", "Write"], "revision": ""})
+
     async def test_private_learning_roundtrip(self):
         path = "/api/me/learning"
         async def change(**body):
