@@ -12,7 +12,7 @@
  * to open two connections.
  */
 import { GATEWAY_ALPN } from './coordinator-rpc.js';
-import { dialWithTimeout } from './dial-helpers.js';
+import { dialWithTimeout, DialTimeoutError } from './dial-helpers.js';
 import type {
   IrohConnection,
   IrohBiStream,
@@ -28,12 +28,30 @@ export interface GatewayStream {
   targetNodeId: string;
   /** Half-close the send half — caller still drains recv. */
   closeSend(): Promise<void>;
+  /** Called once the local socket or either transport ends. */
+  release(reason: 'complete' | 'abandoned' | 'failed'): void;
+}
+
+// Match the identity dialer's setup budget. It does not cover HTTP bodies.
+const SETUP_TIMEOUT_MS = 12_000;
+interface PoolEntry {
+  dial: Promise<IrohConnection>;
+  users: number;
+}
+
+function discard(bi: IrohBiStream): void {
+  // Native reads can still be outstanding. Never wait for a reset to finish.
+  void bi.recv.stop?.(0n).catch(() => {});
+  void bi.send.reset?.(0n).catch(() => {});
 }
 
 export class SessionDialer {
   private readonly endpoint: IrohEndpoint;
   private certWire: Uint8Array;
-  private readonly connections: Map<string, Promise<IrohConnection>> = new Map();
+  private readonly connections = new Map<string, PoolEntry>();
+  // Includes retired entries until their last live stream releases them.
+  private readonly owned = new Set<PoolEntry>();
+  private closed = false;
   /** Per-target hint addresses (relay/UDP) seeded from tickets or the
    *  cert store. Lets ``endpoint.connect`` skip discovery for known peers. */
   private readonly addrHints: Map<string, IrohNodeAddr> = new Map();
@@ -63,112 +81,117 @@ export class SessionDialer {
     this.certWire = newCertWire;
   }
 
-  /** Open one bi-stream to ``targetNodeId`` with the cert prefix attached.
-   *
-   *  A pooled connection can die with nobody telling us: the agent restarts,
-   *  the relay drops the path, the laptop sleeps. iroh reports that only when
-   *  the connection is next used, so ``openBi`` (or the cert write behind it)
-   *  is where we find out. Until this retry existed the pool kept handing out
-   *  the corpse: every stream failed instantly, the loopback proxy reset every
-   *  local socket, and the app sat on "Reconnecting…" until it was restarted —
-   *  even though a fresh dial would have worked, the iroh endpoint and the
-   *  cert both being alive in this process. So: evict the dead entry and dial
-   *  once more. One retry, not a loop — if the fresh connection fails too, the
-   *  agent really is unreachable and the caller must hear about it. */
-  async openGatewayStream(targetNodeId: string): Promise<GatewayStream> {
-    let cached = await this.getOrOpenConnection(targetNodeId);
-    try {
-      return await this.openStreamOn(cached.connection, targetNodeId);
-    } catch {
-      // A successfully-dialled QUIC connection can die later. Keeping that
-      // resolved Promise in the pool makes every WebSocket reconnect reuse the
-      // same dead connection forever. Evict only the entry this attempt used
-      // (another concurrent caller may already have installed a replacement),
-      // then make one bounded redial attempt. This also covers a connection
-      // that dies between a fresh dial and its first stream.
-      this.evictConnection(targetNodeId, cached);
-      cached = await this.getOrOpenConnection(targetNodeId);
+  /** A retry is safe only while establishing a stream, before any HTTP bytes. */
+  async openGatewayStream(targetNodeId: string, signal?: AbortSignal): Promise<GatewayStream> {
+    for (let attempt = 0; ; attempt++) {
+      signal?.throwIfAborted();
+      if (this.closed) throw new Error('Session dialer closed');
+      const entry = this.acquire(targetNodeId);
       try {
-        return await this.openStreamOn(cached.connection, targetNodeId);
+        const bi = await this.handshake(entry, targetNodeId, signal);
+        let released = false;
+        return {
+          send: bi.send,
+          recv: bi.recv,
+          targetNodeId,
+          closeSend: async () => { await bi.send.finish?.(); },
+          release: reason => {
+            if (released) return;
+            released = true;
+            if (reason !== 'complete') discard(bi);
+            this.release(targetNodeId, entry, reason === 'failed');
+          },
+        };
       } catch (error) {
-        this.evictConnection(targetNodeId, cached);
-        throw error;
+        this.release(targetNodeId, entry, !signal?.aborted);
+        if (attempt || signal?.aborted || this.closed) throw error;
       }
     }
   }
 
-  private async openStreamOn(
-    conn: IrohConnection,
-    targetNodeId: string,
-  ): Promise<GatewayStream> {
-    const bi: IrohBiStream = await conn.openBi();
-    const cert = this.certWire;
-    const prefix = new Uint8Array(4 + cert.length);
-    new DataView(prefix.buffer).setUint32(0, cert.length, false);
-    prefix.set(cert, 4);
-    await bi.send.writeAll(prefix);
-    return {
-      send: bi.send,
-      recv: bi.recv,
-      targetNodeId,
-      closeSend: async () => {
-        if (typeof bi.send.finish === 'function') {
-          try {
-            await bi.send.finish();
-          } catch {
-            // ignore
-          }
-        }
-      },
+  private async handshake(entry: PoolEntry, nodeId: string, signal?: AbortSignal): Promise<IrohBiStream> {
+    let bi: IrohBiStream | undefined;
+    let abandoned = false;
+    const setup = async () => {
+      const conn = await entry.dial;
+      if (abandoned || this.closed || conn.closeReason?.() != null) {
+        throw new Error('Gateway connection closed');
+      }
+      bi = await conn.openBi();
+      // openBi cannot be cancelled. A late stream must never send a prefix.
+      if (abandoned) {
+        discard(bi);
+        throw new Error('Gateway stream abandoned');
+      }
+      signal?.throwIfAborted();
+      if (this.closed) throw new Error('Session dialer closed');
+      const cert = this.certWire;
+      const prefix = new Uint8Array(4 + cert.length);
+      new DataView(prefix.buffer).setUint32(0, cert.length, false);
+      prefix.set(cert, 4);
+      await bi.send.writeAll(prefix);
+      return bi;
     };
+
+    let timer: ReturnType<typeof setTimeout>;
+    let abort: () => void;
+    const stop = new Promise<never>((_, reject) => {
+      timer = setTimeout(() => reject(new DialTimeoutError(nodeId, SETUP_TIMEOUT_MS)), SETUP_TIMEOUT_MS);
+      abort = () => reject(signal?.reason);
+      signal?.addEventListener('abort', abort, { once: true });
+    });
+    try {
+      const result = await Promise.race([setup(), stop]);
+      signal?.throwIfAborted();
+      if (this.closed) throw new Error('Session dialer closed');
+      return result;
+    } catch (error) {
+      abandoned = true;
+      if (bi) discard(bi);
+      throw error;
+    } finally {
+      clearTimeout(timer!);
+      signal?.removeEventListener('abort', abort!);
+    }
   }
 
-  private async getOrOpenConnection(
-    nodeId: string,
-  ): Promise<{ connection: IrohConnection; entry: Promise<IrohConnection> }> {
-    let p = this.connections.get(nodeId);
-    if (p === undefined) {
-      const hint = this.addrHints.get(nodeId);
-      const addr: IrohNodeAddr = hint ?? { nodeId };
-      p = dialWithTimeout(this.endpoint, addr, GATEWAY_ALPN);
-      this.connections.set(nodeId, p);
-      p.catch(() => {
-        // Whether the failure is a timeout or a real dial error, evict
-        // so the next caller retries with a fresh attempt — a hung
-        // promise that later resolves is closed by dialWithTimeout's
-        // late-cleanup path.
-        if (this.connections.get(nodeId) === p) {
-          this.connections.delete(nodeId);
-        }
+  private acquire(nodeId: string): PoolEntry {
+    let entry = this.connections.get(nodeId);
+    if (!entry) {
+      const addr = this.addrHints.get(nodeId) ?? { nodeId };
+      const dial = dialWithTimeout(this.endpoint, addr, GATEWAY_ALPN, SETUP_TIMEOUT_MS);
+      entry = { dial, users: 0 };
+      this.connections.set(nodeId, entry);
+      this.owned.add(entry);
+      // A caller can go away while the shared dial is still pending.
+      const current = entry;
+      dial.catch(() => {
+        if (this.connections.get(nodeId) === current) this.connections.delete(nodeId);
+        this.owned.delete(current);
       });
     }
-    return { connection: await p, entry: p };
+    entry.users++;
+    return entry;
   }
 
-  private evictConnection(
-    nodeId: string,
-    cached: { connection: IrohConnection; entry: Promise<IrohConnection> },
-  ): void {
-    if (this.connections.get(nodeId) === cached.entry) {
-      this.connections.delete(nodeId);
-    }
+  private release(nodeId: string, entry: PoolEntry, failed: boolean): void {
+    // A failed stream retires this connection for new sockets only. Other
+    // transfers may be healthy and a newer dial may already own the pool.
+    if (failed && this.connections.get(nodeId) === entry) this.connections.delete(nodeId);
+    entry.users--;
+    if (!entry.users && this.connections.get(nodeId) !== entry) void this.dispose(entry);
+  }
+
+  private async dispose(entry: PoolEntry): Promise<void> {
+    if (!this.owned.delete(entry)) return;
     try {
-      cached.connection.close(0n, new Uint8Array());
-    } catch {
-      // The failed openBi commonly means the connection is already closed.
-    }
+      (await entry.dial).close(0n, new Uint8Array());
+    } catch { /* Dial failed or the peer already closed. */ }
   }
 
   async close(): Promise<void> {
-    const all = Array.from(this.connections.values());
+    this.closed = true;
     this.connections.clear();
-    for (const cp of all) {
-      try {
-        const c = await cp;
-        c.close(0n, new Uint8Array());
-      } catch {
-        // ignore — already closed or never opened
-      }
-    }
+    await Promise.all([...this.owned].map(entry => this.dispose(entry)));
   }
 }

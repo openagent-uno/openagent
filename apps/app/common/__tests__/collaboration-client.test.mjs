@@ -26,6 +26,20 @@ const snapshot = (revision, text = 'Hello') => ({ type: 'shared_state', session_
   turns: [{ id: 'turn', runId: 'request', active: true, startedAt: 1,
     messages: [{ id: 'response', role: 'assistant', text, timestamp: 1 }] }] });
 
+test('a late missing receipt is ignored after disposal or cancellation', async t => {
+  const { value } = client();
+  let reads = 0;
+  t.mock.method(globalThis, 'fetch', async () => {
+    reads++;
+    value.dispose();
+    return new Response(null, { status: 404 });
+  });
+  assert.equal(await value.checkTurn('chat', 'request', AbortSignal.abort()), undefined);
+  assert.equal(reads, 0);
+  assert.equal(await value.checkTurn('chat', 'request'), undefined);
+  assert.equal(reads, 1);
+});
+
 test('replay replaces text, rejects old revisions and clears revoked sessions', t => {
   const { value, sockets } = client(); t.after(() => value.dispose());
   value.observe(['chat'], { kind: 'session', id: 'chat' });

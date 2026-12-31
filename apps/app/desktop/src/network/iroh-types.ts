@@ -15,6 +15,7 @@
 export interface IrohSendStream {
   writeAll(buf: Uint8Array): Promise<void>;
   finish?(): Promise<void>;
+  reset?(errorCode: bigint): Promise<void>;
 }
 
 /** A subset of the iroh ``RecvStream`` we use. */
@@ -25,6 +26,7 @@ export interface IrohRecvStream {
    * return ``bigint`` for the count.
    */
   read(buf: Uint8Array): Promise<bigint | null>;
+  stop?(errorCode: bigint): Promise<void>;
 }
 
 export interface IrohBiStream {
@@ -34,6 +36,7 @@ export interface IrohBiStream {
 
 export interface IrohConnection {
   openBi(): Promise<IrohBiStream>;
+  closeReason?(): string | null;
   close(errorCode: bigint, reason: Uint8Array): void;
   remoteNodeId?(): string;
 }

@@ -80,8 +80,14 @@ class Collaboration:
     async def handle_info(self, request):
         from openagent_core.workspace_administration import SessionInspection
 
-        return web.json_response({"version": 1, "attachments": True, "client_capabilities": True,
-                                  "session_fork": hasattr(SessionInspection, "fork_text")})
+        return web.json_response({
+            "version": 1,
+            "attachments": True,
+            "client_capabilities": True,
+            "session_fork": hasattr(SessionInspection, "fork_text"),
+            # Non-command turns use the native runtime's durable admission ID.
+            "durable_turn_replay": True,
+        })
 
     async def handle_commands(self, request):
         sid = request.match_info["session_id"]

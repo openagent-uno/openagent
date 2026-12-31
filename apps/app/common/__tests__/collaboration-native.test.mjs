@@ -94,6 +94,21 @@ test('old server fallback is explicit and transient discovery errors do not masq
   await assert.rejects(new OpenAgentWS('ws://localhost/ws').enableShared());
 });
 
+test('a failed collaboration probe cannot pin the whole connection to an error', async t => {
+  const calls = [];
+  t.mock.method(globalThis, 'fetch', async url => {
+    calls.push(url);
+    return calls.length === 1 ? new Response(null, { status: 503 }) : Response.json({ version: 1 });
+  });
+  const ws = new OpenAgentWS('ws://localhost/ws');
+  t.after(() => ws.disconnect());
+  await assert.rejects(ws.enableShared());
+  const [first, second] = await Promise.all([ws.enableShared(), ws.enableShared()]);
+  assert.ok(first);
+  assert.equal(first, second);
+  assert.deepEqual(calls, Array(2).fill('http://localhost/api/collaboration'));
+});
+
 test('replay replaces stable turns, keeps identical inputs and reconciles canonical runs', () => {
   const turn = (id, name, active) => ({ id, runId: id, providerRunId: `run:chat:${id}`, active, startedAt: 1,
     messages: [{ id: 'input', role: 'user', text: 'Same', timestamp: 1, author: { kind: 'human', handle: name } },

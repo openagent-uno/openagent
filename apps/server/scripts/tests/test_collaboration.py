@@ -619,6 +619,34 @@ class CollaborationTests(unittest.IsolatedAsyncioTestCase):
         self.revoked.add("alice")
         self.assertEqual((await self.handle_chat(request)).status, 403)
 
+    async def test_manual_redelivery_after_receipt_cache_expiry(self):
+        url = self.server.make_url("/api/collaboration/turns")
+        payload = {"session_id": "chat", "request_id": "recover-1", "message": "Hello"}
+        self.finish.set()
+        async with self.http.post(url, json=dict(payload, delivery="steer")) as first:
+            self.assertEqual(first.status, 200)
+            result = await first.json()
+
+        # Simulate the short-lived HTTP cache expiring after a lost response.
+        # Resubmission must observe the durable run, even from a new instance.
+        self.service.requests.clear()
+        retry = dict(payload, delivery="queue", client_instance_id="reconnected")
+        async with self.http.post(url, json=retry) as response:
+            self.assertEqual(response.status, 200)
+            receipt = await response.json()
+            self.assertEqual(receipt["request_id"], payload["request_id"])
+            self.assertEqual(receipt["response"], result["response"])
+        self.assertEqual(len(self.seen), 1)
+        self.service.requests.clear()
+        async with self.http.post(url, json=dict(retry, message="Changed")) as conflict:
+            self.assertEqual(conflict.status, 409)
+        self.service.requests.clear()
+        async with self.http.post(url, json=retry, headers={"Test-User": "bob"}) as other:
+            self.assertIn(other.status, (403, 409))
+        self.assertEqual(len(self.seen), 1)
+        async with self.http.get(self.server.make_url("/api/collaboration")) as info:
+            self.assertIs((await info.json())["durable_turn_replay"], True)
+
     async def test_stop_exact_queued_request_does_not_stop_other_user(self):
         first = asyncio.create_task(self.send("alice", "running"))
         await asyncio.wait_for(self.started.get(), 3)

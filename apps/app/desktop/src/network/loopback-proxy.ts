@@ -11,8 +11,9 @@
  * transparent. Each TCP connection maps to one iroh bi-stream for the
  * connection's lifetime.
  */
+import { once } from 'node:events';
 import * as net from 'node:net';
-import type { GatewayStream, SessionDialer } from './session-dialer.js';
+import type { SessionDialer } from './session-dialer.js';
 
 const READ_CHUNK = 64 * 1024;
 
@@ -90,52 +91,66 @@ export class LoopbackProxy {
 
   private async handleLocalSocket(socket: net.Socket): Promise<void> {
     this.sockets.add(socket);
-    socket.on('close', () => this.sockets.delete(socket));
-    socket.on('error', () => { /* swallow — close handler cleans up */ });
+    const local = new AbortController();
+    socket.once('close', () => {
+      this.sockets.delete(socket);
+      local.abort();
+    });
+    socket.on('error', () => socket.destroy());
 
-    let stream: GatewayStream;
-    try {
-      stream = await this.dialer.openGatewayStream(this.targetNodeId);
-    } catch {
-      socket.destroy();
+    const stream = await this.dialer.openGatewayStream(this.targetNodeId, local.signal);
+    if (socket.destroyed || local.signal.aborted) {
+      stream.release('abandoned');
       return;
     }
+    local.signal.addEventListener('abort', () => stream.release('abandoned'), { once: true });
+    const fail = () => {
+      // A late send error after remote EOF must not truncate buffered output.
+      if (socket.writableEnded) return;
+      stream.release(socket.destroyed ? 'abandoned' : 'failed');
+      socket.destroy();
+    };
 
+    // Never replay HTTP data after a send or receive failure.
+    let sent = false;
+    let received = false;
     socket.on('data', (chunk: Buffer) => {
-      const view = chunk instanceof Uint8Array
-        ? new Uint8Array(chunk.buffer, chunk.byteOffset, chunk.byteLength)
-        : Uint8Array.from(chunk);
-      // writeAll is async; pause local reads while we flush so we don't
-      // race ahead of the iroh send buffer.
+      sent = true;
       socket.pause();
-      stream.send.writeAll(view).then(
-        () => socket.resume(),
-        () => socket.destroy(),
+      const bytes = new Uint8Array(chunk.buffer, chunk.byteOffset, chunk.byteLength);
+      stream.send.writeAll(bytes).then(
+        () => { if (!socket.destroyed) socket.resume(); },
+        fail,
       );
     });
-    socket.on('end', () => {
-      // Local peer half-closed write half → finish the iroh send half so
-      // the gateway server sees EOF (matches HTTP/1.1 connection-close).
-      stream.closeSend().catch(() => { /* ignore */ });
-    });
+    let sentFin = false;
+    const finish = () => {
+      if (sentFin) return;
+      sentFin = true;
+      stream.closeSend().catch(fail);
+    };
+    socket.once('end', finish);
 
-    // iroh recv → local socket write.
-    void (async () => {
-      try {
-        while (!socket.destroyed) {
-          const buf = new Uint8Array(READ_CHUNK);
-          const got = await stream.recv.read(buf);
-          if (got === null || got === 0n) break;
-          const n = Number(got);
-          const out = Buffer.from(buf.buffer, buf.byteOffset, n);
-          if (!socket.write(out)) {
-            await new Promise<void>((resolve) => socket.once('drain', resolve));
-          }
+    try {
+      while (!socket.destroyed) {
+        const buf = new Uint8Array(READ_CHUNK);
+        const got = await stream.recv.read(buf);
+        if (socket.destroyed) return;
+        if (got === null || got === 0n) {
+          // Even an empty HTTP response includes headers. A remote FIN
+          // after a request, without any received bytes, is a lost reply.
+          if (sent && !received) return fail();
+          finish();
+          stream.release('complete');
+          socket.end();
+          return;
         }
-      } catch {
-        // ignore
+        received = true;
+        const out = Buffer.from(buf.buffer, buf.byteOffset, Number(got));
+        if (!socket.write(out)) await once(socket, 'drain', { signal: local.signal });
       }
-      try { socket.end(); } catch { /* ignore */ }
-    })();
+    } catch {
+      fail();
+    }
   }
 }

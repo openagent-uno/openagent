@@ -276,6 +276,13 @@ effect before resubmitting. Avoid wrapping the whole turn in a retry loop.
 | Forwarding a request | Once forwarding starts, a transport failure closes the socket. The proxy never replays the HTTP request. |
 | Sending a response | The server resets a stalled stream after 120 seconds without write progress. A transfer that keeps making progress can take longer. Request deadlines still apply independently. |
 
+On desktop, each local socket owns one stream. Closing the socket during
+setup abandons that stream, including a late native open. A failed transfer
+or a remote close before any reply bytes retires the connection for new
+sockets. Existing transfers can finish independently. The last stream
+releases the retired connection. The setup deadline ends before forwarding
+begins, so a long model turn can stay open.
+
 Login, membership checks, mutations and coordinator denials are outside
 the directory retry policy. Each new request still checks membership.
 

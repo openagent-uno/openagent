@@ -982,7 +982,8 @@ export interface ChatMessage {
   providerRunId?: string;
   delivery?: 'pending' | 'checking' | 'confirmed' | 'failed' | 'unconfirmed';
   deliveryError?: string;
-  /** The shared gateway definitively rejected this exact typed input. */
+  /** Definitive rejection, or an in-memory Retry offer after an explicit
+   * receipt check on a gateway with durable turn replay. */
   retryable?: boolean;
   sharedTurnId?: string;
   /** Native replay identity, when supplied. Separate from a durable run. */

@@ -35,30 +35,68 @@ export class OpenAgentWS {
   private sharedDiscovered = false;
   private sharedSessions = new Map<string, Promise<boolean>>();
 
+  private async sharedInfo(origin: string) {
+    const controller = new AbortController();
+    const timeout = setTimeout(() => controller.abort(), 10000);
+    try {
+      const response = await fetch(origin + '/api/collaboration', { signal: controller.signal, cache: 'no-store' });
+      if (response.status === 404 || response.status === 405) return null;
+      if (!response.ok || response.redirected) throw new Error('Could not discover shared sessions');
+      const info = await response.json();
+      if (info.version !== 1) throw new Error('Unsupported shared session protocol');
+      return info;
+    } finally { clearTimeout(timeout); }
+  }
+
   enableShared(): Promise<CollaborationClient | null> {
+    if (this.sharedClosed) return Promise.resolve(null);
     if (this.sharedProbe) return this.sharedProbe;
     const origin = this.url.replace(/^ws/, 'http').replace(/\/ws$/, '');
     this.sharedProbe = (async () => {
-      const controller = new AbortController();
-      const timeout = setTimeout(() => controller.abort(), 10000);
-      let response: Response;
-      try { response = await fetch(origin + '/api/collaboration', { signal: controller.signal }); }
-      finally { clearTimeout(timeout); }
-      if (response.status === 404 || response.status === 405) { this.sharedDiscovered = true; return null; }
-      if (!response.ok) throw new Error('Could not discover shared sessions');
-      const info = await response.json();
-      if (info.version !== 1) throw new Error('Unsupported shared session protocol');
+      const info = await this.sharedInfo(origin);
+      if (!info) { this.sharedDiscovered = true; return null; }
       if (this.sharedClosed) return null;
       const shared = new CollaborationClient(origin, undefined,
         info.client_capabilities === true ? () => this.dashboardConnection() : undefined,
-        info.session_fork === true);
+        info.session_fork === true, info.durable_turn_replay === true);
       shared.onResource = frame => this.handlers.forEach(h => h(frame as ServerMessage));
       shared.onError = error => console.warn('[shared-observer]', error.message);
       this.collaboration = shared;
       this.sharedDiscovered = true;
       return shared;
-    })();
+    })().catch(error => {
+      // Keep concurrent discovery single-flight, but let a later connection
+      // or explicit user action recover from a failed read.
+      this.sharedProbe = null;
+      throw error;
+    });
     return this.sharedProbe;
+  }
+
+  /** Check is read-only. A later explicit Retry rechecks both the server
+   * contract and the receipt before queueing this exact ID behind ongoing work. */
+  async checkDelivery(sessionId: string, requestId: string, text: string, attachments: Attachment[] | undefined,
+    retry: boolean, current: () => boolean) {
+    const socket = this.ws;
+    const shared = await this.enableShared();
+    if (!shared || !current()) return;
+    const safe = () => current() && socket !== null && socket === this.ws && this.isConnected && this.authed
+      && !this.sharedClosed && this.collaboration === shared && shared.canReplay(sessionId, requestId)
+      && !text.trimStart().startsWith('/');
+    if (retry) {
+      if (!safe()) return;
+      const info = await this.sharedInfo(this.url.replace(/^ws/, 'http').replace(/\/ws$/, ''));
+      if (info?.durable_turn_replay !== true || !safe()) return;
+    }
+    const receipt = await shared.checkTurn(sessionId, requestId);
+    if (receipt !== 'missing') return receipt;
+    if (!safe()) return;
+    if (!retry) return 'missing' as const;
+    // Never open a missing chat, replay a system prompt or fall back to a
+    // legacy transport. Recheck after the asynchronous capability lease.
+    const result = await shared.sendTurn(sessionId, requestId, text, 'queue', undefined,
+      attachmentsForSend(attachments), this.clientInstanceId || undefined, safe);
+    if (result?.session_id === sessionId && result.request_id === requestId) return result;
   }
 
   /** Resolves true only for the client that actually created the session. A

@@ -37,7 +37,8 @@ export class CollaborationClient {
   onError: ((error: Error) => void) | null = null;
 
   constructor(private readonly origin: string, private readonly socketFactory = (url: string) => new WebSocket(url),
-    private readonly appConnection?: () => Promise<string | undefined>, readonly sessionFork = false) {}
+    private readonly appConnection?: () => Promise<string | undefined>, readonly sessionFork = false,
+    readonly durableTurnReplay = false) {}
 
   subscribe(listener: () => void): () => void {
     this.listeners.add(listener);
@@ -274,8 +275,14 @@ export class CollaborationClient {
   }
 
   async recoverTurn(sessionId: string, requestId: string, signal?: AbortSignal): Promise<SharedTurnResult | undefined> {
+    const receipt = await this.checkTurn(sessionId, requestId, signal);
+    return receipt === 'missing' ? undefined : receipt;
+  }
+
+  /** A 404 alone proves neither rejection nor authorization to resend. */
+  async checkTurn(sessionId: string, requestId: string, signal?: AbortSignal): Promise<SharedTurnResult | 'missing' | undefined> {
     const generation = this.accessGeneration;
-    if (this.disposed || this.revoked(sessionId)) return undefined;
+    if (this.disposed || this.revoked(sessionId) || signal?.aborted) return undefined;
     const controller = new AbortController();
     const abort = () => controller.abort();
     signal?.addEventListener('abort', abort, { once: true });
@@ -284,10 +291,13 @@ export class CollaborationClient {
       // Server ownership and current audience are checked by the durable
       // endpoint. This GET never reuses a stale App lease or sends the text.
       const source = this.origin.replace(/\/$/, '') + '/api/runtime/runs/' + encodeURIComponent(requestId);
-      const response = await fetch(source, { signal: controller.signal });
+      const response = await fetch(source, { signal: controller.signal, cache: 'no-store' });
+      if (this.disposed || controller.signal.aborted || this.revoked(sessionId)
+          || generation !== this.accessGeneration || response.redirected) return undefined;
+      if (response.status === 404) return 'missing';
       if (!response.ok) return undefined;
       const record = await response.json();
-      if (this.disposed || this.revoked(sessionId) || generation !== this.accessGeneration ||
+      if (this.disposed || controller.signal.aborted || this.revoked(sessionId) || generation !== this.accessGeneration ||
           record.run_id !== requestId || record.session_id !== sessionId) return undefined;
       const pending = record.status === 'queued' || record.status === 'running';
       const success = record.status === 'success';
@@ -301,6 +311,12 @@ export class CollaborationClient {
       clearTimeout(timeout);
       signal?.removeEventListener('abort', abort);
     }
+  }
+
+  canReplay(sessionId: string, requestId: string): boolean {
+    return this.durableTurnReplay && this.ready && this.ws?.readyState === 1
+      && this.sessions.includes(sessionId) && !this.revoked(sessionId)
+      && !this.states.get(sessionId)?.turns.some(turn => turn.runId === requestId);
   }
 
   async stopTurn(sessionId: string, requestId: string, signal?: AbortSignal): Promise<{ stopped: boolean; request_id: string }> {

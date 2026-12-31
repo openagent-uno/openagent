@@ -70,7 +70,7 @@ export default function RootLayout() {
     let current = true;
     let unbind = () => {};
     let release = () => {};
-    void ws.enableShared().then(shared => {
+    const attach = (shared: Parameters<typeof bindShared>[0]) => {
       if (!current || !shared || useConnection.getState().ws !== ws) return;
       unbind = bindShared(shared);
       let key: string | undefined;
@@ -92,10 +92,27 @@ export default function RootLayout() {
       const oldUnbind = unbind;
       unbind = () => { unsub(); oldUnbind(); };
       update(useChat.getState());
-    }).catch(error => {
-      if (current) useConnection.setState({ error: String(error) });
+    };
+    let retry: ReturnType<typeof setTimeout> | undefined;
+    let failed = false;
+    const discover = (retryOnce: boolean) => {
+      failed = false;
+      clearTimeout(retry);
+      void ws.enableShared().then(attach, error => {
+        if (!current || useConnection.getState().ws !== ws) return;
+        failed = true;
+        if (retryOnce) retry = setTimeout(() => discover(false), 1500);
+        else useConnection.setState({ error: String(error) });
+      }).catch(error => {
+        if (current && useConnection.getState().ws === ws) useConnection.setState({ error: String(error) });
+      });
+    };
+    // Retry discovery only. A healthy observer survives a main socket drop.
+    const unsubscribe = ws.onMessage(frame => {
+      if (failed && frame.type === 'auth_ok') discover(true);
     });
-    return () => { current = false; release(); unbind(); };
+    discover(true);
+    return () => { current = false; clearTimeout(retry); unsubscribe(); release(); unbind(); };
   }, [ws]);
   const handleServerMessage = useChat((s) => s.handleServerMessage);
   const loadAccounts = useConnection((s) => s.loadAccounts);
