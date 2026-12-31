@@ -966,19 +966,18 @@ interface ChatState {
   /** Last initial-load failure per session, cleared by a successful load. */
   transcriptLoadError: Record<string, string>;
   /** Fetch the newest transcript page, including when only search context is loaded. */
-  loadInitialTranscript: (id: string) => Promise<void>;
+  loadInitialTranscript: (id: string, fresh?: boolean) => Promise<void>;
   /** Sessions whose initial load already settled (with or without rows) since
    * the last (re)connect, so an empty-but-real conversation is not refetched
-   * in a loop. Cleared by ``invalidateTranscriptChecks`` on reconnect. */
+   * in a loop. Cleared on reconnect. */
   transcriptChecked: Record<string, true>;
   /** A server-known active session with no rows, no load in flight and no
    * error must never sit on the "new conversation" placeholder: load it once
    * (the result shows its messages, or the load error with Retry). Safe to
    * call on every render-relevant change. */
   ensureActiveTranscript: () => void;
-  /** Forget which sessions were checked, e.g. after the server restarted and
-   * the client reconnected, so the active one is verified again. */
-  invalidateTranscriptChecks: () => void;
+  /** On reconnect, refresh the visible tail even if it used to be complete. */
+  refreshActiveTranscript: () => void;
   /** Conversation chosen in-app (sidebar row, New session) that Chat must show
    * even if its route still carries an older ``?session=`` (see
    * common/chat-route-session.ts). Consumed by Chat. */
@@ -1102,11 +1101,11 @@ export const useChat = create<ChatState>((set, get) => ({
   requestChatDestination: (id) => set({ chatDestination: id }),
   consumeChatDestination: (staleRouteSession) => set({ chatDestination: null, staleRouteSession }),
 
-  loadInitialTranscript: async (id) => {
+  loadInitialTranscript: async (id, fresh = false) => {
     const mode = get().sessionHistoryMode;
     // A live frame or a deep link can precede capability discovery. Unknown
     // does not mean legacy: wait for the authenticated server contract.
-    if (mode === 'unknown' || transcriptLoadAttempts.get(id)?.()) return;
+    if (mode === 'unknown' || (!fresh && transcriptLoadAttempts.get(id)?.())) return;
     const current = sessionReadGuard(id);
     if (!current()) return;
     const originalWindow = get().sessions.find(session => session.id === id)?.messageWindow ?? null;
@@ -1117,7 +1116,7 @@ export const useChat = create<ChatState>((set, get) => ({
     });
     let failure: string | null = null;
     try {
-      const loaded = await loadSessionTranscript(id, mode);
+      const loaded = await loadSessionTranscript(id, mode, fresh);
       if (!loaded || !current() || transcriptLoadAttempts.get(id) !== current) return;
       const hasMessages = loaded.kind === 'v2'
         ? loaded.page.messages.length > 0
@@ -1164,7 +1163,17 @@ export const useChat = create<ChatState>((set, get) => ({
     void get().loadInitialTranscript(id);
   },
 
-  invalidateTranscriptChecks: () => set({ transcriptChecked: {} }),
+  refreshActiveTranscript: () => {
+    set({ transcriptChecked: {} });
+    const { activeSessionId, sessions, sessionHistoryMode } = get();
+    if (!activeSessionId || sessionHistoryMode !== 'v2') return;
+    const session = sessions.find(s => s.id === activeSessionId);
+    if (!session || session.localDraft || session.accessRevoked) return;
+    if (session.isProcessing && !session.sharedSnapshot) return;
+    // The old connection may still have a read in flight. Its page cannot
+    // account for messages delivered while the client was disconnected.
+    void get().loadInitialTranscript(activeSessionId, true);
+  },
 
   createSession: () => {
     const id = sessionId();
@@ -2251,7 +2260,7 @@ function submitTypedChat(connection: OpenAgentWS, sessionId: string, text: strin
   const message: ChatMessage = {
     id: requestId, providerRunId: requestId, role: 'user', text,
     timestamp: original?.timestamp ?? Date.now(), attachments,
-    delivery: original?.delivery === 'unconfirmed' ? 'checking' : 'pending',
+    delivery: original?.delivery === 'unconfirmed' && !original.retryable ? 'checking' : 'pending',
   };
   const update = (change: (outbound: ChatMessage[]) => ChatMessage[]) => {
     if (!current()) return;
@@ -2291,8 +2300,20 @@ function submitTypedChat(connection: OpenAgentWS, sessionId: string, text: strin
     void state.reconcileSession(sessionId, !seen);
   };
   if (original?.delivery === 'unconfirmed') {
-    void connection.enableShared().then(shared => current() ? shared?.recoverTurn(sessionId, requestId) : undefined)
-      .then(receipt => receipt ? settled() : rejected(true, 'The turn could not be confirmed.'))
+    // A changed chat, withdrawn access, or a late transcript row can retire
+    // this specific action while its read or capability registration waits.
+    const active = () => {
+      const state = useChat.getState();
+      return current() && state.activeSessionId === sessionId &&
+        !!state.sessions.find(session => session.id === sessionId && !session.accessRevoked)?.outbound?.includes(message);
+    };
+    void connection.checkDelivery(sessionId, requestId, text, attachments, original.retryable === true, active)
+      .then(receipt => {
+        if (receipt === 'missing' && active()) {
+          rejected(true, 'No receipt found. Retry uses the same message ID.', true);
+        } else if (receipt && receipt !== 'missing') settled();
+        else rejected(true, 'The turn could not be confirmed.');
+      })
       .catch(() => rejected(true, 'The turn could not be confirmed.'));
     return true;
   }

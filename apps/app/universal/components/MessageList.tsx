@@ -379,6 +379,7 @@ function MessageListBase({
           showHeader={showAuthorHeader}
           timestamp={msg.timestamp}
           delivery={msg.delivery}
+          retryable={msg.retryable}
           deliveryError={msg.deliveryError}
           onFork={fork}
           onEdit={msg.delivery ? undefined : onEditUser}
@@ -434,7 +435,7 @@ export default MessageList;
 // ── Atoms ────────────────────────────────────────────────────────────
 
 const UserMessage = memo(function UserMessage({
-  id, text, attachments, parts, author, fallbackLabel, showHeader, timestamp, delivery, deliveryError, onEdit, onDismissFailedSend, onRetryFailedSend, onFork,
+  id, text, attachments, parts, author, fallbackLabel, showHeader, timestamp, delivery, retryable, deliveryError, onEdit, onDismissFailedSend, onRetryFailedSend, onFork,
   registerRef, highlighted,
 }: {
   id: string;
@@ -450,6 +451,7 @@ const UserMessage = memo(function UserMessage({
   showHeader: boolean;
   timestamp?: number;
   delivery?: ChatMessage['delivery'];
+  retryable?: boolean;
   deliveryError?: string;
   onEdit?: (id: string, newText: string) => void;
   onDismissFailedSend?: (id: string) => void;
@@ -482,10 +484,10 @@ const UserMessage = memo(function UserMessage({
         <>
           <Text style={styles.failedMessage}>{delivery === 'failed' ? 'Not sent' : 'Delivery unconfirmed'}</Text>
           {onRetryFailedSend ? (
-            <TouchableOpacity style={styles.msgActionBtn} accessibilityRole="button"
-              accessibilityLabel={delivery === 'failed' ? 'Retry send' : 'Check delivery'}
+            <TouchableOpacity style={styles.deliveryAction} accessibilityRole="button"
+              accessibilityLabel={retryable ? 'Retry send' : 'Check delivery'}
               onPress={() => onRetryFailedSend(id)}>
-              <Text style={styles.userLabel}>{delivery === 'failed' ? 'Retry' : 'Check delivery'}</Text>
+              <Text style={styles.deliveryActionText}>{retryable ? 'Retry' : 'Check delivery'}</Text>
             </TouchableOpacity>
           ) : null}
           {onDismissFailedSend ? (
@@ -1189,8 +1191,13 @@ const styles = StyleSheet.create({
   },
 
   msgActions: { flexDirection: 'row', gap: 4, alignItems: 'center', marginTop: 4 },
-  userActions: { justifyContent: 'flex-end' },
+  userActions: { justifyContent: 'flex-end', flexWrap: 'wrap' },
   failedMessage: { color: colors.error, fontSize: 11, marginLeft: 4 },
+  deliveryAction: {
+    minHeight: 24, paddingHorizontal: 6, maxWidth: '100%',
+    justifyContent: 'center', alignItems: 'center', borderRadius: radius.xs,
+  },
+  deliveryActionText: { fontSize: 11, fontWeight: '600', color: colors.primary },
   msgActionBtn: {
     width: 22, height: 22, borderRadius: radius.xs,
     alignItems: 'center', justifyContent: 'center',

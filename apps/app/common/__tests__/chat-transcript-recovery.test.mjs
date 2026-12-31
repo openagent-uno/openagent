@@ -82,11 +82,51 @@ test('a reconnect verifies the open conversation again', async (t) => {
   // Rows arrive later in the real flow; here the server lost nothing, but the
   // client must ask again after the agent came back.
   globalThis.__page = async () => { calls += 1; return page([wire(0)]); };
-  useChat.getState().invalidateTranscriptChecks();
-  useChat.getState().ensureActiveTranscript();
+  useChat.getState().refreshActiveTranscript();
   await settle();
   assert.equal(calls, 2);
   assert.deepEqual(useChat.getState().sessions[0].messages.map((m) => m.ordinal), [0]);
+});
+
+test('a reconnect reloads a previously complete page and finds the missing answer once', async t => {
+  setup(t);
+  let reads = 0;
+  globalThis.__page = async () => ++reads === 1 ? page([wire(0)]) :
+    { ...page([wire(0), wire(1)]), revision: '2' };
+  await useChat.getState().loadInitialTranscript('chat');
+  useChat.getState().refreshActiveTranscript();
+  await settle();
+  useChat.getState().ensureActiveTranscript();
+  assert.equal(reads, 2);
+  assert.deepEqual(useChat.getState().sessions[0].messages.map(m => m.ordinal), [0, 1]);
+});
+
+test('a reconnect fences an unfinished read even when the old connection never timed out', async t => {
+  setup(t);
+  const old = Promise.withResolvers();
+  globalThis.__page = () => old.promise;
+  const opening = useChat.getState().loadInitialTranscript('chat');
+  globalThis.__page = async () => page([wire(0), wire(1)]);
+  useChat.getState().refreshActiveTranscript();
+  await settle();
+  const afterReconnect = useChat.getState();
+  old.resolve(page([wire(0)]));
+  await opening;
+  assert.equal(afterReconnect.transcriptLoading.chat, undefined);
+  assert.equal(afterReconnect.sessions[0].messages.length, 2);
+  assert.deepEqual(useChat.getState().sessions[0].messages.map(m => m.ordinal), [0, 1]);
+});
+
+test('reconnect leaves drafts and live native messages alone', async t => {
+  let reads = 0;
+  globalThis.__page = async () => { reads++; return page([wire(0)]); };
+  for (const session of [{ localDraft: true }, { isProcessing: true }]) {
+    setup(t, { ...session, messages: [wire(0), wire(1)] });
+    useChat.getState().refreshActiveTranscript();
+    await settle();
+    assert.equal(reads, 0);
+    assert.equal(useChat.getState().sessions[0].messages.length, 2);
+  }
 });
 
 test('a deleted conversation surfaces the load error instead of the placeholder', async (t) => {

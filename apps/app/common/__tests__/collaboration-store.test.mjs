@@ -6,7 +6,7 @@ import { build } from '../../desktop/node_modules/esbuild/lib/main.js';
 const root = fileURLToPath(new URL('../..', import.meta.url));
 const bundle = await build({
   absWorkingDir: root, bundle: true, write: false, platform: 'node', format: 'esm',
-  stdin: { contents: `export { useChat, watchLateReplies, sendTypedChat } from './universal/stores/chat';
+  stdin: { contents: `export { useChat, watchLateReplies, sendTypedChat, retryTypedChat } from './universal/stores/chat';
     export { bindShared, observeShared } from './universal/stores/collaboration';
     export { setOutboxAccount, rememberInterrupted, reconcileInterrupted, clearInterruptedAccount } from './universal/stores/interruptedSends';
     export { CollaborationClient } from './universal/services/collaboration';
@@ -26,7 +26,7 @@ const bundle = await build({
     ` }));
   } }],
 });
-const { useChat, watchLateReplies, sendTypedChat, OpenAgentWS, hasTerminalReply, placeSharedTools, bindShared, observeShared, CollaborationClient, setOutboxAccount, rememberInterrupted,
+const { useChat, watchLateReplies, sendTypedChat, retryTypedChat, OpenAgentWS, hasTerminalReply, placeSharedTools, bindShared, observeShared, CollaborationClient, setOutboxAccount, rememberInterrupted,
   reconcileInterrupted, clearInterruptedAccount } = await import(
   'data:text/javascript;base64,' + Buffer.from(bundle.outputFiles[0].text).toString('base64'));
 class Socket {
@@ -386,6 +386,104 @@ const tail = (messages, revision = '1') => ({
 const session = () => useChat.getState().sessions[0];
 const update = { type: 'resource_event', resource: 'session', action: 'updated', id: 'chat' };
 const rendered = () => placeSharedTools(session().messages);
+
+async function uncertainTurn(t, { text = 'Review the sample', durable = true } = {}) {
+  const sockets = [], posts = [], reads = [];
+  const previous = Object.getOwnPropertyDescriptor(globalThis, 'WebSocket');
+  Object.defineProperty(globalThis, 'WebSocket', { configurable: true, value: class extends Socket {
+    static CONNECTING = 0;
+    static OPEN = 1;
+    constructor() { super(); sockets.push(this); }
+  } });
+  const state = { durable, receipt: () => new Response(null, { status: 404 }) };
+  t.mock.method(globalThis, 'fetch', async (url, init) => {
+    if (url.endsWith('/api/collaboration')) return Response.json({ version: 1, durable_turn_replay: state.durable });
+    if (url.endsWith('/api/runtime/runs/input')) {
+      reads.push(init.method ?? 'GET');
+      return state.receipt();
+    }
+    if (url.endsWith('/api/collaboration/turns')) {
+      posts.push(JSON.parse(init.body));
+      return new Response(null, { status: 409 });
+    }
+    throw new Error('Unexpected request');
+  });
+  const stored = tabStorage(t);
+  setOutboxAccount('manual');
+  useChat.getState().clearAll();
+  const outbound = [{ id: 'input', providerRunId: 'input', text, role: 'user', delivery: 'unconfirmed',
+    attachments: [{ type: 'file', artifact_id: 'sample', filename: 'sample.txt' }], timestamp: 1 }];
+  useChat.setState({ sessionHistoryMode: 'legacy', activeSessionId: 'chat',
+    sessions: [{ id: 'chat', messages: [], outbound, isProcessing: false }] });
+  const ws = new OpenAgentWS('ws://test.invalid/ws', undefined, 'device');
+  t.after(() => {
+    ws.disconnect();
+    useChat.getState().clearAll();
+    clearInterruptedAccount('manual');
+    setOutboxAccount(null);
+    if (previous) Object.defineProperty(globalThis, 'WebSocket', previous);
+    else delete globalThis.WebSocket;
+  });
+  ws.connect();
+  sockets[0].receive({ type: 'auth_ok' });
+  const client = await ws.enableShared();
+  client.observe(['chat']);
+  sockets[1].receive({ type: 'auth_ok', shared: true });
+  const row = () => useChat.getState().sessions[0].outbound?.[0];
+  const click = async () => {
+    assert.equal(retryTypedChat(ws, 'chat', 'input'), true);
+    assert.equal(retryTypedChat(ws, 'chat', 'input'), false);
+    await new Promise(resolve => setImmediate(resolve));
+  };
+  return { sockets, state, posts, reads, stored, row, click };
+}
+
+test('only an explicit second action can replay a missing receipt, with identical ID and file references', async t => {
+  const { click, reads, stored, row, posts } = await uncertainTurn(t);
+  await click();
+  assert.equal(row().retryable, true);
+  assert.equal(JSON.parse([...stored.values()][0])[0].message.retryable, false, 'reload must check again');
+  assert.deepEqual(posts, []);
+  await click();
+  assert.deepEqual(reads, ['GET', 'GET']);
+  assert.deepEqual(posts, [{ session_id: 'chat', request_id: 'input', message: 'Review the sample',
+    delivery: 'queue', client_instance_id: 'device', attachments: row().attachments }]);
+  assert.equal(row().delivery, 'unconfirmed');
+  assert.ok(!row().retryable, 'a conflict must return to Check delivery');
+});
+
+for (const options of [{ durable: false }, { durable: 'true' }, { text: '   /compact' }]) {
+  test('missing receipt remains check-only for ' + JSON.stringify(options), async t => {
+    const { click, reads, row, posts } = await uncertainTurn(t, options);
+    await click();
+    assert.ok(!row().retryable);
+    await click();
+    assert.deepEqual(reads, ['GET', 'GET']);
+    assert.deepEqual(posts, []);
+  });
+}
+
+for (const cause of ['late receipt', 'forbidden', 'outage', 'downgrade', 'disconnect', 'chat changed', 'revoked']) {
+  test('a manual retry does not resubmit after ' + cause, async t => {
+    const { click, state, sockets, row, posts } = await uncertainTurn(t);
+    await click();
+    assert.equal(row().retryable, true);
+    if (cause === 'downgrade') state.durable = false;
+    if (cause === 'disconnect') sockets[1].close();
+    state.receipt = () => {
+      if (cause === 'late receipt') return Response.json({ run_id: 'input', session_id: 'chat', status: 'running' });
+      if (cause === 'forbidden') return new Response(null, { status: 403 });
+      if (cause === 'outage') return new Response(null, { status: 503 });
+      if (cause === 'chat changed') useChat.setState({ activeSessionId: 'elsewhere' });
+      if (cause === 'revoked') sockets[1].receive({ type: 'shared_revoked', session_id: 'chat' });
+      return new Response(null, { status: 404 });
+    };
+    await click();
+    assert.deepEqual(posts, []);
+    assert.ok(!row()?.retryable);
+    if (cause !== 'late receipt') assert.equal(row().delivery, 'unconfirmed');
+  });
+}
 
 test('a terminal POST cannot join a stale initial GET when the final observer frame is lost', async t => {
   t.mock.timers.enable({ apis: ['setTimeout'] });

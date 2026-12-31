@@ -125,10 +125,19 @@ result; changing the payload/author conflicts with 409. Authorization is checked
 again before admission, after queue waits, and before returning cached content.
 A refusal is 403. When access cannot be checked, the turn, stop and command
 routes answer 503: nothing was refused, and a turn can be retried with its ID.
-Deduplication is process-local and retained for 60 seconds **after completion**;
-it is not an exactly-once guarantee across restarts. Integrations needing that
-guarantee must maintain their own durable request ledger. At most 256 requests
-are retained; capacity returns 429 rather than allocating an unbounded queue.
+The process-local task cache retains up to 256 requests for 60 seconds after
+completion. At capacity the gateway returns 429.
+
+When discovery advertises `durable_turn_replay: true`, ordinary chat turns
+also use the runtime's persisted admission record. After the cache expires,
+a matching request observes the existing run under current permissions. A
+different author, session, input, model or attachment list cannot reuse it.
+Keep the original request ID. Check `GET /api/runtime/runs/{request_id}` first.
+A missing receipt (404) alone does not prove that the original request failed.
+With this capability the client can offer a manual retry queued behind any
+current work. Never automatically repeat a POST on reconnect. This contract
+excludes slash commands, which only have the process-local cache, and assumes
+the original runtime records are retained.
 
 An idle legacy session can switch to this transport. A running legacy turn must
 finish first (409). While the shared runtime owns the session, legacy stream,

@@ -101,8 +101,8 @@ async function discoverSessionsAfterAuth(
     // verify the open conversation again rather than trusting old load state.
     if (chat.sessions.length > 0) {
       chat.markHydrated();
-      chat.invalidateTranscriptChecks();
-      chat.ensureActiveTranscript();
+      // A mode change already started the initial read during discovery.
+      if (chat.sessionHistoryMode === 'v2') chat.refreshActiveTranscript();
       return;
     }
     try {

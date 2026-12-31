@@ -27,7 +27,9 @@ The gateway must support `/ws/collaboration` and `/api/collaboration/*` and the
 user must have the relevant session ACLs. App 0.18 discovers the API on connection
 and uses shared requests for native typed chat, steering, model changes and session
 commands. A 404/405 keeps compatibility with older gateways; transient failures
-are reported. Audio/video and capability registration retain the native protocol.
+allow another discovery read. The observer retries once after 1.5 seconds
+and can try again on reauthentication. Only discovery is retried.
+Audio/video and capability registration retain the native protocol.
 Finish an active media turn before switching transports.
 
 The root observer follows chat/history and focused run/workflow/schedule/event
@@ -45,6 +47,17 @@ only that read. Each account and chat keeps its interrupted rows across
 reconnects. The desktop and web renderer can also recover them after a reload
 within the same tab. Native keeps them in memory. Acceptance, dismissal,
 withdrawal of access and sign-out remove the corresponding recovery data.
+The **Retry** and **Check delivery** buttons fit their labels. In narrow
+chats the controls wrap so that the status and dismiss button stay clear.
+
+An unconfirmed message always starts with **Check delivery**. If that
+explicit check returns 404 and the connected gateway advertises
+`durable_turn_replay: true`, the app offers **Retry** for ordinary messages.
+This offer expires on reload. Choosing **Retry** checks the capability and
+receipt again. Only another missing receipt allows the same ID, text and
+uploaded file references to be queued behind any current work. A late
+receipt reconciles the turn without sending it again. Slash commands,
+older gateways, connection failures and inconclusive reads remain check-only.
 
 History reconciliation retains a turn's reported error when canonical history
 has arrived with only its user input. If a final answer repeats that error

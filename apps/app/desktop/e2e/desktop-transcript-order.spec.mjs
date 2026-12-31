@@ -49,6 +49,7 @@ for (const [index, toolCount] of [2, 5, 190, 4, 0, 9, 4, 6, 8].entries()) {
 class TranscriptGateway extends DeterministicGateway {
   messagePages = [];
   latestRequests = 0;
+  probes = 0;
   failBefore = false;
   failLatest = false;
   transcriptRows = messages;
@@ -71,7 +72,11 @@ class TranscriptGateway extends DeterministicGateway {
       next_cursor: null, has_more: false, revision: '1',
       snapshot: { snapshot_id: 'fixture', revision: '1', expires_at: '2030-01-01T00:00:00Z' },
     });
-    if (pathname === '/api/collaboration') return this.sharedDelivery ? json({ version: 1 })
+    if (pathname === '/api/collaboration' && this.sharedDelivery === 'transient' && ++this.probes === 1)
+      return json({ error: 'Transient discovery failure' }, 503);
+    if (pathname === '/api/collaboration') return this.sharedDelivery ? json({
+      version: 1, durable_turn_replay: this.sharedDelivery === 'durable',
+    })
       : json({ error: 'Legacy live transport fixture' }, 404);
     if (pathname === `/api/sessions/${sessionId}/turns`) return json({ error: 'No turn index in fixture' }, 404);
     if (pathname !== `/api/sessions/${sessionId}/messages`) return super.handleHttp(request, response);
@@ -188,6 +193,25 @@ async function expectOrder(...locators) {
   }
 }
 
+async function expectDeliveryActionFits(action) {
+  await expect(action).toBeVisible();
+  await expect.poll(() => action.evaluate(button => {
+    const box = button.getBoundingClientRect();
+    const range = document.createRange();
+    range.selectNodeContents(button);
+    const label = range.getBoundingClientRect();
+    // A visible label can still extend beyond its hit target into the status or dismiss button.
+    const containsLabel = label.width > 0 && label.left >= box.left - 1 && label.right <= box.right + 1
+      && label.top >= box.top - 1 && label.bottom <= box.bottom + 1;
+    const separate = Array.from(button.parentElement.children).every(sibling => {
+      if (sibling === button) return true;
+      const rect = sibling.getBoundingClientRect();
+      return rect.right <= box.left || rect.left >= box.right || rect.bottom <= box.top || rect.top >= box.bottom;
+    });
+    return { containsLabel, separate, fitsRow: button.parentElement.scrollWidth <= button.parentElement.clientWidth + 1 };
+  })).toEqual({ containsLabel: true, separate: true, fitsRow: true });
+}
+
 const latestTurnOrder = page => [
   page.getByText(intro, { exact: true }), page.getByTestId('tool-invocation-fixture-tool-8-0'),
   page.getByText(aside, { exact: true }), page.getByTestId('tool-invocation-fixture-tool-8-1'),
@@ -231,7 +255,7 @@ test('retries one rejected shared input with its uploaded file after returning a
     await page.locator('textarea').last().fill(prompt);
     await page.getByLabel('Send message', { exact: true }).click();
     await expect(row.getByText('Not sent', { exact: true })).toBeVisible();
-    await expect(retry).toBeVisible();
+    await expectDeliveryActionFits(retry);
     await expect(row.getByLabel('Download ' + filename)).toBeVisible();
     await page.getByRole('button', { name: 'New session', exact: true }).first().click();
     await expect(row).toHaveCount(0);
@@ -293,7 +317,15 @@ test('checks uncertain delivery by exact receipt and forgets dismissed input on 
     expect(reads).toEqual([['GET', id]]);
     await page.reload();
     const check = row.getByRole('button', { name: 'Check delivery' });
-    await expect(check).toBeVisible();
+    await expectDeliveryActionFits(check);
+    // A narrow chat pane should wrap the controls without clipping their labels.
+    const maxWidth = await row.evaluate(element => {
+      const previous = element.style.maxWidth;
+      element.style.maxWidth = '260px';
+      return previous;
+    });
+    await expectDeliveryActionFits(check);
+    await row.evaluate((element, previous) => { element.style.maxWidth = previous; }, maxWidth);
     holdFirstCheck = true;
     await check.click({ timeout: 15_000 });
     await expect.poll(() => reads).toEqual([['GET', id], ['GET', id]]);
@@ -323,6 +355,68 @@ test('checks uncertain delivery by exact receipt and forgets dismissed input on 
     releaseFirstCheck.resolve();
     await gateway.close();
   }
+});
+
+test('the observer recovers from a transient discovery error without resending input', async ({ page }) => {
+  const posts = [];
+  page.on('request', request => {
+    if (request.url().endsWith('/api/collaboration/turns')) posts.push(request.method());
+  });
+  const { gateway, errors } = await openTranscript(page, { sharedDelivery: 'transient' });
+  try {
+    await expect.poll(() => gateway.sharedSocket != null).toBe(true);
+    expect(gateway.probes).toBe(2);
+    await expect(page.getByText(conclusion, { exact: true })).toBeVisible();
+    expect(posts).toEqual([]);
+    expect(errors).toEqual([]);
+  } finally { await gateway.close(); }
+});
+
+test('only an explicit retry queues the original unconfirmed turn on a durable gateway', async ({ page }) => {
+  const { gateway } = await openTranscript(page, { sharedDelivery: 'durable' });
+  const prompt = 'Check the previous result';
+  const row = page.getByTestId('oa-user-message').filter({ hasText: prompt });
+  const check = row.getByRole('button', { name: 'Check delivery' });
+  const retry = row.getByRole('button', { name: 'Retry send' });
+  const posts = [], reads = [];
+  try {
+    await page.route('**/api/collaboration/turns', route => {
+      const body = route.request().postDataJSON();
+      posts.push(body);
+      if (posts.length === 1) return route.fulfill({ status: 504, json: { error: 'Response lost' } });
+      gateway.transcriptRows = [...messages, { id: 'queued-retry', ordinal: messages.length + 1,
+        run_id: body.request_id, session_id: sessionId, role: 'user', text: prompt,
+        status: 'complete', author: { kind: 'user' }, created_at: new Date().toISOString() }];
+      return route.fulfill({ json: { session_id: sessionId, request_id: body.request_id, response: 'Received' } });
+    });
+    await page.route('**/api/runtime/runs/*', route => {
+      reads.push(new URL(route.request().url()).pathname.split('/').at(-1));
+      return route.fulfill({ status: 404, json: { error: 'No receipt' } });
+    });
+    await expect(page.getByText(conclusion, { exact: true })).toBeVisible();
+    await page.locator('textarea').last().fill(prompt);
+    await page.getByLabel('Send message', { exact: true }).click();
+    await expect(check).toBeVisible();
+    await expect.poll(() => gateway.sharedSocket != null).toBe(true);
+    await check.click();
+    await expectDeliveryActionFits(retry);
+    gateway.sharedSocket = null;
+    await page.reload();
+    await expect(check).toBeVisible();
+    await expect(retry).toHaveCount(0);
+    await expect.poll(() => gateway.sharedSocket != null).toBe(true);
+    await check.click();
+    await expect(retry).toBeVisible();
+    expect(posts).toHaveLength(1);
+    await retry.evaluate(button => { button.click(); button.click(); });
+    await expect.poll(() => gateway.messagePages.some(page => page.rows.some(row => row.id === 'queued-retry'))).toBe(true);
+    await expect(row).toHaveCount(1);
+    await expect(row.getByText('Delivery unconfirmed')).toHaveCount(0);
+    expect(posts).toHaveLength(2);
+    expect(posts[0].delivery).toBe('steer');
+    expect(posts[1]).toEqual({ ...posts[0], delivery: 'queue' });
+    expect(reads).toEqual(Array(4).fill(posts[0].request_id));
+  } finally { await gateway.close(); }
 });
 
 test('keeps a failed or pending attachment with its original chat draft', async ({ page }) => {
@@ -385,6 +479,24 @@ test('keeps a failed or pending attachment with its original chat draft', async 
     await expect(page.getByText(file, { exact: true })).toHaveCount(0);
   } finally {
     resume.resolve();
+    await gateway.close();
+  }
+});
+
+test('a reconnect finds the answer missed offline after a page of completed tools', async ({ page }) => {
+  const { gateway, errors } = await openTranscript(page, { rows: messages.slice(0, -1) });
+  const order = latestTurnOrder(page);
+  try {
+    await expect(order[3]).toBeVisible();
+    await expect(order[4]).toHaveCount(0);
+    const reads = gateway.latestRequests;
+    // No new live frames. Only a fresh history request can recover this reply.
+    gateway.transcriptRows = messages;
+    await reconnect(gateway);
+    await expect.poll(() => gateway.latestRequests).toBeGreaterThan(reads);
+    await expectOrder(...order);
+    expect(errors).toEqual([]);
+  } finally {
     await gateway.close();
   }
 });

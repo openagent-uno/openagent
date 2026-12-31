@@ -211,6 +211,11 @@ Observer-local ACL revision offsets survive a refresh. Older gateways use a
 the server still reports it active. Recovery never resends a user message,
 starts a new run or stops one already executing.
 
+When the main connection returns, the App requests a fresh latest page for
+the open v2 conversation. This also covers a previously complete page that
+missed an answer while offline. A read from the previous connection cannot
+replace that page. Local drafts and native turns in progress are left alone.
+
 Observer failures use content-free diagnostic reasons. Logout/account switching
 cancels its timers and prevents an old client or grant from reopening a view.
 See the [source and isolated Mac Electron qualification](../../qualification/shared-observer-recovery-2026-11-12.json).
