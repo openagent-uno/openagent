@@ -2442,11 +2442,12 @@ export type WorkPlan = Versioned & {
 };
 export type WorkTeam = Versioned & {
   title: string; state: string; context: string; spent: number; budget: number;
-  strategy: string; owner: string;
+  strategy: string; owner?: string; automatic?: boolean; sources?: string[];
   tasks: { index: number; instruction: string; needs: number[]; state: string; answer: string;
     feedback: string; role: string; attempts: { worker: string; reviewer: string; role: string }[] }[];
 };
 export type Workroom = {
+  automation?: { available: boolean; enabled: boolean; revision: string; budget: number };
   teams?: WorkTeam[];
   paused: boolean; generated: number;
   inbox: { id: string; title: string; kind: string; key: string }[];
@@ -2455,6 +2456,7 @@ export type Workroom = {
 };
 type Ref = { key: string; revision: string };
 export type WorkChange =
+  | { op: 'automation'; enabled: boolean; revision: string }
   | { op: 'coordinate'; goal: string; context: string; budget: number; session: string }
   | ({ op: 'team'; action: 'accept' | 'forget' } & Ref)
   | ({ op: 'team'; action: 'pause' | 'resume'; session: string } & Ref)

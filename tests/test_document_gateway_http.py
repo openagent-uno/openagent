@@ -230,6 +230,51 @@ class DocumentGatewayHttpTests(unittest.IsolatedAsyncioTestCase):
         await self.request("PATCH", "/api/me/learning", json={"paused": True})
         await self.request("PATCH", path, 403, json={"op": "propose", "title": "Review", "steps": ["Read", "Write"], "revision": ""})
 
+    async def test_automatic_workroom_from_private_chat(self):
+        path = "/api/me/workroom"
+        if not hasattr(self.engine.extensions, "team_reads"):
+            return
+        from openagent_core.models.base import ModelResponse
+
+        class Model:
+            calls = 0
+
+            async def generate(self, messages, system, tools, session_id):
+                assert tools == []
+                self.calls += 1
+                prompt = messages[0]["content"]
+                return ModelResponse("6" if "one.csv" in prompt else "7" if "two.csv" in prompt else "13")
+
+        model = self.engine.model = Model()
+        self.poll_interval = 0.3
+        state = json.loads(await self.request("GET", path))
+        self.assertTrue(state["automation"]["enabled"])
+        for name, value in (("one.csv", 6), ("two.csv", 7)):
+            await self.request("PATCH", path, json={
+                "op": "save", "name": name, "text": f"units,tag\n{value},ok\n11,hold", "revision": "",
+            })
+        goal = "Somma units in one.csv e two.csv dove tag=ok."
+        direct = await self.turn("simple", "private", "Sum units in one.csv where tag=ok")
+        self.assertEqual(direct["output"], "6")
+        self.assertEqual(model.calls, 0)
+        result = await self.turn("complex", "private", goal)
+        self.assertEqual(result["output"], "13")
+        self.assertEqual(model.calls, 6)
+        (board,) = json.loads(await self.request("GET", path))["teams"]
+        self.assertEqual(board["sources"], ["one.csv", "two.csv"])
+        self.assertEqual(board["owner"], "complex")
+        self.assertTrue(board["automatic"])
+        self.assertNotIn("stamps", board)
+        self.assertNotIn("11,hold", str(board))
+        body = {"op": "automation", "enabled": False, "revision": state["automation"]["revision"]}
+        await self.request("PATCH", path, 400, json={**body, "enabled": 0})
+        await self.request("PATCH", path, 400, json={**body, "sources": ["extra.csv"]})
+        changed = json.loads(await self.request("PATCH", path, json=body))
+        self.assertFalse(changed["automation"]["enabled"])
+        await self.request("PATCH", path, 409, json=body)
+        self.assertEqual((await self.turn("ordinary", "private", goal))["output"], "independent reply")
+        self.assertEqual(model.calls, 6)
+
     async def test_private_team_dispatch(self):
         path = "/api/me/workroom"
         if not hasattr(self.engine.extensions, "personal_workroom"):

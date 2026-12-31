@@ -169,6 +169,35 @@ class WorkroomCases(base.Acceptance):
             flush=True,
         )
 
+    async def test_real_automatic(self):
+        path = "/api/me/workroom"
+        for name, value in (("current.csv", 6), ("pending.csv", 7)):
+            await self.request("PATCH", path, json={
+                "op": "save", "name": name, "text": f"units,state\n{value},ready\n19,hold",
+                "revision": "",
+            })
+        direct = await self.turn("simple", "e2e-session", "Sum units in current.csv where state=ready")
+        self.assertEqual(direct["output"], "6")
+        self.assertFalse(self.model.calls)
+        answer = await self.turn("automatic", "e2e-session",
+            "Somma units in current.csv e pending.csv dove state=ready.")
+        self.assertEqual(answer["output"], "13")
+        (row,) = json.loads(await self.request("GET", path))["teams"]
+        self.assertTrue(row["automatic"])
+        self.assertEqual(row["owner"], "automatic")
+        self.assertEqual(row["state"], "review")
+        self.assertEqual(row["sources"], ["current.csv", "pending.csv"])
+        children = await self.service.runtime.services.store.children(row["owner"])
+        self.assertGreaterEqual(len({child.session_id for child in children}), 6)
+        self.assertEqual(row["spent"], len(self.model.calls))
+        if base.options.desktop:
+            await self._desktop("Automatic file analysis through private chat")
+            (accepted,) = json.loads(await self.request("GET", path))["teams"]
+            self.assertEqual(accepted["state"], "accepted")
+        print(json.dumps({"automatic":True, "sources":row["sources"], "direct":direct["output"],
+                          "answer":answer["output"],"children":len(children),
+                          "calls":len(self.model.calls),"desktop":bool(base.options.desktop)}),flush=True)
+
     async def test_real_team(self):
         await self.turn("before-team", "e2e-session", "Il mio briefing")
         self.assertFalse(self.model.calls)
@@ -316,7 +345,7 @@ if __name__ == "__main__":
     parser.add_argument("model")
     parser.add_argument(
         "--case",
-        choices=["workroom", "observations", "team", "selection", "all"],
+        choices=["workroom", "observations", "team", "selection", "automatic", "all"],
         default="all",
     )
     parser.add_argument(
@@ -329,14 +358,14 @@ if __name__ == "__main__":
     if base.options.desktop:
         result = unittest.TextTestRunner(verbosity=2).run(
             WorkroomCases(
-                "test_real_team" if base.options.case == "team" else "test_real_desktop"
+                "test_real_" + base.options.case if base.options.case in ("team", "automatic") else "test_real_desktop"
             )
         )
         sys.exit(not result.wasSuccessful())
     result = unittest.TextTestRunner(verbosity=2).run(
         unittest.TestSuite(
             WorkroomCases("test_real_" + name)
-            for name in ("workroom", "observations", "team", "selection")
+            for name in ("workroom", "observations", "team", "selection", "automatic")
             if base.options.case in ("all", name)
         )
     )

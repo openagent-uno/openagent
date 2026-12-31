@@ -362,6 +362,17 @@ function PrivateSpace({ scope }: { scope: ReturnType<typeof currentAgentScope> }
       </>}
       {tab === 'Teams' && data.teams && <>
         <Text style={styles.title}>Agent teams</Text>
+        {data.automation && <Card>
+          <Text style={styles.title}>Automatic analysis</Text>
+          <Text style={styles.detail}>{!data.automation.available ? 'Disabled by your server.' :
+            data.paused ? 'Private learning is paused.' :
+            data.automation.enabled ? 'On for new private requests.' : 'Off for new private requests.'}</Text>
+          <Text style={styles.detail}>Name your files in chat. A simple total can run locally. A comparison can use separate agents and reviewers, with up to {data.automation.budget} model calls. The configured model may receive source data.</Text>
+          <Text style={styles.detail}>Only authorized reads are available to automatic analysis. To stop work already in progress, pause that team.</Text>
+          {data.automation.available && action(data.automation.enabled ? 'Turn off automatic analysis' : 'Turn on automatic analysis',
+            { op: 'automation', enabled: !data.automation.enabled, revision: data.automation.revision },
+            undefined, data.paused && !data.automation.enabled)}
+        </Card>}
         <Text style={styles.detail}>Set one goal. The coordinator splits it into tasks, assigns agents and checks their results. Work continues on the server when you leave this screen.</Text>
         <Card>
           <Input label="What should the team deliver?" accessibilityLabel="Team goal" value={goal}

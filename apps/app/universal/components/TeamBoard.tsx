@@ -38,6 +38,9 @@ export default function TeamBoard({ team, session, busy, paused, submit }: Props
   return <Card rail={working}>
     <Text style={styles.status}>{team.state.toUpperCase()}  ·  {team.spent} of {team.budget} calls reserved</Text>
     <Text style={styles.goal}>{team.title}</Text>
+    {team.automatic && <Text style={styles.hint}>Started automatically from private chat</Text>}
+    {!!team.sources?.length && <Text selectable style={styles.hint}>Sources · {team.sources.join(' · ')}</Text>}
+    {team.state === 'unavailable' && <Text style={styles.hint}>A source changed or access was lost. Run a fresh analysis to review the current data.</Text>}
     {team.strategy === 'independent' && <Text style={styles.hint}>Two independent analyses check the same goal before synthesis.</Text>}
     {differs && <Text selectable style={[styles.text, { color: colors.warning }]}>
       Independent answers differ ({opinions[0].answer} / {opinions[1].answer}). Check the source before accepting the synthesis.

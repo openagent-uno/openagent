@@ -52,6 +52,13 @@ class ManagementGateway extends DeterministicGateway {
         for await (const chunk of request) payload += chunk;
         const change = JSON.parse(payload);
         this.changes.push(change);
+        if (change.op === 'automation') {
+          if (change.revision !== data.automation.revision) {
+            response.writeHead(409).end();
+            return;
+          }
+          data.automation = { ...data.automation, enabled: change.enabled, revision: 'next' };
+        }
         if (change.op === 'propose') data.methods = [{
           title: change.title, id: 'm', revision: 'v1', state: 'draft', draft: change.steps, active: [], previous: [],
           source: 'manual', health: { uses: 0, helpful: 0, failures: 0, corrections: 0, examples: 0 },
@@ -540,3 +547,50 @@ test('Team review exposes different independent answers before acceptance', asyn
   await expect(page.getByText(/^ACCEPTED\s+·/)).toBeVisible();
   expect(gateway.changes.at(-1)).toEqual({ op: 'team', key: 'group', revision: 'v3', action: 'accept' });
 });
+
+test('Automatic analysis shows source names and changes only future routing', async ({ management }) => {
+  const { page, gateway } = management;
+  const click = name => page.getByRole('button', { name, exact: true }).click({ timeout: 15000 });
+  gateway.workspace.automation = { enabled: true, available: true, budget: 13, revision: '' };
+  gateway.workspace.teams = [{
+    id: 'group', title: 'Compare two reports', context: '', revision: 't',
+    strategy: 'sources', automatic: true, sources: ['east.csv', 'west.csv'],
+    state: 'review', budget: 13, spent: 6, tasks: [],
+  }];
+  await page.goto(new URL('/chat?session=e2e-session', gateway.baseUrl).href);
+  await click('Memory');
+  await click('Private workspace');
+  await click('Teams');
+  await expect(page.getByText('Started automatically from private chat')).toBeVisible();
+  await expect(page.getByText('Sources · east.csv · west.csv')).toBeVisible();
+  await expect(page.getByText(/up to 13 model calls/)).toBeVisible();
+  await click('Turn off automatic analysis');
+  await expect(page.getByText('Off for new private requests.')).toBeVisible();
+  await click('Turn on automatic analysis');
+  await expect(page.getByText('On for new private requests.')).toBeVisible();
+  expect(gateway.changes).toEqual([
+    { op: 'automation', enabled: false, revision: '' },
+    { op: 'automation', enabled: true, revision: 'next' },
+  ]);
+});
+
+if (process.env.OPENAGENT_WORKROOM_MLX_ORIGIN) {
+  test('Automatic file analysis through private chat', async ({ management }) => {
+    const { page, gateway } = management;
+    const origin = process.env.OPENAGENT_WORKROOM_MLX_ORIGIN;
+    expect(origin).toMatch(/^http:\/\/127\.0\.0\.1:\d+$/);
+    gateway.modelOrigin = origin;
+    const click = name => page.getByRole('button', { name, exact: true }).click({ timeout: 15_000 });
+    await page.goto(new URL('/chat?session=e2e-session', gateway.baseUrl).href);
+    await click('Memory');
+    await click('Private workspace · 1 to review');
+    await click('Teams');
+    await expect(page.getByText('Started automatically from private chat')).toBeVisible();
+    await expect(page.getByText('Sources · current.csv · pending.csv')).toBeVisible();
+    await expect(page.getByText('13', { exact: true })).toBeVisible();
+    await click('Show details');
+    expect(await page.getByText(/^Agent .+ · reviewer /).count()).toBeGreaterThanOrEqual(3);
+    await click('Accept team result');
+    await expect(page.getByText(/^ACCEPTED\s+·/)).toBeVisible();
+  });
+}
