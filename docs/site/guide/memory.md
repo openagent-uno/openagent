@@ -211,7 +211,7 @@ can read your private copies and any read-only sources explicitly connected
 by your host. It cannot pick arbitrary paths or grant itself access. Changes
 to a source or loss of permission can invalidate results. Check important
 conclusions against the source files, especially decisions based on written
-constraints. The [paired trials](../../qualification/automatic-teams.md)
+constraints. The [paired trials](https://github.com/openagent-uno/openagent/blob/main/docs/qualification/automatic-teams.md)
 show examples of incorrect answers that passed model review.
 
 Select **Turn off automatic analysis** under **Teams**, or send
@@ -230,4 +230,4 @@ Servono almeno 20 posti e un ascensore. Iris ha 15 posti e un ascensore. Acero h
 
 The optional limit in parentheses defaults to 17 model calls. The supported range is 7 to 49. Each attempt reserves two calls, including review. Model planning reserves one. A simple choice with quantities in the same unit can use a fixed comparison plan and skip the planning call. The limit counts calls, so cost can vary with the amount of text. Rejected and interrupted attempts count against it. The team runs on the server when you leave this page. In the original private chat you can pause work or resume unfinished tasks if the budget allows. After a server interruption, allow up to 150 seconds for recovery to become available. Checked results are kept on resume.
 
-When the coordinator uses two independent analyses and they return different single-word answers, the board highlights both and shows the original input. Review it before confirming the synthesis. Each role uses the configured model in a separate session. Only the coordinator can use the authorized readers and calculator. Only provide information you want that model to process. Recheck important decisions before accepting them. Teams require a compatible Core and gateway with private learning and delegation enabled. See the [local qualification report](../../qualification/private-teams.md).
+When the coordinator uses two independent analyses and they return different single-word answers, the board highlights both and shows the original input. Review it before confirming the synthesis. Each role uses the configured model in a separate session. Only the coordinator can use the authorized readers and calculator. Only provide information you want that model to process. Recheck important decisions before accepting them. Teams require a compatible Core and gateway with private learning and delegation enabled. See the [local qualification report](https://github.com/openagent-uno/openagent/blob/main/docs/qualification/private-teams.md).
