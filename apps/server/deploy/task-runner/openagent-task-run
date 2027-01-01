@@ -4,11 +4,11 @@
 The runner composes only public product commands: ``openagent serve`` hosts
 the complete standalone agent (modules, sessions, delegation and the opted-in
 server host tools), ``openagent invite --ticket-only`` mints a single-use
-ticket, and ``openagent-cli connect --no-interactive`` joins as the first (owner) account,
-``openagent-cli request --batch-file`` applies optional setup through the
-public REST API (providers, models, MCP servers) and ``openagent-cli ask``
-submits one turn through the normal authenticated client path. Nothing here
-reimplements the agent loop or bypasses authorization.
+ticket, ``openagent-cli connect --no-interactive`` joins as the first (owner) account,
+and ``openagent-cli ask --job-file`` applies optional setup through the public
+REST API (providers, models, MCP servers) and submits one turn, over one
+connection of the normal authenticated client path. Nothing here reimplements
+the agent loop or bypasses authorization.
 
 The agent directory must be new or empty: it is created from the supplied
 configuration, used for one task and discarded by the caller (for example an
@@ -19,7 +19,7 @@ caller's storage.
 Inputs are consumed: the runner reads the configuration, setup batch and
 message into memory and unlinks them before the server starts, so no tool the
 agent runs can read the files that carried them. Setup and message reach the
-CLI on stdin, never through a file or argv. A read-only input (for example a
+CLI together on stdin, never through a file or argv. A read-only input (for example a
 Kubernetes Secret volume) fails the run before any agent turn; copy it into a
 private writable directory first, or pass ``--keep-inputs`` when the inputs
 hold no secrets.
@@ -34,11 +34,18 @@ import shutil
 import signal
 import subprocess
 import sys
+import threading
 import time
 from pathlib import Path
 
 RUNNER_HANDLE = "task-runner"
 EXIT_SETUP = 10
+# The runner stopped the client: the server was gone, or the client outlived its budget.
+EXIT_CLIENT_STOPPED = 11
+# How long a client may still report by itself after the server process ended.
+SERVER_GONE_GRACE = 15.0
+# What one setup request may take before the client gives up on it.
+SETUP_STEP_BUDGET = 300.0
 
 
 def _nothing_sent(stderr: str) -> bool:
@@ -110,6 +117,73 @@ def _stop(server: subprocess.Popen, grace: float) -> None:
         server.wait()
 
 
+def _run_client(command: list[str], env: dict, stdin: str, server: subprocess.Popen,
+                timeout: float) -> tuple[subprocess.CompletedProcess, str | None]:
+    """Run one client command, and stop waiting for it when the server is gone.
+
+    Returns the finished command and, when the runner had to stop it, why.
+    """
+    client = subprocess.Popen(command, env=env, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                              stderr=subprocess.PIPE, text=True)
+    output: list[str] = ["", ""]
+
+    def exchange() -> None:
+        # One call writes all of stdin and reads to the end. A call that is
+        # interrupted by a timeout does not resume writing before Python 3.13.
+        output[:] = client.communicate(stdin)
+
+    worker = threading.Thread(target=exchange, daemon=True)
+    worker.start()
+    deadline = time.monotonic() + timeout
+    gone_since = None
+    stopped = None
+    while worker.is_alive():
+        worker.join(0.2)
+        if server.poll() is not None and gone_since is None:
+            gone_since = time.monotonic()
+        # The client reports a lost turn itself when it still can.
+        reason = None
+        if gone_since is not None and time.monotonic() - gone_since > SERVER_GONE_GRACE:
+            reason = "server_exited"
+        elif time.monotonic() > deadline:
+            reason = "client_timeout"
+        if reason and worker.is_alive():
+            stopped = reason
+            client.kill()
+            worker.join()
+    if client.poll() is None:
+        # The exchange failed before the client ended. Never leave it running.
+        stopped = stopped or "client_timeout"
+        client.kill()
+        client.wait()
+    return subprocess.CompletedProcess(command, client.returncode, output[0], output[1]), stopped
+
+
+def _setup_error(setup) -> str | None:
+    """Why a setup batch cannot be sent, checked before the server starts."""
+    if not isinstance(setup, list) or not all(
+            isinstance(step, dict) and isinstance(step.get("method"), str)
+            and isinstance(step.get("path"), str) for step in setup):
+        return "--setup-file must be a JSON list of {method, path, body}"
+    for step in setup:
+        if step["method"].upper() not in {"GET", "POST", "PUT", "PATCH", "DELETE"}:
+            return "--setup-file has a step with an unsupported method"
+        if not step["path"].startswith("/api/"):
+            return "--setup-file paths must start with /api/"
+    return None
+
+
+def _client_error(stderr: str) -> dict | None:
+    """The stable error the client reported: code, retryability and requests sent."""
+    try:
+        error = json.loads(stderr.strip().splitlines()[-1])["error"]
+    except (ValueError, LookupError, TypeError):
+        return None
+    if not isinstance(error, dict):
+        return None
+    return {key: error[key] for key in ("code", "retryable", "requests_sent", "request_id") if key in error}
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--config", required=True, type=Path,
@@ -149,9 +223,16 @@ def main() -> int:
     config = consumed[0]
     try:
         message = consumed[1].decode("utf-8")
-        setup_batch = consumed[2].decode("utf-8") if args.setup_file else None
+        setup = json.loads(consumed[2].decode("utf-8")) if args.setup_file else []
     except UnicodeDecodeError:
         return _fail("--message-file and --setup-file must be UTF-8")
+    except json.JSONDecodeError:
+        return _fail("--setup-file must be JSON")
+    problem = _setup_error(setup)
+    if problem:
+        return _fail(problem)
+    # ASCII only, so the pipe's encoding cannot change what the client reads.
+    job = json.dumps({"message": message, "setup": setup})
     agent_dir.mkdir(parents=True, exist_ok=True, mode=0o700)
     config_path = agent_dir / "openagent.yaml"
     config_path.write_bytes(config)
@@ -179,7 +260,7 @@ def main() -> int:
                 return _fail(f"openagent serve exited with {server.returncode}; see {log_path}")
             if time.monotonic() - started > args.startup_timeout:
                 return _fail("openagent serve did not become reachable in time")
-            time.sleep(0.5)
+            time.sleep(0.05)
 
         invite = subprocess.run(
             ["openagent", "--agent-dir", str(agent_dir), "invite", "--first-user",
@@ -198,37 +279,23 @@ def main() -> int:
         if joined.returncode != 0:
             return _fail("the runner client could not join the disposable agent")
 
-        if setup_batch is not None:
-            while True:
-                setup = subprocess.run(
-                    ["openagent-cli", "request", "--batch-file", "-", "--handle", RUNNER_HANDLE],
-                    env=client_env, input=setup_batch, capture_output=True,
-                    text=True, timeout=args.startup_timeout,
-                )
-                # The gateway starts after the coordinator. Never repeat a batch that was partly sent.
-                if (setup.returncode == 0 or not _nothing_sent(setup.stderr) or server.poll() is not None
-                        or time.monotonic() - started > args.startup_timeout):
-                    break
-                time.sleep(1)
-            if setup.returncode != 0:
-                # Report status codes and gateway errors, never the request bodies.
-                try:
-                    results = json.loads(setup.stdout).get("results", [])
-                except (json.JSONDecodeError, AttributeError):
-                    results = []
-                summary = [{"path": r.get("path"), "status": r.get("status"),
-                            "error": (r.get("body") or {}).get("error") if isinstance(r.get("body"), dict) else r.get("error")}
-                           for r in results]
-                _write_result(args.output, {"status": "setup_failed", "exit_code": setup.returncode,
-                                            "setup": summary})
-                return setup.returncode or EXIT_SETUP
-
-        command = ["openagent-cli", "ask", "--message-file", "-",
-                   "--timeout", str(args.timeout), "--handle", RUNNER_HANDLE, "--json"]
+        # One client process applies the setup and sends the turn. The gateway
+        # starts after the coordinator, so the client keeps dialing it meanwhile.
+        command = ["openagent-cli", "ask", "--job-file", "-", "--timeout", str(args.timeout),
+                   "--handle", RUNNER_HANDLE, "--json"]
         if args.session:
             command += ["--session", args.session]
-        ask = subprocess.run(command, env=client_env, input=message,
-                             capture_output=True, text=True, timeout=args.timeout + 120)
+        while True:
+            wait = max(1.0, args.startup_timeout - (time.monotonic() - started))
+            ask, stopped = _run_client(
+                command + ["--wait-gateway", str(round(wait, 1))], client_env, job, server,
+                args.timeout + wait + SETUP_STEP_BUDGET * len(setup) + 120)
+            # Never repeat a job of which any request was sent.
+            if (ask.returncode == 0 or stopped or not _nothing_sent(ask.stderr)
+                    or server.poll() is not None
+                    or time.monotonic() - started > args.startup_timeout):
+                break
+            time.sleep(0.2)
         try:
             payload = json.loads(ask.stdout) if ask.stdout.strip() else {}
         except json.JSONDecodeError:
@@ -236,10 +303,20 @@ def main() -> int:
         if not isinstance(payload, dict):
             payload = {}
         payload.setdefault("status", "error")
-        payload["exit_code"] = ask.returncode
+        code = ask.returncode
+        if stopped:
+            payload.update(status="error", reason=stopped)
+            code = EXIT_CLIENT_STOPPED
+        elif code == 2 and "--job-file" in ask.stderr and "No such option" in ask.stderr:
+            return _fail("openagent-cli is older than this runner: it has no `ask --job-file`")
+        elif code and payload["status"] == "error" and (error := _client_error(ask.stderr)):
+            payload["error"] = error
+        if payload["status"] == "setup_failed" and not code:
+            code = EXIT_SETUP
+        payload["exit_code"] = code
         payload["duration_seconds"] = round(time.monotonic() - started, 3)
         _write_result(args.output, payload)
-        return ask.returncode
+        return code
     finally:
         _stop(server, grace=30)
 

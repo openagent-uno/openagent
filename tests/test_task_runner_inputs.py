@@ -33,7 +33,10 @@ signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))
 with open(os.path.join(agent_dir, "coordinator_addr.json"), "w") as f:
     f.write("{}")
 trigger = os.path.join(agent_dir, "tool-call")
+started = time.time()
 while not os.path.exists(trigger):
+    if os.environ.get("SERVER_EXITS_AFTER") and time.time() - started > float(os.environ["SERVER_EXITS_AFTER"]):
+        sys.exit(1)
     time.sleep(0.05)
 findings = {}
 for path in json.loads(os.environ["PROBE_PATHS"]):
@@ -52,25 +55,33 @@ import json, os, sys, time
 args = sys.argv[1:]
 probe = os.environ["PROBE_DIR"]
 def record(name):
+    time.sleep(float(os.environ.get("READS_AFTER", "0")))
     with open(os.path.join(probe, name + ".json"), "w") as f:
         json.dump({"argv": args, "stdin": sys.stdin.read()}, f)
 if args[0] == "connect":
     sys.exit(0)
-if args[0] == "request":
-    record("request")
-    counter = os.path.join(probe, "request-count")
+if args[0] == "ask":
+    record("ask")
+    counter = os.path.join(probe, "ask-count")
     count = int(open(counter).read()) + 1 if os.path.exists(counter) else 1
     with open(counter, "w") as f:
         f.write(str(count))
     if count <= int(os.environ.get("UNREACHABLE", "0")):
         sent = int(os.environ.get("REQUESTS_SENT", "0"))
-        error = {"code": "network_error", "requests_sent": sent, "retryable": True}
+        error = {"code": os.environ.get("ERROR_CODE", "network_error"), "requests_sent": sent,
+                 "retryable": os.environ.get("NOT_RETRYABLE") is None}
         print(json.dumps({"error": error}), file=sys.stderr)
         sys.exit(6)
-    print(json.dumps({"results": [{"path": "/api/providers", "status": 201}]}))
-    sys.exit(0)
-if args[0] == "ask":
-    record("ask")
+    if os.environ.get("SETUP_REFUSED"):
+        print(json.dumps({"status": "setup_failed", "text": "", "setup": [
+            {"method": "POST", "path": "/api/providers", "status": 400, "error": "bad"}]}))
+        sys.exit(int(os.environ["SETUP_REFUSED"]))
+    if os.environ.get("OLD_CLIENT"):
+        print("Usage: openagent-cli ask [OPTIONS]", file=sys.stderr)
+        print("Error: No such option: --job-file", file=sys.stderr)
+        sys.exit(2)
+    if os.environ.get("HANG"):
+        time.sleep(600)
     agent_dir = os.path.join(os.environ["TMPDIR"], "openagent-task", "agent")
     open(os.path.join(agent_dir, "tool-call"), "w").close()
     findings = os.path.join(probe, "tool-findings.json")
@@ -131,31 +142,136 @@ def test_a_tool_call_during_the_turn_cannot_read_the_inputs(harness):
     assert result["status"] == "ok" and result["exit_code"] == 0
 
 
-def test_setup_and_message_reach_the_cli_on_stdin_only(harness):
+def test_setup_and_message_reach_one_client_command_on_stdin_only(harness):
     done = _run(harness)
     assert done.returncode == 0, done.stderr
 
-    request = json.loads((harness["probe"] / "request.json").read_text())
     ask = json.loads((harness["probe"] / "ask.json").read_text())
-    assert request["argv"][:3] == ["request", "--batch-file", "-"]
-    assert json.loads(request["stdin"])[0]["body"]["api_key"] == SECRET
-    assert ask["argv"][:3] == ["ask", "--message-file", "-"]
-    assert ask["stdin"] == "Summarize the page."
-    for argv in (request["argv"], ask["argv"]):
-        assert not any(SECRET in item or str(harness["inputs"]) in item for item in argv)
+    assert ask["argv"][:3] == ["ask", "--job-file", "-"]
+    assert "--wait-gateway" in ask["argv"]
+    job = json.loads(ask["stdin"])
+    assert job["message"] == "Summarize the page."
+    assert job["setup"][0]["body"]["api_key"] == SECRET
+    assert not any(SECRET in item or str(harness["inputs"]) in item for item in ask["argv"])
+    assert (harness["probe"] / "ask-count").read_text() == "1"
+    assert not (harness["probe"] / "request.json").exists()
 
 
-def test_setup_waits_for_a_gateway_that_is_still_starting(harness):
+def test_the_job_waits_for_a_gateway_that_is_still_starting(harness):
     harness["env"]["UNREACHABLE"] = "2"
     done = _run(harness)
     assert done.returncode == 0, done.stderr
-    assert (harness["probe"] / "request-count").read_text() == "3"
+    assert (harness["probe"] / "ask-count").read_text() == "3"
 
 
-def test_setup_is_never_repeated_after_a_request_was_sent(harness):
+def test_the_job_is_never_repeated_after_a_request_was_sent(harness):
     harness["env"].update(UNREACHABLE="1", REQUESTS_SENT="1")
     assert _run(harness).returncode != 0
-    assert (harness["probe"] / "request-count").read_text() == "1"
+    assert (harness["probe"] / "ask-count").read_text() == "1"
+
+
+def test_a_refused_setup_is_the_result_and_the_turn_is_not_repeated(harness):
+    for client_code, runner_code in (("2", 2), ("0", 10)):
+        harness["env"]["SETUP_REFUSED"] = client_code
+        (harness["probe"] / "ask-count").unlink(missing_ok=True)
+        done = _run(harness, "--keep-inputs")
+        assert done.returncode == runner_code
+        result = json.loads((harness["tmp"] / "result.json").read_text())
+        assert result["status"] == "setup_failed" and result["exit_code"] == runner_code
+        assert result["setup"] == [{"method": "POST", "path": "/api/providers", "status": 400, "error": "bad"}]
+        assert (harness["probe"] / "ask-count").read_text() == "1"
+        import shutil
+        shutil.rmtree(harness["work"] / "openagent-task")
+
+
+def test_a_failure_that_is_not_worth_repeating_is_not_repeated(harness):
+    harness["env"].update(UNREACHABLE="5", NOT_RETRYABLE="1", ERROR_CODE="unauthorized")
+    done = _run(harness)
+    assert done.returncode == 6
+    assert (harness["probe"] / "ask-count").read_text() == "1"
+    result = json.loads((harness["tmp"] / "result.json").read_text())
+    assert result["status"] == "error"
+    assert result["error"] == {"code": "unauthorized", "retryable": False, "requests_sent": 0}
+
+
+def test_the_job_is_given_up_when_the_gateway_never_starts(harness):
+    harness["env"]["UNREACHABLE"] = "100000"
+    done = subprocess.run(
+        [sys.executable, str(RUNNER), "--config", str(harness["inputs"] / "openagent.yaml"),
+         "--message-file", str(harness["inputs"] / "message.txt"),
+         "--output", str(harness["tmp"] / "result.json"), "--startup-timeout", "3", "--timeout", "20"],
+        env=harness["env"], capture_output=True, text=True, timeout=60)
+    assert done.returncode == 6
+    assert 1 < int((harness["probe"] / "ask-count").read_text()) < 40
+    result = json.loads((harness["tmp"] / "result.json").read_text())
+    assert result["error"]["code"] == "network_error" and result["duration_seconds"] < 15
+
+
+def test_a_task_without_setup_sends_an_empty_setup_and_a_real_wait(harness):
+    inputs = harness["inputs"]
+    done = subprocess.run(
+        [sys.executable, str(RUNNER), "--config", str(inputs / "openagent.yaml"),
+         "--message-file", str(inputs / "message.txt"), "--output", str(harness["tmp"] / "result.json"),
+         "--startup-timeout", "20", "--timeout", "20"],
+        env=harness["env"], capture_output=True, text=True, timeout=60)
+    assert done.returncode == 0, done.stderr
+    ask = json.loads((harness["probe"] / "ask.json").read_text())
+    assert json.loads(ask["stdin"]) == {"message": "Summarize the page.", "setup": []}
+    assert float(ask["argv"][ask["argv"].index("--wait-gateway") + 1]) > 5
+
+
+def test_a_large_job_reaches_a_client_that_reads_late(harness):
+    big = [{"method": "POST", "path": "/api/providers", "body": {"api_key": SECRET, "note": "x" * 300_000}}]
+    (harness["inputs"] / "setup.json").write_text(json.dumps(big), encoding="utf-8")
+    harness["env"]["READS_AFTER"] = "1.5"
+    done = _run(harness)
+    assert done.returncode == 0, done.stderr
+    ask = json.loads((harness["probe"] / "ask.json").read_text())
+    assert len(json.loads(ask["stdin"])["setup"][0]["body"]["note"]) == 300_000
+
+
+def test_text_outside_ascii_reaches_the_client_whatever_the_pipe_encoding(harness):
+    (harness["inputs"] / "message.txt").write_text("Riassumi la pagina: è già così — 頁", encoding="utf-8")
+    harness["env"].update(LC_ALL="C", LANG="C", PYTHONUTF8="0")
+    done = _run(harness)
+    assert done.returncode == 0, done.stderr
+    ask = json.loads((harness["probe"] / "ask.json").read_text())
+    assert json.loads(ask["stdin"])["message"] == "Riassumi la pagina: è già così — 頁"
+    assert ask["stdin"].isascii()
+
+
+@pytest.mark.parametrize("setup", [{"method": "GET"}, [{"method": "GET", "path": "/etc/passwd"}],
+                                   [{"method": "TRACE", "path": "/api/models"}], ["GET /api/models"]])
+def test_a_setup_of_the_wrong_shape_stops_the_run_before_the_server(harness, setup):
+    (harness["inputs"] / "setup.json").write_text(json.dumps(setup), encoding="utf-8")
+    done = _run(harness)
+    assert done.returncode == 10 and "--setup-file" in done.stderr
+    assert not (harness["probe"] / "serve-started").exists()
+
+
+def test_an_older_client_is_named_as_the_cause(harness):
+    harness["env"]["OLD_CLIENT"] = "1"
+    done = _run(harness)
+    assert done.returncode == 10
+    assert "older than this runner" in done.stderr
+
+
+def test_a_setup_that_is_not_json_stops_the_run_before_the_server(harness):
+    (harness["inputs"] / "setup.json").write_text("{not json " + SECRET, encoding="utf-8")
+    done = _run(harness)
+    assert done.returncode == 10
+    assert "--setup-file must be JSON" in done.stderr and SECRET not in done.stderr + done.stdout
+    assert not (harness["probe"] / "serve-started").exists()
+
+
+def test_the_client_is_not_awaited_once_the_server_is_gone(harness):
+    harness["env"].update(HANG="1", SERVER_EXITS_AFTER="1")
+    done = _run(harness)
+    assert done.returncode == 11
+    result = json.loads((harness["tmp"] / "result.json").read_text())
+    assert result["status"] == "error" and result["reason"] == "server_exited"
+    assert result["exit_code"] == 11 and 15 < result["duration_seconds"] < 40
+    assert (harness["probe"] / "ask-count").read_text() == "1"
 
 
 def test_the_agent_directory_config_is_private_to_the_runner(harness):

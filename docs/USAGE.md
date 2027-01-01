@@ -71,13 +71,19 @@ use [`apps/server/deploy/task-runner`](../apps/server/deploy/task-runner/README.
 agent directory, joins it with the first-user invitation, applies optional
 REST setup and runs one turn with `openagent-cli ask`, then stops everything.
 The scripted building blocks are public commands: `openagent invite
---first-user --ticket-only`, `openagent-cli connect --no-interactive`,
-`openagent-cli request [--batch-file]` and `openagent-cli ask --json`.
-When `request` cannot reach the gateway, its error reports `requests_sent`.
-The runner repeats the setup while that is 0, until `--startup-timeout`; it
-never repeats a batch that was partly sent. It also does not repeat a setup that
-the gateway refused or that has no joined network: those errors are reported as
-not retryable.
+--first-user --ticket-only`, `openagent-cli connect --no-interactive` and
+`openagent-cli ask --job-file - --wait-gateway <seconds> --json`. A job file
+is a JSON object `{message, setup}`: `setup` is a list as for `request
+--batch-file`, applied over the same connection before the turn, so setup and
+turn cost one client start instead of two. `--wait-gateway` keeps dialing a
+gateway that is still starting, on the same connection to the network, until
+it answers or the wait ends; a gateway that answers with a refusal, such as a
+rejected certificate, is not dialed again. When `ask --json` cannot reach the
+gateway, its error reports `requests_sent`. The runner repeats the job while
+that is 0, until `--startup-timeout`; it never repeats a job of which a
+request was sent. A setup that the gateway refused ends the run with `status:
+setup_failed` and no turn. `openagent-cli request [--batch-file]` still
+applies REST calls on their own.
 
 The runner consumes its inputs: configuration, setup batch and message are
 read into memory and unlinked before the server starts, and setup and message

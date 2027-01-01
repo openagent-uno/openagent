@@ -59,6 +59,9 @@ _TERMINAL_FRAMES = frozenset({
 # The CLI deliberately remains a text/attachment surface.  Advertising this
 # explicitly lets a newer gateway keep Custom View markers out of terminal
 # replies while still delivering durable files and images.
+# How often a socket refused by a gateway that is still starting is dialed again.
+GATEWAY_DIAL_INTERVAL = 0.2
+
 CLI_CLIENT_CAPABILITIES = {
     "attachments": True,
     "ordered_parts": False,
@@ -435,10 +438,36 @@ class GatewayClient:
         """True while the underlying websocket is open."""
         return self._ws is not None and not self._ws.closed
 
-    async def connect(self) -> None:
+    async def connect(self, *, wait_seconds: float = 0.0) -> None:
+        """Open the gateway socket.
+
+        A gateway that is still starting drops the dial. ``wait_seconds``
+        keeps dialing it for that long on the same node and certificate.
+        Nothing has been sent when a dial fails, so repeating it is safe. A
+        gateway that answers with a refusal, such as a rejected certificate,
+        is not dialed again.
+        """
         self._session = aiohttp.ClientSession()
         try:
-            self._ws = await self._session.ws_connect(self.url)
+            deadline = time.monotonic() + wait_seconds
+            while True:
+                try:
+                    if wait_seconds:
+                        # One dial may not outlast the wait: a peer that accepts
+                        # and never answers would hold it for minutes.
+                        async with asyncio.timeout(max(1.0, deadline - time.monotonic())):
+                            self._ws = await self._session.ws_connect(self.url)
+                    else:
+                        self._ws = await self._session.ws_connect(self.url)
+                    break
+                except aiohttp.WSServerHandshakeError as refused:
+                    # The gateway answered. Only a server-side failure can pass.
+                    if refused.status < 500 or time.monotonic() >= deadline:
+                        raise
+                except (aiohttp.ClientConnectionError, ConnectionError, OSError, asyncio.TimeoutError):
+                    if time.monotonic() >= deadline:
+                        raise
+                await asyncio.sleep(GATEWAY_DIAL_INTERVAL)
             # Legacy AUTH frame is ignored by the new gateway, but sending
             # it costs nothing and keeps wire compatibility tests passing.
             await self._ws.send_json({"type": _P_AUTH, "client_id": "cli"})

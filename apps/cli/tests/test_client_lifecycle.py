@@ -42,6 +42,10 @@ class _WebSocket:
         return self.frames.pop(0)
 
 
+async def _noop(*_args, **_kwargs):
+    return None
+
+
 class _Session:
     def __init__(self, ws=None, block=False):
         self.ws = ws
@@ -171,6 +175,96 @@ class GatewayLifecycleTests(unittest.IsolatedAsyncioTestCase):
             with self.assertRaisesRegex(ConnectionError, "authentication failed"):
                 await client.connect()
         self.assertTrue(ws.closed)
+        self.assertTrue(session.closed)
+
+    async def test_a_gateway_that_is_still_starting_is_dialed_again_on_the_same_node(self):
+        class Refusing(_Session):
+            dials = 0
+
+            async def ws_connect(self, _url):
+                self.dials += 1
+                if self.dials < 3:
+                    raise aiohttp.ClientConnectionError("gateway not listening yet")
+                return self.ws
+
+        session = Refusing(_WebSocket({"type": "auth_ok", "agent_name": "a"}))
+        client = GatewayClient(url="ws://127.0.0.1:1/ws")
+        client._node = node = _Node()
+        with patch("openagent_cli.client.aiohttp.ClientSession", return_value=session), \
+                patch("openagent_cli.client.GATEWAY_DIAL_INTERVAL", 0.01), \
+                patch.object(GatewayClient, "_start_local_capabilities", new=_noop), \
+                patch.object(GatewayClient, "_listen", new=_noop):
+            await client.connect(wait_seconds=5)
+        self.assertEqual(session.dials, 3)
+        self.assertFalse(node.stopped)
+        self.assertFalse(session.closed)
+        await client.disconnect()
+
+    async def test_a_refused_gateway_fails_at_once_without_a_wait(self):
+        class Refusing(_Session):
+            dials = 0
+
+            async def ws_connect(self, _url):
+                self.dials += 1
+                raise aiohttp.ClientConnectionError("gateway not listening yet")
+
+        for wait, least in ((0.0, 1), (0.05, 2)):
+            session = Refusing()
+            client = GatewayClient(url="ws://127.0.0.1:1/ws")
+            with patch("openagent_cli.client.aiohttp.ClientSession", return_value=session), \
+                    patch("openagent_cli.client.GATEWAY_DIAL_INTERVAL", 0.01):
+                with self.assertRaises(aiohttp.ClientConnectionError):
+                    await client.connect(wait_seconds=wait)
+            self.assertGreaterEqual(session.dials, least)
+            if not wait:
+                self.assertEqual(session.dials, 1)
+            self.assertTrue(session.closed)
+
+    async def test_a_gateway_that_answers_with_a_refusal_is_not_dialed_again(self):
+        def handshake(status):
+            return aiohttp.WSServerHandshakeError(None, (), status=status, message="refused")
+
+        class Answering(_Session):
+            def __init__(self, statuses, ws=None):
+                super().__init__(ws)
+                self.statuses = list(statuses)
+                self.dials = 0
+
+            async def ws_connect(self, _url):
+                self.dials += 1
+                if self.statuses:
+                    raise handshake(self.statuses.pop(0))
+                return self.ws
+
+        for status in (401, 403, 404):
+            session = Answering([status, status, status])
+            client = GatewayClient(url="ws://127.0.0.1:1/ws")
+            with patch("openagent_cli.client.aiohttp.ClientSession", return_value=session), \
+                    patch("openagent_cli.client.GATEWAY_DIAL_INTERVAL", 0.01):
+                with self.assertRaises(aiohttp.WSServerHandshakeError):
+                    await client.connect(wait_seconds=5)
+            self.assertEqual(session.dials, 1, status)
+            self.assertTrue(session.closed)
+
+        session = Answering([503, 502], _WebSocket({"type": "auth_ok", "agent_name": "a"}))
+        client = GatewayClient(url="ws://127.0.0.1:1/ws")
+        with patch("openagent_cli.client.aiohttp.ClientSession", return_value=session), \
+                patch("openagent_cli.client.GATEWAY_DIAL_INTERVAL", 0.01), \
+                patch.object(GatewayClient, "_start_local_capabilities", new=_noop), \
+                patch.object(GatewayClient, "_listen", new=_noop):
+            await client.connect(wait_seconds=5)
+        self.assertEqual(session.dials, 3)
+        await client.disconnect()
+
+    async def test_one_dial_cannot_outlast_the_wait(self):
+        session = _Session(block=True)
+        client = GatewayClient(url="ws://127.0.0.1:1/ws")
+        started = asyncio.get_running_loop().time()
+        with patch("openagent_cli.client.aiohttp.ClientSession", return_value=session), \
+                patch("openagent_cli.client.GATEWAY_DIAL_INTERVAL", 0.01):
+            with self.assertRaises(asyncio.TimeoutError):
+                await client.connect(wait_seconds=0.2)
+        self.assertLess(asyncio.get_running_loop().time() - started, 5)
         self.assertTrue(session.closed)
 
     async def test_connect_cancellation_closes_session(self):

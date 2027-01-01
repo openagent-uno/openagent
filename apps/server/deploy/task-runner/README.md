@@ -11,12 +11,14 @@ server. It composes only public commands:
 2. `openagent invite --first-user --ticket-only`: the host-created first-user
    invitation, which makes the runner account the agent owner.
 3. `openagent-cli connect <ticket> --no-interactive` with a random password.
-4. `openagent-cli request --batch-file <setup>` (optional): providers, models,
-   MCP servers or other settings through the normal authenticated REST API.
-   `${N.key}` reuses a value from response `N`.
-5. `openagent-cli ask --message-file <task> --json`: one turn, same session and
-   tool behavior as an interactive chat.
-6. The server and every child process (MCP servers, browser) are stopped.
+4. `openagent-cli ask --job-file - --wait-gateway <seconds> --json`: one client
+   process applies the optional setup (providers, models, MCP servers or other
+   settings through the normal authenticated REST API; `${N.key}` reuses a
+   value from response `N`) and then sends one turn over the same connection,
+   with the same session and tool behavior as an interactive chat. The client
+   starts while the gateway is still starting and keeps dialing it. A setup
+   request that fails ends the run before any turn.
+5. The server and every child process (MCP servers, browser) are stopped.
 
 ```sh
 openagent-task-run --config /task/openagent.yaml --message-file /task/message.txt \
@@ -24,15 +26,23 @@ openagent-task-run --config /task/openagent.yaml --message-file /task/message.tx
 ```
 
 The result is the `ask --json` object (`status`, `text`, `model`,
-`attachments`, `session_id`) plus `exit_code` and `duration_seconds`. Setup
-failures report only paths, status codes and gateway errors.
+`attachments`, `session_id`) plus `exit_code` and `duration_seconds`. A setup
+that the gateway refused gives `status: setup_failed` with the method, path,
+status code and gateway error of each step, never a request body, and no turn
+is sent. A setup of the wrong shape stops the run with exit code 10 before the
+server starts. When the client could not finish, `error` carries its stable
+code, whether repeating is safe and how many requests it had sent. Exit code
+11 with `reason: server_exited` or `reason: client_timeout` means the runner
+stopped the client: the server process had ended 15 seconds before, or the
+client outlived the turn timeout, the startup wait and five minutes for each
+setup step.
 
 ## Input handoff
 
 The runner **consumes** its inputs. Before `openagent serve` starts it reads
 `--config`, `--setup-file` and `--message-file` into memory and unlinks them;
-the setup batch and the message reach `openagent-cli` on stdin
-(`--batch-file -`, `--message-file -`), never through a file or argv. When the
+the setup batch and the message reach `openagent-cli` together on stdin
+(`--job-file -`), never through a file or argv. When the
 agent turn begins, nothing the agent runs can find those files. If an input
 cannot be removed (for example a read-only Secret volume), the run fails with
 exit code 10 before the server starts: no agent turn ever sees a credential

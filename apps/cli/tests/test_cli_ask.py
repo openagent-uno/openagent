@@ -49,8 +49,15 @@ class _Client:
 def _opener(client):
     async def open_gateway(network, password, agent, *, principal_handle=None, quiet):
         client.opened = (network, password, agent, principal_handle)
+        client.opens = getattr(client, "opens", 0) + 1
         return client, object()
     return open_gateway
+
+
+JOB = {"message": "Summarize the report", "setup": [
+    {"method": "POST", "path": "/api/providers", "body": {"name": "local", "api_key": "sk-not-a-key"}},
+    {"method": "POST", "path": "/api/models", "body": {"provider_id": "${0.provider.id}", "model": "m"}},
+]}
 
 
 class CLIAskTests(unittest.TestCase):
@@ -95,6 +102,113 @@ class CLIAskTests(unittest.TestCase):
         self.assertEqual(client.request_ids, [payload["request_id"]])
         self.assertEqual(client.cancelled, [payload["request_id"]])
         self.assertTrue(client.disconnected)
+
+    def test_a_job_applies_its_setup_and_sends_the_turn_over_one_connection(self):
+        client = _Client()
+        with patch.object(main, "_open_gateway_for_rest", new=_opener(client)):
+            result = self.runner.invoke(main.cli, ["ask", "--job-file", "-", "--session", "s-3", "--json"],
+                                        input=json.dumps(JOB))
+        self.assertEqual(result.exit_code, 0, result.output)
+        self.assertEqual(client.opens, 1)
+        self.assertEqual([(m, p) for m, p, _ in client.requests],
+                         [("POST", "/api/providers"), ("POST", "/api/models")])
+        self.assertEqual(client.requests[1][2], {"provider_id": 7, "model": "m"})
+        self.assertEqual(client.sent, [("Summarize the report", "s-3")])
+        self.assertEqual(json.loads(result.output)["status"], "completed")
+        self.assertTrue(client.disconnected)
+
+    def test_a_refused_setup_sends_no_message_and_reports_no_body(self):
+        client = _Client()
+        job = {"message": "hi", "setup": [
+            {"method": "GET", "path": "/api/fail", "body": {"api_key": "sk-not-a-key"}},
+            {"method": "GET", "path": "/api/models"}]}
+        with patch.object(main, "_open_gateway_for_rest", new=_opener(client)):
+            result = self.runner.invoke(main.cli, ["ask", "--job-file", "-", "--json"], input=json.dumps(job))
+        self.assertEqual(result.exit_code, main.EXIT_INVALID_REQUEST, result.output)
+        payload = json.loads(result.output)
+        self.assertEqual(payload["status"], "setup_failed")
+        self.assertEqual(payload["setup"], [{"method": "GET", "path": "/api/fail", "status": 400, "error": "bad"}])
+        self.assertNotIn("sk-not-a-key", result.output)
+        self.assertEqual(len(client.requests), 1)
+        self.assertEqual(client.sent, [])
+        self.assertTrue(client.disconnected)
+
+    def test_a_job_that_did_not_reach_the_gateway_says_nothing_was_sent(self):
+        async def unreachable(*_args, **_kwargs):
+            raise ConnectionError("not listening yet")
+
+        class Dropped(_Client):
+            async def rest_request(self, method, path, data=None):
+                raise ConnectionError("dropped")
+
+        for opener, sent in ((unreachable, 0), (_opener(Dropped()), 1)):
+            with patch.object(main, "_open_gateway_for_rest", new=opener):
+                result = self.runner.invoke(main.cli, ["ask", "--job-file", "-", "--json"], input=json.dumps(JOB))
+            self.assertEqual(result.exit_code, main.EXIT_NETWORK)
+            error = json.loads(result.stderr)["error"]
+            self.assertEqual((error["retryable"], error["requests_sent"]), (True, sent))
+
+    def test_wait_gateway_reaches_the_connection_only_when_asked(self):
+        client = _Client()
+        seen = {}
+
+        async def open_gateway(network, password, agent, *, principal_handle=None, quiet, **extra):
+            seen.update(extra)
+            return client, object()
+
+        with patch.object(main, "_open_gateway_for_rest", new=open_gateway):
+            self.runner.invoke(main.cli, ["ask", "--message", "hi", "--json"])
+            self.assertEqual(seen, {})
+            result = self.runner.invoke(main.cli, ["ask", "--message", "hi", "--wait-gateway", "30", "--json"])
+        self.assertEqual(result.exit_code, 0, result.output)
+        self.assertEqual(seen, {"wait_seconds": 30.0})
+
+    def test_the_wait_reaches_the_dial_of_the_gateway(self):
+        waits = []
+
+        class Dialing(_Client):
+            async def connect(self, *, wait_seconds=0.0):
+                waits.append(wait_seconds)
+
+        async def from_network(**_kwargs):
+            return Dialing()
+
+        membership = type("Net", (), {"handle": "owner"})()
+        store = type("Store", (), {"active_network": "home"})()
+        with patch("openagent_cli.network.user_store.load", return_value=store), \
+                patch("openagent_cli.network.user_store.find", return_value=membership), \
+                patch("openagent_cli.client.GatewayClient.from_network", new=from_network):
+            for args in (["ask", "--message", "hi", "--json"],
+                         ["ask", "--message", "hi", "--wait-gateway", "12", "--json"]):
+                result = self.runner.invoke(main.cli, args)
+                self.assertEqual(result.exit_code, 0, result.output)
+        self.assertEqual(waits, [0.0, 12.0])
+
+    def test_a_refused_setup_without_json_names_the_step(self):
+        client = _Client()
+        job = {"message": "hi", "setup": [{"method": "GET", "path": "/api/fail"}]}
+        with patch.object(main, "_open_gateway_for_rest", new=_opener(client)):
+            result = self.runner.invoke(main.cli, ["ask", "--job-file", "-"], input=json.dumps(job))
+        self.assertEqual(result.exit_code, main.EXIT_INVALID_REQUEST)
+        self.assertIn("GET /api/fail answered 400", result.output)
+        self.assertEqual(client.sent, [])
+
+    def test_a_malformed_job_is_refused_before_anything_is_opened(self):
+        async def never(*_args, **_kwargs):
+            raise AssertionError("the gateway must not be opened")
+
+        bad = ("not json", json.dumps(["hi"]), json.dumps({"setup": []}), json.dumps({"message": " "}),
+               json.dumps({"message": "hi", "setup": [{"method": "GET", "path": "/etc/passwd"}]}),
+               json.dumps({"message": "hi", "setup": [{"method": "TRACE", "path": "/api/models"}]}),
+               json.dumps({"message": "hi", "setup": {"method": "GET"}}),
+               json.dumps({"message": "hi", "setup": {}}), json.dumps({"message": "hi", "setup": ""}),
+               json.dumps({"message": "hi", "set-up": []}))
+        with patch.object(main, "_open_gateway_for_rest", new=never):
+            for text in bad:
+                result = self.runner.invoke(main.cli, ["ask", "--job-file", "-"], input=text)
+                self.assertEqual(result.exit_code, 2, text)
+            result = self.runner.invoke(main.cli, ["ask", "--job-file", "-", "--message", "hi"], input=json.dumps(JOB))
+            self.assertEqual(result.exit_code, 2)
 
     def test_requires_exactly_one_message_source(self):
         result = self.runner.invoke(main.cli, ["ask"])

@@ -1074,6 +1074,7 @@ async def _open_gateway_for_rest(
     *,
     principal_handle: str | None = None,
     quiet: bool = False,
+    wait_seconds: float = 0.0,
 ):
     """Spin up an authed GatewayClient for one-shot REST calls.
 
@@ -1123,7 +1124,7 @@ async def _open_gateway_for_rest(
             password=password,
             target_agent_handle=target_agent_handle,
         )
-    await client.connect()
+    await client.connect(wait_seconds=wait_seconds)
     return client, net
 
 
@@ -1221,6 +1222,11 @@ async def _run_server_info_cli(
               help="Message text for one agent turn.")
 @click.option("--message-file", "message_file", type=click.File("r", encoding="utf-8"),
               default=None, help="Read the message from a UTF-8 file ('-' for stdin).")
+@click.option("--job-file", "job_file", type=click.File("r", encoding="utf-8"), default=None,
+              help="JSON object {message, setup} ('-' for stdin). `setup` is a list as for "
+                   "`request --batch-file`, applied over the same connection before the turn.")
+@click.option("--wait-gateway", "wait_gateway", type=click.FloatRange(min=0), default=0,
+              show_default=True, help="Seconds to keep dialing a gateway that is still starting.")
 @click.option("--session", "session_id", default=None,
               help="Session id to continue (default: a new unique session).")
 @click.option("--request-id", type=click.UUID, default=None,
@@ -1237,24 +1243,82 @@ async def _run_server_info_cli(
               help="Only needed when the cached device certificate is stale.")
 @click.option("--json", "as_json", is_flag=True,
               help="Emit stable machine-readable JSON.")
-def ask_cmd(message: str | None, message_file, session_id: str | None, request_id: uuid.UUID | None,
+def ask_cmd(message: str | None, message_file, job_file, wait_gateway: float,
+            session_id: str | None, request_id: uuid.UUID | None,
             timeout_seconds: float, network_name: str | None, agent_handle: str | None,
             principal_handle: str | None, password: str | None, as_json: bool):
     """Send one message, wait for the complete agent turn and exit.
 
     The turn runs with the same session, tools and policies as an interactive
     chat. Use it from scripts and unattended jobs; it never opens the REPL.
+
+    A job file also carries REST setup (providers, models, MCP servers). It is
+    applied first, over the same connection, and the turn is not sent when a
+    setup request fails.
     """
-    if (message is None) == (message_file is None):
-        raise click.UsageError("Provide exactly one of --message or --message-file")
-    text = message if message is not None else message_file.read()
+    if sum(source is not None for source in (message, message_file, job_file)) != 1:
+        raise click.UsageError("Provide exactly one of --message, --message-file or --job-file")
+    setup: list[dict] = []
+    if job_file is not None:
+        try:
+            job = json.load(job_file)
+        except json.JSONDecodeError as exc:
+            raise click.UsageError(f"--job-file is not JSON: {exc}")
+        if (not isinstance(job, dict) or not isinstance(job.get("message"), str)
+                or set(job) - {"message", "setup"}):
+            raise click.UsageError("--job-file must be an object {message, setup}")
+        text = job["message"]
+        setup = _checked_steps(job.get("setup", []), "the setup of --job-file")
+    else:
+        text = message if message is not None else message_file.read()
     if not text.strip():
         raise click.UsageError("The message is empty")
     _finish_remote_command(asyncio.run(_run_ask_cli(
         text, session_id or f"cli-ask-{uuid.uuid4().hex}", timeout_seconds,
         network_name, agent_handle, principal_handle, password, as_json,
-        request_id=str(request_id or uuid.uuid4()),
+        request_id=str(request_id or uuid.uuid4()), setup=setup, wait_gateway=wait_gateway,
     )))
+
+
+def _checked_steps(steps: Any, source: str) -> list[dict]:
+    """The REST steps of a batch, refused before anything is sent when one is malformed."""
+    if not isinstance(steps, list) or not all(
+        isinstance(step, dict) and isinstance(step.get("method"), str)
+        and isinstance(step.get("path"), str) for step in steps
+    ):
+        raise click.UsageError(f"{source} must be a list of {{method, path, body}}")
+    for step in steps:
+        if step["method"].upper() not in {"GET", "POST", "PUT", "PATCH", "DELETE"}:
+            raise click.UsageError(f"Unsupported method {step['method']}")
+        if not step["path"].startswith("/api/"):
+            raise click.UsageError("Paths must start with /api/")
+    return steps
+
+
+class _Sent:
+    """How many requests have left this process. Only at zero may a caller repeat them."""
+    count = 0
+
+
+async def _apply_steps(client, steps: list[dict], sent: _Sent) -> tuple[list[dict], int]:
+    """Send REST steps in order and stop at the first HTTP error. Returns results and exit code."""
+    bodies: list[Any] = []
+    results: list[dict] = []
+    for step in steps:
+        try:
+            data = _resolve_references(step.get("body"), bodies)
+        except (ValueError, IndexError) as exc:
+            results.append({"error": str(exc)})
+            return results, EXIT_INVALID_REQUEST
+        sent.count += 1
+        status, body = await client.rest_request(step["method"], step["path"], data)
+        bodies.append(body)
+        results.append({"method": step["method"].upper(), "path": step["path"],
+                        "status": status, "body": body})
+        if status >= 400:
+            return results, (EXIT_AUTH if status in {401, 403}
+                             else EXIT_INVALID_REQUEST if status < 500 else EXIT_SERVER)
+    return results, 0
 
 
 async def _run_ask_cli(
@@ -1268,16 +1332,38 @@ async def _run_ask_cli(
     as_json: bool,
     *,
     request_id: str | None = None,
+    setup: list[dict] | None = None,
+    wait_gateway: float = 0.0,
 ) -> int:
     client = None
     request_id = request_id or str(uuid.uuid4())
+    sent = _Sent()
     try:
         client, _net = await _open_gateway_for_rest(
             network_name, password, agent_handle,
             principal_handle=principal_handle, quiet=True,
+            **({"wait_seconds": wait_gateway} if wait_gateway else {}),
         )
         if client is None:
             raise _NotJoined("no active OpenAgent network")
+        if setup:
+            results, exit_code = await _apply_steps(client, setup, sent)
+            if exit_code:
+                # Status codes and gateway errors only: a body can echo a secret.
+                summary = [{"method": r.get("method"), "path": r.get("path"), "status": r.get("status"),
+                            "error": (r["body"].get("error") if isinstance(r.get("body"), dict)
+                                      else r.get("error"))} for r in results]
+                payload = {"session_id": session_id, "request_id": request_id,
+                           "status": "setup_failed", "text": "", "setup": summary}
+                if as_json:
+                    _json_output(payload)
+                else:
+                    last = summary[-1]
+                    where = (f"{last['method']} {last['path']} answered {last['status']}"
+                             if last.get("status") else str(last.get("error") or "a setup step is invalid"))
+                    console.print(Text(f"The setup stopped ({where}); no message was sent.", style="red"))
+                return exit_code
+        sent.count += 1
         try:
             reply = await asyncio.wait_for(
                 client.send_message(text, session_id, request_id=request_id), timeout=timeout_seconds,
@@ -1306,7 +1392,8 @@ async def _run_ask_cli(
             click.echo(payload["text"])
         return EXIT_SERVER if failed else 0
     except Exception as exc:
-        return _emit_remote_error(exc, as_json=as_json)
+        # A caller may repeat the job safely only when nothing was sent.
+        return _emit_remote_error(exc, as_json=as_json, requests_sent=sent.count)
     finally:
         if client is not None:
             await _disconnect_remote(client)
@@ -1457,11 +1544,6 @@ def request_cmd(method: str | None, path: str | None, data_file, batch_file,
             steps = json.load(batch_file)
         except json.JSONDecodeError as exc:
             raise click.UsageError(f"--batch-file is not JSON: {exc}")
-        if not isinstance(steps, list) or not all(
-            isinstance(step, dict) and isinstance(step.get("method"), str)
-            and isinstance(step.get("path"), str) for step in steps
-        ):
-            raise click.UsageError("--batch-file must be a list of {method, path, body}")
     else:
         if not method or not path:
             raise click.UsageError("Provide METHOD and PATH, or --batch-file")
@@ -1470,11 +1552,7 @@ def request_cmd(method: str | None, path: str | None, data_file, batch_file,
         except json.JSONDecodeError as exc:
             raise click.UsageError(f"--data-file is not JSON: {exc}")
         steps = [{"method": method, "path": path, "body": body}]
-    for step in steps:
-        if step["method"].upper() not in {"GET", "POST", "PUT", "PATCH", "DELETE"}:
-            raise click.UsageError(f"Unsupported method {step['method']}")
-        if not step["path"].startswith("/api/"):
-            raise click.UsageError("Paths must start with /api/")
+    steps = _checked_steps(steps, "--batch-file")
     _finish_remote_command(asyncio.run(_run_request_cli(
         steps, batch_file is not None, network_name, agent_handle, principal_handle, password,
     )))
@@ -1489,7 +1567,7 @@ async def _run_request_cli(
     password: str | None,
 ) -> int:
     client = None
-    requests_sent = 0
+    sent = _Sent()
     try:
         client, _net = await _open_gateway_for_rest(
             network_name, password, agent_handle,
@@ -1497,30 +1575,12 @@ async def _run_request_cli(
         )
         if client is None:
             raise _NotJoined("no active OpenAgent network")
-        bodies: list[Any] = []
-        results: list[dict] = []
-        exit_code = 0
-        for step in steps:
-            try:
-                data = _resolve_references(step.get("body"), bodies)
-            except (ValueError, IndexError) as exc:
-                results.append({"error": str(exc)})
-                exit_code = EXIT_INVALID_REQUEST
-                break
-            requests_sent += 1
-            status, body = await client.rest_request(step["method"], step["path"], data)
-            bodies.append(body)
-            results.append({"method": step["method"].upper(), "path": step["path"],
-                            "status": status, "body": body})
-            if status >= 400:
-                exit_code = (EXIT_AUTH if status in {401, 403}
-                             else EXIT_INVALID_REQUEST if status < 500 else EXIT_SERVER)
-                break
+        results, exit_code = await _apply_steps(client, steps, sent)
         _json_output({"results": results} if batch else results[0])
         return exit_code
     except Exception as exc:
         # A caller may repeat the batch safely only when nothing was sent.
-        return _emit_remote_error(exc, as_json=True, requests_sent=requests_sent)
+        return _emit_remote_error(exc, as_json=True, requests_sent=sent.count)
     finally:
         if client is not None:
             await _disconnect_remote(client)
