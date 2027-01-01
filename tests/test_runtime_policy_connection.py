@@ -2,8 +2,11 @@
 import asyncio
 from contextlib import closing
 import gc
+import json
 import os
 from pathlib import Path
+import queue
+import shutil
 import sqlite3
 import subprocess
 import sys
@@ -14,21 +17,36 @@ from types import SimpleNamespace
 import unittest
 from unittest import mock
 
+from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 from openagent_core.contracts import ExecutionContext, PrincipalRef, ResourceRef, RunRequest
+from openagent_core.engine import MemoryDB
+from openagent_identity.auth.middleware import NetworkAuthState
+from openagent_identity.coordinator.store import CoordinatorStore
 from openagent_storage_sqlite import SqliteRuntimeStore
 from openagent_server import runtime_access
 from openagent_server.runtime_access import NativeRuntimeAuthorizer, _PolicyReader
 
 # Windows refuses to rename or replace a file that SQLite has open.
 OPEN_FILES_CAN_BE_RENAMED = os.name != "nt"
+# How long after a change a file's times prove nothing yet (see _PolicyConnection._look).
+STAMP_STEP = runtime_access._STAMP_STEP
+
+
+def settled_at_once(test):
+    """Let a connection be kept from its first statement; the tests of the wait set it back."""
+    step = mock.patch.object(runtime_access, "_STAMP_STEP", 0.0)
+    step.start()
+    test.addCleanup(step.stop)
 
 
 class Request(dict):
-    def __init__(self, gateway, handle):
-        certificate = SimpleNamespace(network_id="network", handle=handle,
-                                      device_pubkey_hex=f"device-{handle}", capabilities=())
+    def __init__(self, gateway, handle, device=None, epoch=1):
+        certificate = SimpleNamespace(network_id="network", handle=handle, device_pubkey=device,
+                                      device_pubkey_hex=device.hex() if device else f"device-{handle}",
+                                      capabilities=())
         super().__init__(device_cert=certificate, network_id="network", user_handle=handle,
-                         client_id=f"device-{handle}", auth_kind="device_cert", device_auth_epoch=1)
+                         client_id=certificate.device_pubkey_hex, auth_kind="device_cert",
+                         device_auth_epoch=epoch)
         self.app = {"gateway": gateway}
 
 
@@ -66,8 +84,35 @@ async def ended(thread):
     return not thread.is_alive()
 
 
+class Jobs:
+    """The reading thread's queue, with a pause before a read is put and a call when none is found."""
+
+    def __init__(self, jobs, before_put=None, on_empty=None):
+        self.jobs, self.before_put, self.on_empty = jobs, before_put, on_empty
+
+    def put(self, item):
+        if item is not None and self.before_put is not None:
+            self.before_put()
+        self.jobs.put(item)
+
+    def get(self, timeout=None):
+        try:
+            return self.jobs.get(timeout=timeout)
+        except queue.Empty:
+            if self.on_empty is not None:
+                self.on_empty()
+            raise
+
+    def get_nowait(self):
+        return self.jobs.get_nowait()
+
+    def empty(self):
+        return self.jobs.empty()
+
+
 class KeptPolicyConnectionTests(unittest.IsolatedAsyncioTestCase):
     async def asyncSetUp(self):
+        settled_at_once(self)
         self.directory = tempfile.TemporaryDirectory()
         self.path = Path(self.directory.name) / "state.sqlite3"
         self.store = SqliteRuntimeStore(self.path)
@@ -111,6 +156,91 @@ class KeptPolicyConnectionTests(unittest.IsolatedAsyncioTestCase):
 
     def worker(self, policy=None):
         return (policy or self.policy)._policy_reader._worker
+
+    def fold(self, writer=None):
+        """Move every commit from the write-ahead log into the database file."""
+        busy, _log, _moved = (writer or self.writer).execute("PRAGMA wal_checkpoint(TRUNCATE)").fetchone()
+        self.assertEqual(busy, 0)
+
+    def grant_on_a_connection_of_its_own(self):
+        """What a connection opened for this one check reads."""
+        with closing(sqlite3.connect(self.path.as_uri() + "?mode=ro", uri=True)) as connection:
+            return connection.execute("SELECT permission FROM resource_acl WHERE principal_id='bob'").fetchall()
+
+    async def an_earlier_copy_without_the_grant(self):
+        backup = self.path.with_name("backup.sqlite3")
+        self.writer.execute(REVOKE_BOB)
+        self.fold()
+        shutil.copyfile(self.path, backup)
+        self.writer.execute(GRANT_BOB)
+        self.fold()
+        self.assertEqual(os.path.getsize(backup), os.path.getsize(self.path))
+        return backup
+
+    def write_over_the_database_file(self, backup):
+        file = os.stat(self.path).st_ino
+        shutil.copyfile(backup, self.path)
+        self.assertEqual(os.stat(self.path).st_ino, file)
+        self.assertEqual(self.grant_on_a_connection_of_its_own(), [])
+
+    async def test_an_earlier_copy_written_over_the_database_file_is_what_the_very_next_check_reads(self):
+        """The store and a writer stay connected, the log is folded: only the file's contents change."""
+        backup = await self.an_earlier_copy_without_the_grant()
+        opened = []
+        with policy_connections(opened.append):
+            await asyncio.sleep(0.05)
+            for _ in range(5):
+                self.assertTrue(await self.allowed())
+            self.assertEqual(len(opened), 1)  # A kept connection, as in production.
+            await asyncio.sleep(0.05)
+            self.write_over_the_database_file(backup)
+            before = len(opened)
+            self.assertFalse(await self.allowed())
+            self.assertEqual(len(opened), before + 1)  # Opened again once, for the whole check.
+
+    async def test_an_earlier_copy_written_the_moment_after_a_check_is_what_the_next_check_reads(self):
+        """No pause anywhere: the file's times may not have moved between the check and the copy."""
+        backup = await self.an_earlier_copy_without_the_grant()
+        with mock.patch.object(runtime_access, "_STAMP_STEP", STAMP_STEP):
+            for _ in range(10):
+                self.assertTrue(await self.allowed())
+                self.write_over_the_database_file(backup)
+                self.assertFalse(await self.allowed())
+                # Granted again on a connection that has read nothing of the file it replaces.
+                with closing(sqlite3.connect(self.path, isolation_level=None)) as writer:
+                    writer.execute(GRANT_BOB)
+                    self.fold(writer)
+
+    async def test_a_database_file_changed_a_moment_ago_costs_one_open_for_each_check(self):
+        """As in the seconds after a checkpoint. A check made several statements on its own connection too."""
+        self.fold()
+        status = os.stat(self.path)
+        changed = max(status.st_mtime_ns, status.st_ctime_ns) / 1e9
+        statements = []
+        opened = []
+        with policy_connections(lambda connection: (opened.append(connection),
+                                                    connection.set_trace_callback(statements.append))), \
+                mock.patch.object(runtime_access, "_STAMP_STEP", STAMP_STEP), \
+                mock.patch.object(runtime_access, "_now", lambda: changed + STAMP_STEP / 2):
+            for _ in range(5):
+                self.assertTrue(await self.allowed())
+        self.assertEqual(len(opened), 5)
+        self.assertGreater(len(statements), 5 * 2)
+
+    @unittest.skipIf(os.name == "nt", "a file's times can all be set back here")
+    async def test_an_earlier_copy_given_the_size_and_time_of_the_file_it_replaces_is_still_noticed(self):
+        """As a restore that keeps the time of change does: only the time of the write itself moves."""
+        backup = await self.an_earlier_copy_without_the_grant()
+        await asyncio.sleep(0.05)
+        for _ in range(3):
+            self.assertTrue(await self.allowed())
+        before = os.stat(self.path)
+        await asyncio.sleep(0.05)
+        self.write_over_the_database_file(backup)
+        os.utime(self.path, ns=(before.st_atime_ns, before.st_mtime_ns))
+        after = os.stat(self.path)
+        self.assertEqual((after.st_size, after.st_mtime_ns), (before.st_size, before.st_mtime_ns))
+        self.assertFalse(await self.allowed())
 
     async def test_twenty_checks_open_the_policy_database_once(self):
         opened = []
@@ -286,55 +416,12 @@ class KeptPolicyConnectionTests(unittest.IsolatedAsyncioTestCase):
                 self.assertTrue(done.wait(20), "the finalizer waited for a lock held by other code")
             self.assertTrue(await ended(thread))
 
-    async def test_a_closed_authorizer_leaves_folding_the_write_ahead_log_to_the_last_writer(self):
-        self.assertTrue(await self.allowed())
-        log = Path(str(self.path) + "-wal")
-        self.assertTrue(log.exists())
-        await self.policy.close()
-        self.writer.close()
-        store, self.store = self.store, None
-        await store.close()
-        # A read-only connection still open here would have kept the log on disk.
-        self.assertFalse(log.exists())
-
-    async def test_the_runtime_service_closes_the_policy_connection_whatever_else_fails(self):
-        from openagent_server.runtime_service import NativeRuntimeService
-
-        class Part:
-            def __init__(self, failure=None):
-                self.failure, self.closed = failure, 0
-
-            async def close(self):
-                self.closed += 1
-                if self.failure:
-                    raise RuntimeError(self.failure)
-
-        for failing in ("nothing", "project_tasks", "official_connectors", "runtime", "code_executor"):
-            with self.subTest(failing=failing):
-                policy = self.authorizer()
-                bob = await self.context(policy, "bob")
-                self.assertTrue(await policy.authorize(bob, "run.publish", SESSION))
-                thread = self.worker(policy)._thread
-                parts = {name: Part(name if name == failing else None)
-                         for name in ("project_tasks", "official_connectors", "runtime", "code_executor")}
-                service = SimpleNamespace(owner_learning=None, authorizer=policy, **parts)
-                if failing == "nothing":
-                    await NativeRuntimeService.close(service)
-                else:
-                    with self.assertRaisesRegex(RuntimeError, failing):
-                        await NativeRuntimeService.close(service)
-                if failing == "nothing":
-                    self.assertEqual([part.closed for part in parts.values()], [1, 1, 1, 1])
-                self.assertTrue(await ended(thread))
-                self.assertIsNone(self.worker(policy).connection._connection)
-                with self.assertRaisesRegex(ValueError, "no active connection"):
-                    await policy.authorize(bob, "run.publish", SESSION)
-
 
 class PolicyReaderTests(unittest.IsolatedAsyncioTestCase):
     """The reader on its own, over a small database in rollback-journal mode."""
 
     async def asyncSetUp(self):
+        settled_at_once(self)
         self.directory = tempfile.TemporaryDirectory()
         self.path = Path(self.directory.name) / "policy.sqlite3"
         self.create(self.path, "first", "second")
@@ -612,6 +699,475 @@ class PolicyReaderTests(unittest.IsolatedAsyncioTestCase):
         for answered, refusal in await asyncio.wait_for(asyncio.gather(*checks), 60):
             self.assertEqual(refusal, "no active connection")
         self.assertTrue(await ended(thread))
+
+    async def test_a_file_changed_less_than_a_stamp_step_ago_is_opened_for_every_check(self):
+        status = os.stat(self.path)
+        changed = max(status.st_mtime_ns, status.st_ctime_ns) / 1e9
+        opened = []
+        with policy_connections(opened.append), mock.patch.object(runtime_access, "_STAMP_STEP", STAMP_STEP):
+            with mock.patch.object(runtime_access, "_now", lambda: changed + STAMP_STEP / 2):
+                for _ in range(3):  # Reads that belong to no check.
+                    self.assertEqual(await self.notes(), ["first", "second"])
+                self.assertEqual(len(opened), 3)
+                one, other = object(), object()
+                for check, opens in ((one, 4), (other, 5), (one, 6)):
+                    for _ in range(3):  # The statements of one check share the connection opened for it.
+                        self.assertEqual(values(await self.reader.rows(NOTES, (), check)), ["first", "second"])
+                    self.assertEqual(len(opened), opens)
+                # Also within a check, a file that has visibly changed is opened again.
+                self.writer.execute("DELETE FROM note WHERE value='first'")
+                self.assertEqual(values(await self.reader.rows(NOTES, (), one)), ["second"])
+                self.assertEqual(len(opened), 7)
+                self.writer.execute("INSERT INTO note VALUES('first')")
+            self.assertEqual(await self.notes(), ["second", "first"])
+            opened.clear()
+            status = os.stat(self.path)
+            changed = max(status.st_mtime_ns, status.st_ctime_ns) / 1e9
+            with mock.patch.object(runtime_access, "_now", lambda: changed + STAMP_STEP / 2):
+                for _ in range(3):
+                    self.assertEqual(await self.notes(), ["second", "first"])
+            self.assertEqual(len(opened), 3)
+            with mock.patch.object(runtime_access, "_now", lambda: changed + STAMP_STEP * 2):
+                for _ in range(5):
+                    self.assertEqual(await self.notes(), ["second", "first"])
+            # Opened once more, on a look the file's times can be relied on, and kept.
+            self.assertEqual(len(opened), 4)
+
+    @unittest.skipIf(os.name == "nt", "a file's times can all be set back here")
+    async def test_a_file_written_just_now_with_an_old_time_of_change_is_not_relied_on_either(self):
+        long_ago = time.time() - 86400
+        os.utime(self.path, (long_ago, long_ago))
+        written = os.stat(self.path).st_ctime_ns / 1e9
+        opened = []
+        with policy_connections(opened.append), mock.patch.object(runtime_access, "_STAMP_STEP", STAMP_STEP), \
+                mock.patch.object(runtime_access, "_now", lambda: written + STAMP_STEP / 2):
+            for _ in range(3):
+                self.assertEqual(await self.notes(), ["first", "second"])
+        self.assertEqual(len(opened), 3)
+
+    async def test_a_lock_reported_with_an_extended_code_is_waited_for_like_any_other(self):
+        tried = []
+
+        class Recovering(sqlite3.Connection):
+            def execute(self, sql, parameters=()):
+                tried.append(sql)
+                if len(tried) <= 2:
+                    error = sqlite3.OperationalError("database is locked")
+                    error.sqlite_errorcode = getattr(sqlite3, "SQLITE_BUSY_RECOVERY", 261)
+                    raise error
+                return super().execute(sql, parameters)
+
+        with policy_connections(factory=Recovering):
+            self.assertEqual(await self.notes(), ["first", "second"])
+        self.assertEqual(tried, [NOTES] * 3)
+
+    async def test_a_close_that_runs_out_of_time_still_closes_and_the_next_close_waits_for_it(self):
+        reported = []
+        self.assertEqual(await self.notes(), ["first", "second"])
+        thread = self.worker._thread
+        with mock.patch.object(runtime_access, "_LOCK_WAIT", 60.0), \
+                mock.patch.object(threading, "excepthook", reported.append):
+            self.writer.execute("BEGIN EXCLUSIVE")
+            waiting = asyncio.create_task(self.reader.rows(NOTES))
+            while self.worker._running is None:
+                await asyncio.sleep(0.01)
+            with self.assertRaises(asyncio.TimeoutError):
+                await asyncio.wait_for(self.reader.close(), 0.2)
+            with self.assertRaisesRegex(ValueError, "no active connection"):
+                await self.reader.rows(NOTES)
+            again = asyncio.create_task(self.reader.close())
+            await asyncio.sleep(0.2)
+            self.assertFalse(again.done())  # The read asked before closing is still answered first.
+            self.writer.execute("DELETE FROM note WHERE value='first'")
+            self.writer.execute("COMMIT")
+            self.assertEqual(values(await asyncio.wait_for(waiting, 20)), ["second"])
+            await asyncio.wait_for(again, 20)  # Nobody cancelled this one.
+            self.assertTrue(await ended(thread))
+        self.assertEqual(reported, [])
+        self.assertIsNone(self.worker.connection._connection)
+        with self.assertRaisesRegex(ValueError, "no active connection"):
+            await self.reader.rows(NOTES)
+        await asyncio.wait_for(self.reader.close(), 20)
+
+    async def test_a_read_asked_while_the_idle_thread_gives_up_is_not_left_behind(self):
+        entered, release = threading.Event(), threading.Event()
+
+        def pause():
+            entered.set()
+            release.wait(20)
+
+        with mock.patch.object(runtime_access, "_IDLE_RELEASE", 0.2):
+            self.worker.jobs = Jobs(self.worker.jobs, before_put=pause)
+            asking = asyncio.create_task(asyncio.to_thread(self.worker.ask, NOTES, ()))
+            self.assertTrue(await asyncio.to_thread(entered.wait, 20))
+            await asyncio.sleep(0.6)  # The thread finds nothing to do and decides to end.
+            release.set()
+            read = await asking
+            self.assertEqual(values(await asyncio.wait_for(asyncio.wrap_future(read.done), 5)), ["first", "second"])
+
+    async def test_a_read_asked_before_closing_is_ahead_of_the_stop_signal(self):
+        entered, release = threading.Event(), threading.Event()
+
+        def pause():
+            entered.set()
+            release.wait(20)
+
+        self.worker.jobs = Jobs(self.worker.jobs, before_put=pause)
+        asking = asyncio.create_task(asyncio.to_thread(self.worker.ask, NOTES, ()))
+        self.assertTrue(await asyncio.to_thread(entered.wait, 20))
+        closing_worker = asyncio.create_task(asyncio.to_thread(self.worker.close))
+        await asyncio.sleep(0.3)
+        release.set()
+        read = await asking
+        self.assertEqual(values(await asyncio.wait_for(asyncio.wrap_future(read.done), 5)), ["first", "second"])
+        await asyncio.wait_for(asyncio.wrap_future(await closing_worker), 20)
+
+    async def test_a_read_that_arrives_as_the_idle_thread_gives_up_is_answered_by_it(self):
+        asked = []
+
+        def arrive():
+            if not asked:
+                asked.append(self.worker.ask(NOTES, ()))
+
+        with mock.patch.object(runtime_access, "_IDLE_RELEASE", 0.1):
+            self.worker.jobs = Jobs(self.worker.jobs, on_empty=arrive)
+            self.assertEqual(await self.notes(), ["first", "second"])
+            for _ in range(500):
+                if asked:
+                    break
+                await asyncio.sleep(0.01)
+            self.assertEqual(values(await asyncio.wait_for(asyncio.wrap_future(asked[0].done), 5)),
+                             ["first", "second"])
+
+    async def test_a_cancelled_check_never_aborts_the_statement_of_the_check_behind_it(self):
+        events = {name: (threading.Event(), threading.Event()) for name in ("first", "second")}
+
+        def hold(name):
+            entered, release = events[name]
+            entered.set()
+            release.wait(60)
+            return "held"
+
+        interrupt = self.worker.connection.interrupt
+
+        def interrupt_late():
+            # The cancelled statement ends on its own just before it would be
+            # aborted; the check behind it is the next thing the thread runs.
+            events["first"][1].set()
+            events["second"][0].wait(1)
+            interrupt()
+            events["second"][1].set()
+
+        with policy_connections(lambda connection: connection.create_function("hold", 1, hold)), \
+                mock.patch.object(self.worker.connection, "interrupt", interrupt_late):
+            first = asyncio.create_task(self.reader.rows("SELECT hold('first') AS value"))
+            self.assertTrue(await asyncio.to_thread(events["first"][0].wait, 20))
+            second = asyncio.create_task(self.reader.rows("SELECT hold('second') AS value"))
+            await asyncio.sleep(0.05)
+            first.cancel()
+            with self.assertRaises(asyncio.CancelledError):
+                await first
+            self.assertEqual(values(await asyncio.wait_for(second, 20)), ["held"])
+
+
+READ_IN_A_PROCESS_OF_ITS_OWN = """
+import json, sqlite3, sys
+try:
+    connection = sqlite3.connect(sys.argv[1], uri=True)
+    print(json.dumps([row[0] for row in connection.execute(sys.argv[2])]))
+except sqlite3.Error as error:
+    print(json.dumps(type(error).__name__ + ": " + str(error)))
+"""
+# The write fails when the change left the database unusable; what is read afterwards is compared all the same.
+WRITE_IN_A_PROCESS_OF_ITS_OWN = """
+import sqlite3, sys
+try:
+    connection = sqlite3.connect(sys.argv[1], isolation_level=None)
+    connection.execute("INSERT INTO note VALUES('later')")
+    connection.close()
+except sqlite3.Error:
+    pass
+"""
+
+
+def beside(path, suffix):
+    return Path(str(path) + suffix)
+
+
+def copy_over(source, target):
+    shutil.copyfile(source, target)
+
+
+def rename_over(source, target):
+    incoming = target.with_name(target.name + ".incoming")
+    shutil.copyfile(source, incoming)
+    os.replace(incoming, target)
+
+
+class ChangedFilesTests(unittest.IsolatedAsyncioTestCase):
+    """The database, its write-ahead log or the log's index changed by something other than SQLite.
+
+    The kept connection must answer as a connection opened for the check
+    alone. While another connection of this process stays on the database,
+    that is a new connection here (the connections of one process share the
+    log's index). When the kept connection is the only one here, it is a new
+    connection in a process of its own, which nothing kept can influence.
+    """
+
+    # (what happens, the change, whether another process then commits a row)
+    CHANGES = (
+        ("the database file is overwritten", lambda path, other: copy_over(other, path), False),
+        ("the database file is renamed into place", lambda path, other: rename_over(other, path), False),
+        ("the log is removed", lambda path, other: os.remove(beside(path, "-wal")), False),
+        ("the log is overwritten",
+         lambda path, other: copy_over(beside(other, "-wal"), beside(path, "-wal")), False),
+        ("the log is renamed into place",
+         lambda path, other: rename_over(beside(other, "-wal"), beside(path, "-wal")), False),
+        ("the index is removed", lambda path, other: os.remove(beside(path, "-shm")), False),
+        ("the index is renamed into place",
+         lambda path, other: rename_over(beside(other, "-shm"), beside(path, "-shm")), False),
+        ("the log and the index are removed",
+         lambda path, other: [os.remove(beside(path, suffix)) for suffix in ("-wal", "-shm")], False),
+        ("all three are overwritten",
+         lambda path, other: [copy_over(beside(other, suffix), beside(path, suffix))
+                              for suffix in ("", "-wal", "-shm")], False),
+        ("all three are renamed into place",
+         lambda path, other: [rename_over(beside(other, suffix), beside(path, suffix))
+                              for suffix in ("", "-wal", "-shm")], False),
+        ("the database file is overwritten and the log and the index are removed",
+         lambda path, other: [copy_over(other, path), os.remove(beside(path, "-wal")),
+                              os.remove(beside(path, "-shm"))], False),
+        ("nothing is changed and another process writes", lambda path, other: None, True),
+        ("the log is removed and another process writes",
+         lambda path, other: os.remove(beside(path, "-wal")), True),
+        ("the index is removed and another process writes",
+         lambda path, other: os.remove(beside(path, "-shm")), True),
+        ("the log and the index are removed and another process writes",
+         lambda path, other: [os.remove(beside(path, suffix)) for suffix in ("-wal", "-shm")], True),
+    )
+
+    def setUp(self):
+        settled_at_once(self)
+
+    @staticmethod
+    def database(path, *notes, folded):
+        writer = sqlite3.connect(path, isolation_level=None)
+        writer.execute("PRAGMA journal_mode=WAL")
+        writer.execute("CREATE TABLE note(value TEXT)")
+        writer.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+        for note in notes:
+            writer.execute("INSERT INTO note VALUES(?)", (note,))
+        if folded:
+            writer.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+        return writer
+
+    @staticmethod
+    def on_a_connection_of_its_own(path):
+        try:
+            with closing(sqlite3.connect(path.as_uri() + "?mode=ro", uri=True)) as connection:
+                return [row[0] for row in connection.execute(NOTES)]
+        except sqlite3.Error as error:
+            return f"{type(error).__name__}: {error}"
+
+    @staticmethod
+    def in_a_process_of_its_own(script, *arguments):
+        done = subprocess.run([sys.executable, "-c", script, *arguments],
+                              capture_output=True, text=True, timeout=120)
+        if done.returncode:
+            raise AssertionError(done.stderr)
+        return json.loads(done.stdout) if done.stdout.strip() else None
+
+    @staticmethod
+    async def on_the_kept_connection(reader):
+        try:
+            return values(await asyncio.wait_for(reader.rows(NOTES), 60))
+        except sqlite3.Error as error:
+            return f"{type(error).__name__}: {error}"
+
+    async def answers(self, change, *, folded, writer_stays, another_process_writes, other_notes=("old",)):
+        """What the kept connection and the connections opened for one check read after ``change``."""
+        with tempfile.TemporaryDirectory() as directory:
+            path, other = Path(directory) / "policy.sqlite3", Path(directory) / "other.sqlite3"
+            source = self.database(other, *other_notes, folded=folded)  # Stays open, so its log and index exist.
+            writer = self.database(path, "old", "new", folded=folded)
+            reader = _PolicyReader(path)
+            try:
+                self.assertEqual(await self.on_the_kept_connection(reader), ["old", "new"])
+                if not writer_stays:
+                    writer.close()
+                    writer = None
+                await asyncio.sleep(0.02)
+                change(path, other)
+                if another_process_writes:
+                    await asyncio.to_thread(self.in_a_process_of_its_own, WRITE_IN_A_PROCESS_OF_ITS_OWN, str(path))
+                here_before = self.on_a_connection_of_its_own(path)
+                kept = await self.on_the_kept_connection(reader)
+                here = self.on_a_connection_of_its_own(path)
+                elsewhere = await asyncio.to_thread(
+                    self.in_a_process_of_its_own, READ_IN_A_PROCESS_OF_ITS_OWN,
+                    path.as_uri() + "?mode=ro", NOTES)
+                return here_before, kept, here, elsewhere
+            finally:
+                await reader.close()
+                for connection in (writer, source):
+                    if connection is not None:
+                        try:
+                            connection.close()
+                        except sqlite3.Error:
+                            pass  # Its files were changed under it; the directory goes away next.
+
+    @unittest.skipUnless(OPEN_FILES_CAN_BE_RENAMED, "open database files cannot be replaced or removed here")
+    async def test_the_kept_connection_answers_as_a_connection_opened_for_the_check(self):
+        for name, change, another_process_writes in self.CHANGES:
+            for folded in (True, False):
+                for writer_stays in (True, False):
+                    with self.subTest(name, log_folded=folded, writer_stays=writer_stays):
+                        here_before, kept, here, elsewhere = await self.answers(
+                            change, folded=folded, writer_stays=writer_stays,
+                            another_process_writes=another_process_writes)
+                        self.assertEqual(kept, here)
+                        if writer_stays:
+                            self.assertEqual(kept, here_before)
+                        else:
+                            self.assertEqual(kept, elsewhere)
+
+    async def test_a_longer_log_of_another_database_written_over_the_log_is_read_as_a_new_connection_reads_it(self):
+        """Same file and no shorter: only the log's header tells that it is another log."""
+        def change(path, other):
+            self.assertGreater(os.path.getsize(beside(other, "-wal")), os.path.getsize(beside(path, "-wal")))
+            copy_over(beside(other, "-wal"), beside(path, "-wal"))
+
+        for writer_stays in (True, False):
+            with self.subTest(writer_stays=writer_stays):
+                here_before, kept, here, elsewhere = await self.answers(
+                    change, folded=False, writer_stays=writer_stays, another_process_writes=False,
+                    other_notes=[f"other {number}" for number in range(300)])
+                self.assertNotEqual(here_before, ["old", "new"])
+                self.assertEqual(kept, here)
+                if writer_stays:
+                    self.assertEqual(kept, here_before)
+                else:
+                    self.assertEqual(kept, elsewhere)
+
+    async def test_a_log_written_over_with_an_earlier_copy_of_itself_is_read_as_a_new_connection_reads_it(self):
+        """Same file, same header, fewer commits: the pages the kept connection has read are no longer there."""
+        for writer_stays in (True, False):
+            with self.subTest(writer_stays=writer_stays), tempfile.TemporaryDirectory() as directory:
+                path = Path(directory) / "policy.sqlite3"
+                log, earlier = beside(path, "-wal"), Path(directory) / "earlier-wal"
+                writer = self.database(path, "old", folded=False)
+                shutil.copyfile(log, earlier)
+                writer.execute("INSERT INTO note VALUES('new')")
+                reader = _PolicyReader(path)
+                try:
+                    self.assertEqual(await self.on_the_kept_connection(reader), ["old", "new"])
+                    if not writer_stays:
+                        writer.close()
+                        writer = None
+                    with open(log, "rb") as now, open(earlier, "rb") as then:
+                        self.assertEqual(now.read(32), then.read(32))
+                    self.assertLess(os.path.getsize(earlier), os.path.getsize(log))
+                    shutil.copyfile(earlier, log)
+                    here_before = self.on_a_connection_of_its_own(path)
+                    kept = await self.on_the_kept_connection(reader)
+                    self.assertNotEqual(kept, ["old", "new"])
+                    self.assertEqual(kept, self.on_a_connection_of_its_own(path))
+                    if writer_stays:
+                        self.assertEqual(kept, here_before)
+                    else:
+                        self.assertEqual(kept, await asyncio.to_thread(
+                            self.in_a_process_of_its_own, READ_IN_A_PROCESS_OF_ITS_OWN,
+                            path.as_uri() + "?mode=ro", NOTES))
+                finally:
+                    await reader.close()
+                    if writer is not None:
+                        try:
+                            writer.close()
+                        except sqlite3.Error:
+                            pass  # Its log was cut short under it.
+
+    async def test_a_database_file_overwritten_in_place_is_read_as_a_new_connection_reads_it(self):
+        """The one change an open database allows on every system."""
+        for folded in (True, False):
+            for writer_stays in (True, False):
+                with self.subTest(log_folded=folded, writer_stays=writer_stays):
+                    here_before, kept, here, _elsewhere = await self.answers(
+                        lambda path, other: copy_over(other, path), folded=folded,
+                        writer_stays=writer_stays, another_process_writes=False)
+                    self.assertEqual(kept, here)
+                    if writer_stays:
+                        self.assertEqual(kept, here_before)
+                    if folded:
+                        self.assertEqual(kept, ["old"])
+
+
+DEVICE = b"\x44" * 32
+
+
+@unittest.skipIf(os.name == "nt", "the gateway module does not load here")
+class RemovedDeviceTests(unittest.IsolatedAsyncioTestCase):
+    """The authorizer on its kept policy connection, behind the gateway's own device check."""
+
+    async def asyncSetUp(self):
+        from openagent_server.gateway.server import Gateway
+
+        settled_at_once(self)
+        self.directory = tempfile.TemporaryDirectory()
+        self.path = Path(self.directory.name) / "state.sqlite3"
+        self.store = SqliteRuntimeStore(self.path)
+        await self.store.start()
+        self.db = MemoryDB(str(Path(self.directory.name) / "roster.sqlite3"))
+        await self.db.connect()
+        self.roster = CoordinatorStore(self.db)
+        await self.roster.set_network_role(role="coordinator", network_id="network", name="test")
+        await self.roster.create_user(handle="bob", pake_record=b"never-published", pake_algo="fixture")
+        await self.roster.add_device(device_pubkey=DEVICE, user_handle="bob", label="laptop")
+        self.state = NetworkAuthState(coordinator_pubkey=Ed25519PrivateKey.generate().public_key(),
+                                      network_id="network", device_lookup=self.roster.get_active_device)
+        self.gateway = SimpleNamespace(agent=SimpleNamespace(name="test-agent"),
+                                       _network_state=SimpleNamespace(auth_state=self.state))
+        self.gateway._request_device_still_authorized = Gateway._request_device_still_authorized.__get__(self.gateway)
+        self.policy = NativeRuntimeAuthorizer(self.gateway, self.path)
+        alice = PrincipalRef("openagent", "network", "alice")
+        owner = ExecutionContext(alice, alice, alice, "session", "test-agent", (alice,))
+        await self.store.accept(RunRequest("seed", "session", "seed", "hello"), owner)
+        with closing(sqlite3.connect(self.path, isolation_level=None)) as writer:
+            writer.execute(GRANT_BOB)
+
+    async def asyncTearDown(self):
+        await self.policy.close()
+        await self.db.close()
+        await self.store.close()
+        self.directory.cleanup()
+
+    async def bob(self):
+        request = Request(self.gateway, "bob", DEVICE, self.state.device_epoch(DEVICE))
+        return await self.policy.context_for_identity(await self.policy.bind_request(request), "session")
+
+    async def allowed(self, context):
+        return await self.policy.authorize(context, "run.publish", SESSION)
+
+    async def test_a_device_removed_from_the_roster_is_denied_by_the_very_next_check(self):
+        opened = []
+        with policy_connections(opened.append):
+            bob = await self.bob()
+            for _ in range(5):
+                self.assertTrue(await self.allowed(bob))
+            self.assertEqual(len(opened), 1)  # The grant is still there, on the kept connection.
+            await self.roster.revoke_device(DEVICE)
+            self.assertFalse(await self.allowed(bob))
+            with self.assertRaises(PermissionError):
+                await self.bob()
+
+    async def test_a_suspended_owner_is_denied_by_the_very_next_check_and_signs_in_again_when_active(self):
+        bob = await self.bob()
+        self.assertTrue(await self.allowed(bob))
+        await self.roster.set_user_status("bob", "suspended")
+        self.assertFalse(await self.allowed(bob))
+        await self.roster.set_user_status("bob", "active")
+        # The request that was refused stays refused; a new one is checked afresh.
+        self.assertFalse(await self.allowed(bob))
+        self.assertTrue(await self.allowed(await self.bob()))
 
 
 if __name__ == "__main__":

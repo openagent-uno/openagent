@@ -738,11 +738,18 @@ class NativeRuntimeService:
                 if self.code_executor is not None:
                     await self.code_executor.close()
         finally:
-            # Whatever failed above, the policy connection closes before the
-            # database owner shuts down: see _PolicyReader.close.
-            authorizer = getattr(self, "authorizer", None)
-            if isinstance(authorizer, NativeRuntimeAuthorizer):
-                await authorizer.close()
+            # Last, so that every other part can still be authorized while it
+            # closes, and whatever failed above.
+            await self.close_policy_connection()
+
+    async def close_policy_connection(self):
+        """End the authorizer's database connection before the database owner shuts down.
+
+        See _PolicyReader.close. Every later check is refused.
+        """
+        authorizer = getattr(self, "authorizer", None)
+        if isinstance(authorizer, NativeRuntimeAuthorizer):
+            await authorizer.close()
 
     def revoke_connection(self, connection_id):
         if self.dashboards is not None:

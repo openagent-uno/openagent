@@ -177,13 +177,45 @@ fails the check. The device and delegation checks at the start and end of
 each authorization are unchanged; the coordinator's device lookup is the same
 live read, executed and fetched in one step.
 
-The connection is opened again before the next statement when the database
-path leads to another file: one renamed into place, or removed and created
-again. A file overwritten in place keeps its identity and is not detected.
-What a connection then returns is up to SQLite: in a trial, the kept
-connection of a database in rollback-journal mode returned the rows from
-before the overwrite while a new connection returned the new ones, and with a
-write-ahead log and a connected writer both returned the rows from before.
+A connection keeps the pages it has read and the files it has opened. SQLite
+keeps them current for changes made through SQLite, but not for files
+changed by anything else, which a connection opened for the check would
+read. So the files are looked at before every statement, and the connection
+is opened again when:
+
+- the database path leads to another file: one renamed into place, or removed
+  and created again;
+- the database file has another size or other times of change than when the
+  connection was opened, as after an earlier copy was written over it in
+  place;
+- the write-ahead log is another file, is gone, begins with another header
+  or is shorter than it was, as after a log was put in place, started over,
+  or written over with an earlier copy of itself;
+- the log's index is another file or is gone.
+
+File times move in steps, so a second write within the same step can leave
+them unchanged. A connection opened less than two seconds after the database
+file last changed is therefore used for the check it was opened for and no
+other, as a connection of that check's own was. In write-ahead mode the
+database file changes at a checkpoint; in rollback-journal mode it changes at
+every commit, and a database written at least every two seconds is opened
+for every check, as before.
+
+Not detected: a write-ahead log written over in place with an earlier copy
+of itself, the database file left alone, when a commit has made that log as
+long as it was before the next check looks at it. SQLite shares the log's
+index among the connections of one process. While another connection of the
+process stays on the database, a connection opened for the check reads
+through the same index as the kept one, also after the index was removed and
+another process wrote through a new one: neither reads that write.
+
+The kept connection holds the database file open until the authorizer has
+been idle for five seconds or is closed. On Windows the file cannot be
+replaced, removed or renamed in that time, and on every system a change away
+from write-ahead mode fails with "database is locked". The server's own
+store keeps the file open for as long as it runs, so this changes nothing
+for a running server. Tools and tests that create an authorizer and then
+replace its database close it first.
 
 A statement that meets a writer's lock is tried again for up to five seconds,
 the wait a connection of its own had, counted from the moment the check asked
@@ -197,10 +229,15 @@ After five seconds without a check the authorizer closes the connection and
 ends its reading thread, and the next check opens them again. When the
 runtime service closes, it closes the connection for good as its last step,
 also when an earlier step fails, and the authorizer refuses every later
-check. On a clean shutdown this happens before the database owner closes, so
-the last writer folds the write-ahead log into the database file. After any
-other stop the log stays beside the database file and SQLite reads it at the
-next open, as for every database in write-ahead mode.
+check. A gateway stop that fails, or that the server ends after its ten
+seconds, may not reach the runtime service. It closes the connection all the
+same, once the reads already asked for are answered, each of which waits for
+a writer's lock for at most five seconds. A close that is cancelled while it
+waits leaves the closing to finish, and a later close waits for it. In each
+of these cases the connection is closed before the database owner closes, so
+the last writer folds the write-ahead log into the database file. After a
+stop that does not get that far the log stays beside the database file and
+SQLite reads it at the next open, as for every database in write-ahead mode.
 
 ## Shared vault and audio services
 

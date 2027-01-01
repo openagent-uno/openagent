@@ -91,30 +91,87 @@ _LOCK_WAIT = 5.0
 _LOCK_PAUSES = (0.001, 0.002, 0.005, 0.01, 0.015, 0.02, 0.025, 0.025, 0.025, 0.05, 0.05, 0.1)
 # A reader nobody has asked for this long gives its thread and file back.
 _IDLE_RELEASE = 5.0
+# File systems stamp a file's changes in steps; the coarsest in common use
+# are this long (seconds). See _PolicyConnection._look.
+_STAMP_STEP = 2.0
+# The clock those stamps are compared with.
+_now = time.time
+
+
+def _inode(path: str) -> tuple[int, int] | None:
+    try:
+        status = os.stat(path)
+    except OSError:
+        return None
+    return status.st_dev, status.st_ino
+
+
+def _log_start(path: str) -> tuple[tuple[int, int, bytes] | None, int]:
+    """Which write-ahead log this is (the file, and the header naming its generation) and its length."""
+    try:
+        descriptor = os.open(path, os.O_RDONLY | getattr(os, "O_BINARY", 0))
+    except OSError:
+        return None, 0
+    try:
+        status = os.fstat(descriptor)
+        return (status.st_dev, status.st_ino, os.read(descriptor, 32)), status.st_size
+    except OSError:
+        return None, 0
+    finally:
+        os.close(descriptor)
 
 
 class _PolicyConnection:
     """The connection itself. Only the reading thread opens, uses and closes it."""
 
     def __init__(self, path: Path):
-        self._path = path
+        self._path = str(path)
+        self._log = self._path + "-wal"
+        self._index = self._path + "-shm"
         self._uri = path.as_uri() + "?mode=ro"
         self._connection: sqlite3.Connection | None = None
-        self._file: tuple[int, int] | None = None
+        self._files: tuple | None = None
+        self._settled = False
+        self._check: object | None = None
+        self._log_length = 0
         # Held while the connection is swapped, so an interrupt from another
         # thread never reaches a connection that is being closed.
         self._guard = threading.Lock()
 
-    def _current_file(self) -> tuple[int, int] | None:
+    def _look(self) -> tuple[tuple | None, bool, int]:
+        """What the database path leads to now, whether that can be relied on, and the log's length.
+
+        A connection keeps the pages it has read and the files it has opened.
+        SQLite keeps them current for changes made through SQLite. It cannot
+        for a database file written by anything else, or for a write-ahead
+        log or index that was removed or put in place under its name: a new
+        connection would read those, so this one is not used again. The
+        database file is known by its identity, size and times of change.
+        The log, which every commit appends to, is known by its identity and
+        its header, which changes when a log is started over; its index by
+        identity alone. A log of one header only grows, so one that is
+        shorter than it was has been written over with an earlier copy.
+
+        Times of change move in steps. A file written twice within one step
+        shows the same times after the second write, so a look taken within
+        a step of the last change proves nothing about the next one: the
+        connection opened on it serves the check it was opened for, as a
+        connection of that check's own did, and no other.
+        """
         try:
-            status = os.stat(self._path)
+            main = os.stat(self._path)
         except OSError:
-            return None
-        return status.st_dev, status.st_ino
+            return None, False, 0
+        log, length = _log_start(self._log)
+        files = (main.st_dev, main.st_ino, main.st_size, main.st_mtime_ns, main.st_ctime_ns,
+                 log, _inode(self._index))
+        changed = max(main.st_mtime_ns, main.st_ctime_ns) / 1e9
+        return files, _now() - changed >= _STAMP_STEP, length
 
     def discard(self) -> None:
         with self._guard:
-            connection, self._connection, self._file = self._connection, None, None
+            connection, self._connection, self._files = self._connection, None, None
+        self._check = None
         if connection is not None:
             connection.close()
 
@@ -125,8 +182,10 @@ class _PolicyConnection:
                 self._connection.interrupt()
 
     def rows(self, read: _Read) -> list[sqlite3.Row]:
-        current = self._current_file()
-        if self._connection is None or current is None or current != self._file:
+        current, settled, length = self._look()
+        relied_on = self._settled or (read.check is not None and read.check is self._check)
+        if (self._connection is None or current is None or current != self._files
+                or length < self._log_length or not relied_on):
             self.discard()
             # A missing or unreadable file fails here, as a fresh open did.
             # The wait for a lock is the loop below, which a check that no
@@ -134,7 +193,9 @@ class _PolicyConnection:
             connection = sqlite3.connect(self._uri, uri=True, timeout=0)
             connection.row_factory = sqlite3.Row
             with self._guard:
-                self._connection, self._file = connection, current
+                self._connection, self._files = connection, current
+            self._settled, self._check = settled, read.check
+        self._log_length = length
         try:
             # Time spent queued behind other reads is part of this read's wait.
             deadline = read.asked + _LOCK_WAIT
@@ -167,12 +228,14 @@ class _PolicyConnection:
 class _Read:
     """One statement a check is waiting for."""
 
-    __slots__ = ("done", "sql", "parameters", "asked", "abandoned")
+    __slots__ = ("done", "sql", "parameters", "check", "asked", "abandoned")
 
-    def __init__(self, sql: str, parameters):
+    def __init__(self, sql: str, parameters, check: object | None = None):
         self.done: Future = Future()
         self.sql = sql
         self.parameters = parameters
+        # What stands for the check this read belongs to, if it has said so.
+        self.check = check
         self.asked = time.monotonic()
         self.abandoned = False
 
@@ -197,8 +260,8 @@ class _PolicyWorker:
         self._closed = False
         self._stopped: Future | None = None
 
-    def ask(self, sql: str, parameters) -> _Read:
-        read = _Read(sql, parameters)
+    def ask(self, sql: str, parameters, check: object | None = None) -> _Read:
+        read = _Read(sql, parameters, check)
         with self._lock:
             if self._closed:
                 raise ValueError("no active connection")
@@ -225,6 +288,10 @@ class _PolicyWorker:
                 self._closed = True
                 if self._thread is not None:
                     self._stopped = Future()
+                    # Not cancellable: a close() that is cancelled while it
+                    # waits must leave the answer for the thread to give and
+                    # for the next close() to wait for.
+                    self._stopped.set_running_or_notify_cancel()
                     self.jobs.put(None)
             return self._stopped
 
@@ -297,23 +364,29 @@ class _PolicyReader:
     """One long-lived read-only connection to the product policy database.
 
     Opening a connection for every authorization costs a thread, a file open
-    and a parse of the whole schema: several milliseconds for a check that
-    reads one row. This keeps the connection and changes nothing a check can
-    observe:
+    and a parse of the whole schema: more than a millisecond for a check that
+    reads one row. This keeps the connection. Each statement is meant to be
+    answered as a connection opened for it would answer, and these are the
+    rules that see to it, with their limits:
 
     * Every statement runs to its end inside one call on the single reading
       thread: execute, fetch every row, close the cursor. No statement stays
       open between calls, and a statement that leaves a transaction open
       fails and closes the connection. So each statement starts its own read
-      and sees everything committed before it started, exactly like a
-      statement on a freshly opened connection. (An unfinished statement or
-      an open transaction would pin the connection to an older snapshot for
-      every later read.)
+      and sees everything committed before it started. (An unfinished
+      statement or an open transaction would pin the connection to an older
+      snapshot for every later read.)
     * No row, decision or identity is remembered. Every check reads again.
-    * A database file put in place under another inode (renamed over the
-      path, or removed and created again) is reopened before the next
-      statement, and a failed statement closes the connection. A file
-      overwritten in place under the same inode is not noticed here.
+    * The connection is opened again before a statement when the database
+      path, its write-ahead log or the log's index lead to other files, when
+      the database file was written by anything since the connection was
+      opened, and after a statement that failed. A database file written
+      less than ``_STAMP_STEP`` seconds ago is opened for every check: once
+      for the statements of one ``_PolicyReads``, which is what a check had
+      when it opened its own connection. See ``_PolicyConnection._look``.
+      Not noticed: a write-ahead log overwritten in place with an earlier
+      copy of itself, the database file left alone, once a commit has made
+      that log as long as it was before.
     * A statement waits for a writer's lock no longer than it did on a
       connection of its own, counted from when the check asked. Checks that
       queued behind one such wait do not each wait again, and none is failed
@@ -326,8 +399,8 @@ class _PolicyReader:
         self._worker = _PolicyWorker(path)
         self._finalizer = weakref.finalize(self, self._worker.jobs.put, None)
 
-    async def rows(self, sql: str, parameters=()) -> list[sqlite3.Row]:
-        read = self._worker.ask(sql, parameters)
+    async def rows(self, sql: str, parameters=(), check: object | None = None) -> list[sqlite3.Row]:
+        read = self._worker.ask(sql, parameters, check)
         try:
             return await asyncio.wrap_future(read.done)
         except asyncio.CancelledError:
@@ -365,6 +438,8 @@ class _PolicyReads:
 
     def __init__(self, reader: _PolicyReader):
         self._reader: _PolicyReader | None = reader
+        # Stands for this check where its reads are told apart from others'.
+        self._check = object()
 
     async def __aenter__(self):
         return self
@@ -375,7 +450,7 @@ class _PolicyReads:
     async def execute(self, sql: str, parameters=()) -> _Rows:
         if self._reader is None:
             raise ValueError("no active connection")
-        return _Rows(await self._reader.rows(sql, parameters))
+        return _Rows(await self._reader.rows(sql, parameters, self._check))
 
 
 class NativeRuntimeAuthorizer:

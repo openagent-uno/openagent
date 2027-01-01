@@ -1297,6 +1297,17 @@ class Gateway:
 
     async def stop(self) -> None:
         try:
+            await self._stop_parts()
+        finally:
+            # A stop that failed or ran out of time did not reach the runtime
+            # service, which is then still here. Its policy connection closes
+            # all the same, before the database owner shuts down.
+            close = getattr(getattr(self, "runtime_service", None), "close_policy_connection", None)
+            if close is not None:
+                await close()
+
+    async def _stop_parts(self) -> None:
+        try:
             from openagent_dashboards.service import service_for_gateway
 
             await service_for_gateway(self).close()

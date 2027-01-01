@@ -1,9 +1,11 @@
 import asyncio
 from dataclasses import replace
+import os
 from pathlib import Path
 from types import SimpleNamespace
 import tempfile
 import unittest
+from unittest import mock
 
 from openagent_core.contracts import IdempotencyConflict, PrincipalRef, ResourceRef
 from openagent_core.core.on_behalf_context import (
@@ -66,6 +68,7 @@ class RuntimeServiceTests(unittest.IsolatedAsyncioTestCase):
             agent=self.agent, _request_device_still_authorized=authorized
         )
         self.service = NativeRuntimeService(self.gateway, self.agent)
+        self.closed = False
         await self.service.start()
         self.identity = await self.service.authorizer.bind_request(
             Request(self.gateway, "alice")
@@ -74,8 +77,59 @@ class RuntimeServiceTests(unittest.IsolatedAsyncioTestCase):
 
     async def asyncTearDown(self):
         reset_on_behalf_identity(self.token)
-        await self.service.close()
+        if not self.closed:
+            await self.service.close()
         self.directory.cleanup()
+
+    async def policy_read(self):
+        return [tuple(row) for row in await self.service.authorizer._policy_reader.rows("SELECT 1")]
+
+    async def test_closing_ends_the_policy_connection_as_its_last_step(self):
+        """Every part of the service can still be authorized while it closes."""
+        self.assertEqual(await self.policy_read(), [(1,)])
+        thread = self.service.authorizer._policy_reader._worker._thread
+        order = []
+
+        def watched(name, close):
+            async def closing():
+                self.assertEqual(await self.policy_read(), [(1,)])
+                order.append(name)
+                await close()
+                self.assertEqual(await self.policy_read(), [(1,)])
+            return closing
+
+        names = [name for name in ("project_tasks", "official_connectors", "runtime", "code_executor")
+                 if getattr(self.service, name) is not None]
+        self.assertIn("official_connectors", names)
+        self.assertIn("runtime", names)
+        for name in names:
+            part = getattr(self.service, name)
+            part.close = watched(name, part.close)
+        await self.service.close()
+        self.closed = True
+        self.assertEqual(order, names)
+        await asyncio.to_thread(thread.join, 20)
+        self.assertFalse(thread.is_alive())
+        with self.assertRaisesRegex(ValueError, "no active connection"):
+            await self.policy_read()
+
+    async def test_a_part_that_fails_to_close_does_not_keep_the_policy_connection_open(self):
+        self.assertEqual(await self.policy_read(), [(1,)])
+        thread = self.service.authorizer._policy_reader._worker._thread
+        close = self.service.runtime.close
+
+        async def failing():
+            await close()
+            raise RuntimeError("the runtime did not close")
+
+        self.service.runtime.close = failing
+        with self.assertRaisesRegex(RuntimeError, "the runtime did not close"):
+            await self.service.close()
+        self.closed = True
+        await asyncio.to_thread(thread.join, 20)
+        self.assertFalse(thread.is_alive())
+        with self.assertRaisesRegex(ValueError, "no active connection"):
+            await self.policy_read()
 
     async def test_redelivered_whatsapp_text_reuses_the_durable_turn(self):
         from dataclasses import replace
@@ -321,3 +375,78 @@ class RuntimeServiceTests(unittest.IsolatedAsyncioTestCase):
                 session_id="durable",
                 run_id="durable-request",
             )
+
+
+@unittest.skipIf(os.name == "nt", "the gateway module does not load here")
+class GatewayStopTests(unittest.IsolatedAsyncioTestCase):
+    """A real gateway over a real runtime service and the database owner's own connection."""
+
+    async def asyncSetUp(self):
+        from openagent_core.memory.db import MemoryDB
+        from openagent_server.gateway.server import Gateway
+
+        self.directory = tempfile.TemporaryDirectory()
+        self.path = Path(self.directory.name) / "state.sqlite3"
+        self.agent = FakeAgent(self.path)
+        self.agent.product_environment = {}
+        self.agent.memory_db = self.database = MemoryDB(str(self.path))
+        await self.database.connect()
+        state = SimpleNamespace(identity=SimpleNamespace(public_hex="fixture"), network_name="network",
+                                role="coordinator")
+        self.gateway = Gateway(self.agent, state)
+
+        async def authorized(request, certificate):
+            return True
+
+        self.gateway._request_device_still_authorized = authorized
+        self.gateway.runtime_service = self.service = NativeRuntimeService(self.gateway, self.agent)
+        await self.service.start()
+        self.reader = self.service.authorizer._policy_reader
+        await self.reader.rows("SELECT 1")
+        self.thread = self.reader._worker._thread
+
+    async def asyncTearDown(self):
+        if self.gateway.runtime_service is not None:
+            await self.gateway.stop()
+        if self.database is not None:
+            await self.database.close()
+        self.directory.cleanup()
+
+    async def policy_connection_is_closed(self):
+        await asyncio.to_thread(self.thread.join, 20)
+        self.assertFalse(self.thread.is_alive())
+        self.assertIsNone(self.reader._worker.connection._connection)
+        with self.assertRaisesRegex(ValueError, "no active connection"):
+            await self.reader.rows("SELECT 1")
+
+    async def test_after_the_gateway_stops_the_database_owner_is_the_last_connection_and_folds_the_log(self):
+        log = Path(str(self.path) + "-wal")
+        self.assertTrue(log.exists())
+        await self.gateway.stop()
+        self.assertIsNone(self.gateway.runtime_service)
+        await self.policy_connection_is_closed()
+        database, self.database = self.database, None
+        await database.close()
+        # A connection still open here, even a read-only one, would have kept the log on disk.
+        self.assertFalse(log.exists())
+
+    async def test_a_gateway_stop_that_runs_out_of_time_still_closes_the_policy_connection(self):
+        async def never():
+            await asyncio.Event().wait()
+
+        with mock.patch.object(self.gateway.sessions, "shutdown", never):
+            with self.assertRaises(asyncio.TimeoutError):
+                await asyncio.wait_for(self.gateway.stop(), 0.3)
+        # The stop never reached the runtime service, which is still there.
+        self.assertIs(self.gateway.runtime_service, self.service)
+        await self.policy_connection_is_closed()
+
+    async def test_a_gateway_stop_that_fails_still_closes_the_policy_connection(self):
+        async def failing():
+            raise RuntimeError("the sessions did not shut down")
+
+        with mock.patch.object(self.gateway.sessions, "shutdown", failing):
+            with self.assertRaisesRegex(RuntimeError, "the sessions did not shut down"):
+                await self.gateway.stop()
+        self.assertIs(self.gateway.runtime_service, self.service)
+        await self.policy_connection_is_closed()
