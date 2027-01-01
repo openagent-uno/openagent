@@ -68,7 +68,7 @@ export default function TeamBoard({ team, session, busy, paused, submit }: Props
                 </Text>
                 {!!task.feedback && <Text selectable style={styles.hint}>{task.feedback}</Text>}
                 {detail && task.attempts.map(a => <Text style={styles.hint} key={a.worker}>
-                  Agent {a.worker.slice(-6)} · reviewer {a.reviewer.slice(-6)}
+                  Agent {a.worker.slice(-6)}{a.reviewer ? ' · reviewer ' + a.reviewer.slice(-6) : ''}
                 </Text>)}
                 {detail && !!task.answer && task !== result && <Text selectable style={styles.text}>{task.answer}</Text>}
               </View>;
