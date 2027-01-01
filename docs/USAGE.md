@@ -73,6 +73,9 @@ REST setup and runs one turn with `openagent-cli ask`, then stops everything.
 The scripted building blocks are public commands: `openagent invite
 --first-user --ticket-only`, `openagent-cli connect --no-interactive`,
 `openagent-cli request [--batch-file]` and `openagent-cli ask --json`.
+When `request` cannot reach the gateway, its error reports `requests_sent`.
+The runner repeats the setup while that is 0, until `--startup-timeout`; it
+never repeats a batch that was partly sent.
 
 The runner consumes its inputs: configuration, setup batch and message are
 read into memory and unlinked before the server starts, and setup and message

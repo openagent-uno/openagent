@@ -58,6 +58,15 @@ if args[0] == "connect":
     sys.exit(0)
 if args[0] == "request":
     record("request")
+    counter = os.path.join(probe, "request-count")
+    count = int(open(counter).read()) + 1 if os.path.exists(counter) else 1
+    with open(counter, "w") as f:
+        f.write(str(count))
+    if count <= int(os.environ.get("UNREACHABLE", "0")):
+        sent = int(os.environ.get("REQUESTS_SENT", "0"))
+        error = {"code": "network_error", "requests_sent": sent, "retryable": True}
+        print(json.dumps({"error": error}), file=sys.stderr)
+        sys.exit(6)
     print(json.dumps({"results": [{"path": "/api/providers", "status": 201}]}))
     sys.exit(0)
 if args[0] == "ask":
@@ -134,6 +143,19 @@ def test_setup_and_message_reach_the_cli_on_stdin_only(harness):
     assert ask["stdin"] == "Summarize the page."
     for argv in (request["argv"], ask["argv"]):
         assert not any(SECRET in item or str(harness["inputs"]) in item for item in argv)
+
+
+def test_setup_waits_for_a_gateway_that_is_still_starting(harness):
+    harness["env"]["UNREACHABLE"] = "2"
+    done = _run(harness)
+    assert done.returncode == 0, done.stderr
+    assert (harness["probe"] / "request-count").read_text() == "3"
+
+
+def test_setup_is_never_repeated_after_a_request_was_sent(harness):
+    harness["env"].update(UNREACHABLE="1", REQUESTS_SENT="1")
+    assert _run(harness).returncode != 0
+    assert (harness["probe"] / "request-count").read_text() == "1"
 
 
 def test_the_agent_directory_config_is_private_to_the_runner(harness):

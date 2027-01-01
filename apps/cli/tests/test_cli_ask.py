@@ -133,6 +133,21 @@ class CLIAskTests(unittest.TestCase):
         self.assertEqual(result.exit_code, main.EXIT_INVALID_REQUEST, result.output)
         self.assertEqual(len(client.requests), 1)
 
+    def test_a_lost_connection_reports_how_many_requests_were_sent(self):
+        async def unreachable(*_args, **_kwargs):
+            raise ConnectionError("not listening yet")
+
+        class Dropped(_Client):
+            async def rest_request(self, method, path, data=None):
+                raise ConnectionError("dropped")
+
+        steps = json.dumps([{"method": "POST", "path": "/api/providers"}])
+        for opener, sent in ((unreachable, 0), (_opener(Dropped()), 1)):
+            with patch.object(main, "_open_gateway_for_rest", new=opener):
+                result = self.runner.invoke(main.cli, ["request", "--batch-file", "-"], input=steps)
+            self.assertEqual(result.exit_code, main.EXIT_NETWORK)
+            self.assertEqual(json.loads(result.stderr)["error"]["requests_sent"], sent)
+
     def test_request_rejects_paths_outside_the_api(self):
         result = self.runner.invoke(main.cli, ["request", "GET", "/etc/passwd"])
         self.assertEqual(result.exit_code, 2)

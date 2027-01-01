@@ -497,9 +497,9 @@ def _remote_error_details(exc: BaseException) -> tuple[int, str, bool, str | Non
     return EXIT_SERVER, "internal_error", False, None
 
 
-def _emit_remote_error(exc: BaseException, *, as_json: bool) -> int:
+def _emit_remote_error(exc: BaseException, *, as_json: bool, **facts: Any) -> int:
     exit_code, error_code, retryable, request_id = _remote_error_details(exc)
-    error = {"code": error_code, "retryable": retryable}
+    error = {"code": error_code, "retryable": retryable, **facts}
     if request_id:
         error["request_id"] = request_id
     if as_json:
@@ -1483,6 +1483,7 @@ async def _run_request_cli(
     password: str | None,
 ) -> int:
     client = None
+    requests_sent = 0
     try:
         client, _net = await _open_gateway_for_rest(
             network_name, password, agent_handle,
@@ -1500,6 +1501,7 @@ async def _run_request_cli(
                 results.append({"error": str(exc)})
                 exit_code = EXIT_INVALID_REQUEST
                 break
+            requests_sent += 1
             status, body = await client.rest_request(step["method"], step["path"], data)
             bodies.append(body)
             results.append({"method": step["method"].upper(), "path": step["path"],
@@ -1511,7 +1513,8 @@ async def _run_request_cli(
         _json_output({"results": results} if batch else results[0])
         return exit_code
     except Exception as exc:
-        return _emit_remote_error(exc, as_json=True)
+        # A caller may repeat the batch safely only when nothing was sent.
+        return _emit_remote_error(exc, as_json=True, requests_sent=requests_sent)
     finally:
         if client is not None:
             await _disconnect_remote(client)

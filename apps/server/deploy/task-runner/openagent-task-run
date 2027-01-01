@@ -41,6 +41,15 @@ RUNNER_HANDLE = "task-runner"
 EXIT_SETUP = 10
 
 
+def _nothing_sent(stderr: str) -> bool:
+    """True when openagent-cli reports that it could not reach the gateway and sent no request."""
+    try:
+        error = json.loads(stderr.strip().splitlines()[-1])["error"]
+        return error["retryable"] is True and error["requests_sent"] == 0
+    except (ValueError, LookupError, TypeError):
+        return False
+
+
 def _fail(message: str, code: int = EXIT_SETUP) -> int:
     print(f"openagent-task-run: {message}", file=sys.stderr)
     return code
@@ -190,11 +199,17 @@ def main() -> int:
             return _fail("the runner client could not join the disposable agent")
 
         if setup_batch is not None:
-            setup = subprocess.run(
-                ["openagent-cli", "request", "--batch-file", "-", "--handle", RUNNER_HANDLE],
-                env=client_env, input=setup_batch, capture_output=True,
-                text=True, timeout=args.startup_timeout,
-            )
+            while True:
+                setup = subprocess.run(
+                    ["openagent-cli", "request", "--batch-file", "-", "--handle", RUNNER_HANDLE],
+                    env=client_env, input=setup_batch, capture_output=True,
+                    text=True, timeout=args.startup_timeout,
+                )
+                # The gateway starts after the coordinator. Never repeat a batch that was partly sent.
+                if (setup.returncode == 0 or not _nothing_sent(setup.stderr) or server.poll() is not None
+                        or time.monotonic() - started > args.startup_timeout):
+                    break
+                time.sleep(1)
             if setup.returncode != 0:
                 # Report status codes and gateway errors, never the request bodies.
                 try:
