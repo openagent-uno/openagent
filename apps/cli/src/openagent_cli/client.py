@@ -436,7 +436,8 @@ class GatewayClient:
             if resp.get("type") == _P_AUTH_ERROR:
                 # The reason is server-controlled and can contain echoed
                 # account/input data; callers only need the stable category.
-                raise ConnectionError("Gateway authentication failed")
+                # A refusal, not a lost connection: trying again gives the same answer.
+                raise PermissionError("Gateway authentication failed")
             self.agent_name = resp.get("agent_name")
             self.agent_version = resp.get("version")
             self.agent_handle = resp.get("handle")

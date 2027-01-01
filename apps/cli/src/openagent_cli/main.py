@@ -473,9 +473,15 @@ def _print_search_page(page: dict) -> None:
         console.print("[dim]More results are available; continue with --cursor or use --all.[/dim]")
 
 
+class _NotJoined(ConnectionError):
+    """This computer has joined no network, or not the one asked for. Trying again does not help."""
+
+
 def _remote_error_details(exc: BaseException) -> tuple[int, str, bool, str | None]:
     if isinstance(exc, UnsupportedCapability):
         return EXIT_UNSUPPORTED, "unsupported", False, None
+    if isinstance(exc, _NotJoined):
+        return EXIT_NETWORK, "not_joined", False, None
     if isinstance(exc, PermissionError):
         return EXIT_AUTH, "unauthorized", False, None
     if isinstance(exc, RemoteAPIError):
@@ -1170,7 +1176,7 @@ async def _run_server_info_cli(
             principal_handle=principal_handle, quiet=True,
         )
         if client is None:
-            raise ConnectionError("no active OpenAgent network")
+            raise _NotJoined("no active OpenAgent network")
         capabilities = await client.operational_api.capabilities()
         payload = {
             "server": {
@@ -1271,7 +1277,7 @@ async def _run_ask_cli(
             principal_handle=principal_handle, quiet=True,
         )
         if client is None:
-            raise ConnectionError("no active OpenAgent network")
+            raise _NotJoined("no active OpenAgent network")
         try:
             reply = await asyncio.wait_for(
                 client.send_message(text, session_id, request_id=request_id), timeout=timeout_seconds,
@@ -1369,7 +1375,7 @@ async def _run_ask_status_cli(request_id, network_name, agent_handle, principal_
             network_name, password, agent_handle, principal_handle=principal_handle, quiet=True,
         )
         if client is None:
-            raise ConnectionError("no active OpenAgent network")
+            raise _NotJoined("no active OpenAgent network")
         try:
             async with asyncio.timeout(10):
                 record = await client.runtime_run(request_id)
@@ -1490,7 +1496,7 @@ async def _run_request_cli(
             principal_handle=principal_handle, quiet=True,
         )
         if client is None:
-            raise ConnectionError("no active OpenAgent network")
+            raise _NotJoined("no active OpenAgent network")
         bodies: list[Any] = []
         results: list[dict] = []
         exit_code = 0
@@ -1598,7 +1604,7 @@ async def _run_history_cli(
             principal_handle=principal_handle, quiet=True,
         )
         if client is None:
-            raise ConnectionError("no active OpenAgent network")
+            raise _NotJoined("no active OpenAgent network")
         api = client.operational_api
         capabilities = await api.capabilities()
         api.require_history_v2(capabilities)
@@ -1702,7 +1708,7 @@ async def _run_search_cli(
             principal_handle=principal_handle, quiet=True,
         )
         if client is None:
-            raise ConnectionError("no active OpenAgent network")
+            raise _NotJoined("no active OpenAgent network")
         api = client.operational_api
         capabilities = await api.capabilities()
         api.require_global_search_v1(capabilities)

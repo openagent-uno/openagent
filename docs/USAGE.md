@@ -75,7 +75,9 @@ The scripted building blocks are public commands: `openagent invite
 `openagent-cli request [--batch-file]` and `openagent-cli ask --json`.
 When `request` cannot reach the gateway, its error reports `requests_sent`.
 The runner repeats the setup while that is 0, until `--startup-timeout`; it
-never repeats a batch that was partly sent.
+never repeats a batch that was partly sent. It also does not repeat a setup that
+the gateway refused or that has no joined network: those errors are reported as
+not retryable.
 
 The runner consumes its inputs: configuration, setup batch and message are
 read into memory and unlinked before the server starts, and setup and message

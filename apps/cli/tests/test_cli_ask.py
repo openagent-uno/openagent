@@ -148,6 +148,21 @@ class CLIAskTests(unittest.TestCase):
             self.assertEqual(result.exit_code, main.EXIT_NETWORK)
             self.assertEqual(json.loads(result.stderr)["error"]["requests_sent"], sent)
 
+    def test_a_refusal_is_not_reported_as_worth_trying_again(self):
+        async def not_joined(*_args, **_kwargs):
+            return None, None
+
+        async def refused(*_args, **_kwargs):
+            raise PermissionError("Gateway authentication failed")
+
+        steps = json.dumps([{"method": "POST", "path": "/api/providers"}])
+        for opener, code in ((not_joined, main.EXIT_NETWORK), (refused, main.EXIT_AUTH)):
+            with patch.object(main, "_open_gateway_for_rest", new=opener):
+                result = self.runner.invoke(main.cli, ["request", "--batch-file", "-"], input=steps)
+            self.assertEqual(result.exit_code, code)
+            error = json.loads(result.stderr)["error"]
+            self.assertEqual((error["retryable"], error["requests_sent"]), (False, 0))
+
     def test_request_rejects_paths_outside_the_api(self):
         result = self.runner.invoke(main.cli, ["request", "GET", "/etc/passwd"])
         self.assertEqual(result.exit_code, 2)
