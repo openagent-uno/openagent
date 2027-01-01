@@ -34,8 +34,9 @@ class _Client:
         return {"run_id": request_id, "session_id": self.sent[-1][1],
                 "status": "cancelled" if cancel else "running"}
 
-    async def disconnect(self):
+    async def disconnect(self, *, exiting=False):
         self.disconnected = True
+        self.exiting = exiting
 
     async def rest_request(self, method, path, data=None):
         self.requests = getattr(self, "requests", []) + [(method, path, data)]
@@ -82,6 +83,8 @@ class CLIAskTests(unittest.TestCase):
         self.assertEqual(client.request_ids, [payload["request_id"]])
         self.assertEqual(client.opened[1], "from-env")
         self.assertTrue(client.disconnected)
+        # The process ends after one turn: it does not wait for its node to drain.
+        self.assertTrue(client.exiting)
 
     def test_error_reply_has_server_exit_code(self):
         client = _Client(reply={"type": "error", "text": "provider failed"})

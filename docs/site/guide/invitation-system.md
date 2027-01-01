@@ -132,7 +132,7 @@ The client generates a fresh **Ed25519 keypair** (the device identity). This key
 
 ### Step 3: Start an Iroh node
 
-The client initializes its own Iroh endpoint (QUIC transport). Using the coordinator's NodeId from the ticket, it opens a bi-directional QUIC stream to the coordinator.
+The client initializes its own Iroh endpoint (QUIC transport). Using the coordinator's NodeId from the ticket, it opens a bi-directional QUIC stream to the coordinator. The command-line client asks for the same UDP port every time. It chooses the port once and keeps it in `~/.openagent/user/device_port`; when another program holds the port, the endpoint takes a free one. Delete the file to have a new port chosen.
 
 ### Step 4: First-time registration (new user)
 

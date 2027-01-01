@@ -99,7 +99,7 @@ class _Client:
         self.operational_api = api
         self.disconnected = False
 
-    async def disconnect(self):
+    async def disconnect(self, *, exiting=False):
         self.disconnected = True
 
 

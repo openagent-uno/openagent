@@ -140,3 +140,42 @@ Scheduled, Events, Workflows and Memory reload on reconnection while focused.
 Failed reads keep the current account snapshot and surface errors. Read-only
 requests may retry a transient transport error once within the original time
 limit. Changing the account or loopback discards late results.
+
+## Repeated CLI commands against a running server (2027-01-01)
+
+Every CLI command starts its own network node with the device identity. Two
+things made a command slower than its work:
+
+- The server keeps the last working path to that identity for several seconds
+  after the process has gone. A command that came back from another UDP port
+  was answered on the old one first, so its first connection fell back to the
+  relay. Against one running peer, connections from a new port each time took
+  0.3 to 1.0 seconds, and from the same port 1 to 7 milliseconds after the
+  first.
+- At exit the node waited for its connections to drain: 1.0 to 1.4 seconds
+  measured, although the peer had the close frame within a millisecond.
+
+The CLI now prefers one IPv4 UDP port, chosen once and stored in `device_port`
+next to the device identity, and a one-shot command that exits gives the drain
+0.1 seconds. The port is a preference: two commands at the same time, or
+another program on the port, leave the second node on a free port, as before;
+nothing reports which port a node got, so delete `device_port` if the stored
+port can never be bound on a machine. IPv6 keeps a port chosen at start. The
+interactive client, the terminal and interactive `connect`, which starts a
+second node in the same process, still wait for the whole drain.
+
+On a 16-core Linux host, with a scripted model, one server and twelve
+`openagent-cli ask` commands with one second between them, each in a new
+session. Both changes together, with a drain limit of 0.2 seconds:
+
+| CLI | Median | Mean | Slowest |
+| --- | --- | --- | --- |
+| 1.1.17 candidate before this change | 2.91 s | 3.20 s | 7.13 s |
+| With the preferred port and the bounded exit | 2.11 s | 2.11 s | 2.84 s |
+
+All 24 commands exited 0. The bounded exit accounts for most of the median;
+the port removes the relay fallback, which is also where the slowest command
+of the first row spent its time. A second pair of runs, with the shipped
+0.1-second limit and other work on the host, shows the fallback more often:
+seven of the twelve commands of the old CLI took 6.5 seconds or more (median
+6.6 s, slowest 8.2 s) against a median of 2.3 s and a slowest of 3.4 s.

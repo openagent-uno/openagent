@@ -56,12 +56,16 @@ _TERMINAL_FRAMES = frozenset({
     TERMINAL_READY, TERMINAL_OUTPUT, TERMINAL_EXIT, TERMINAL_ERROR,
 })
 
+# How often a socket refused by a gateway that is still starting is dialed again.
+GATEWAY_DIAL_INTERVAL = 0.2
+# How long a command that is about to exit waits for its network node to
+# drain. The close frames leave at once; the drain itself takes more than a
+# second, and nobody is left to use the node. The wait is always spent whole.
+EXIT_NODE_GRACE = 0.1
+
 # The CLI deliberately remains a text/attachment surface.  Advertising this
 # explicitly lets a newer gateway keep Custom View markers out of terminal
 # replies while still delivering durable files and images.
-# How often a socket refused by a gateway that is still starting is dialed again.
-GATEWAY_DIAL_INTERVAL = 0.2
-
 CLI_CLIENT_CAPABILITIES = {
     "attachments": True,
     "ordered_parts": False,
@@ -309,7 +313,7 @@ class GatewayClient:
         user_store.ensure_user_identity_dir()
         device_identity = load_or_create_identity(user_store.user_identity_path())
 
-        node = IrohNode(device_identity)
+        node = IrohNode(device_identity, bind_port=user_store.device_port())
         coordinator_relay_url = getattr(net, "coordinator_relay_url", None)
         coordinator_addresses = list(getattr(net, "coordinator_addresses", None) or [])
 
@@ -533,7 +537,13 @@ class GatewayClient:
         """Search authorized operational data through the POST-body API."""
         return await self.operational_api.collect_search(query, all_pages=all_pages)
 
-    async def disconnect(self) -> None:
+    async def disconnect(self, *, exiting: bool = False) -> None:
+        """Close the connection and stop this client's network node.
+
+        ``exiting`` is for a command whose process ends right after: the
+        gateway already has the close of the connection, so the node does not
+        wait for its own drain (see ``IrohNode.stop``).
+        """
         await self._stop_local_capabilities()
         listener = self._listener_task
         self._listener_task = None
@@ -568,7 +578,7 @@ class GatewayClient:
             self._dialer = None
         if self._node is not None:
             try:
-                await self._node.stop()
+                await self._node.stop(grace=EXIT_NODE_GRACE if exiting else None)
             except Exception:
                 pass
             self._node = None

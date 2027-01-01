@@ -795,7 +795,7 @@ async def _run_connect(
     from .network.helpers import coordinator_node_id_to_pubkey_bytes
 
     device_identity = load_or_create_identity(user_store.user_identity_path())
-    node = IrohNode(device_identity)
+    node = IrohNode(device_identity, bind_port=user_store.device_port())
     await node.start()
 
     try:
@@ -914,10 +914,15 @@ async def _run_connect(
 
         # We have a fresh cert. Re-derive the binding + dialer + agent
         # list, then hand off to the interactive REPL via from_network.
-        await node.stop()
-    except Exception:
-        await node.stop()
-        raise
+    finally:
+        # Also after a refused login or an error. The interactive client
+        # starts a node of its own next and needs this one gone, socket and
+        # all; scripted provisioning exits and does not wait for the drain.
+        if interactive:
+            await node.stop()
+        else:
+            from .client import EXIT_NODE_GRACE
+            await node.stop(grace=EXIT_NODE_GRACE)
 
     if not interactive:
         # Scripted provisioning: the membership and certificate are stored;
@@ -1023,7 +1028,7 @@ async def _run_agents_cli(network_name: str | None):
         return
     user_store.ensure_user_identity_dir()
     device_identity = load_or_create_identity(user_store.user_identity_path())
-    node = IrohNode(device_identity)
+    node = IrohNode(device_identity, bind_port=user_store.device_port())
     await node.start()
     try:
         agents = await coord_list_agents(
@@ -1033,7 +1038,8 @@ async def _run_agents_cli(network_name: str | None):
             addresses=list(net.coordinator_addresses),
         )
     finally:
-        await node.stop()
+        from .client import EXIT_NODE_GRACE
+        await node.stop(grace=EXIT_NODE_GRACE)
     if not agents:
         console.print("[dim]No agents registered.[/dim]")
         return
@@ -1134,8 +1140,9 @@ def _finish_remote_command(exit_code: int) -> None:
 
 
 async def _disconnect_remote(client) -> None:
+    # Every caller is a one-shot command that exits after this.
     try:
-        await client.disconnect()
+        await client.disconnect(exiting=True)
     except Exception:
         # The request outcome and machine-readable exit code must not be
         # replaced by a best-effort transport teardown failure.
@@ -1846,7 +1853,7 @@ async def _run_users_cli(network_name: str | None, password: str | None):
             )
         console.print(table)
     finally:
-        await client.close()
+        await _disconnect_remote(client)
 
 
 @cli.command("members")
@@ -1888,7 +1895,7 @@ async def _run_members_cli(network_name: str | None, password: str | None):
             )
         console.print(atable)
     finally:
-        await client.close()
+        await _disconnect_remote(client)
 
 
 @cli.command("invitations")
@@ -1934,7 +1941,7 @@ async def _run_invitations_cli(network_name: str | None, password: str | None):
             )
         console.print(table)
     finally:
-        await client.close()
+        await _disconnect_remote(client)
 
 
 @cli.command("invite")
@@ -1983,7 +1990,7 @@ async def _run_invite_cli(handle: str | None, network_name: str | None,
             f"  Redeem with: [cyan]openagent-cli connect {data.get('ticket','')}[/cyan]\n"
         )
     finally:
-        await client.close()
+        await _disconnect_remote(client)
 
 
 # ── Interactive terminal (PTY over the gateway — like SSH) ───────────────

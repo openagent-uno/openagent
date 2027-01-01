@@ -169,9 +169,20 @@ class IrohNode:
     dials) — Iroh multiplexes both over one endpoint.
     """
 
-    def __init__(self, identity: Identity, *, derp_url: str | None = None) -> None:
+    def __init__(self, identity: Identity, *, derp_url: str | None = None,
+                 bind_port: int | None = None) -> None:
         self.identity = identity
         self.derp_url = derp_url  # currently advisory; iroh-py 0.35's NodeOptions doesn't expose relay overrides
+        # The IPv4 UDP port this node prefers; IPv6 keeps a port of Iroh's
+        # choice. A peer keeps the last working path to a node for several
+        # seconds after its process has gone, so a short-lived process that
+        # comes back from another port is answered on the old one first and
+        # its first connection falls back to the relay. The same port keeps
+        # that path valid. It is a preference: when the port is taken, Iroh
+        # binds another one.
+        if bind_port is not None and not 1 <= bind_port <= 65535:
+            raise ValueError(f"bind_port is not a UDP port: {bind_port!r}")
+        self.bind_port = bind_port
         self._handlers: dict[bytes, tuple[StreamHandler, contextvars.Context]] = {}
         self._node: "iroh.Iroh | None" = None
         self._endpoint: "iroh.Endpoint | None" = None
@@ -210,6 +221,7 @@ class IrohNode:
             protocols=creators or None,
             node_discovery=_discovery_config(),
             enable_docs=False,
+            **({"ipv4_addr": f"0.0.0.0:{self.bind_port}"} if self.bind_port else {}),
         )
         self._node = await iroh.Iroh.memory_with_options(opts)
         # ``node().endpoint()`` and ``endpoint.node_id()`` are SYNC in
@@ -222,7 +234,15 @@ class IrohNode:
         self._coordinator_rpc_stopped = False
         logger.info("iroh node started: node_id=%s", self._cached_node_id)
 
-    async def stop(self) -> None:
+    async def stop(self, *, grace: float | None = None) -> None:
+        """Shut the node down.
+
+        The shutdown sends the close frame of every open connection at once and
+        then waits for them to drain, which takes one to two seconds.
+        ``grace`` bounds that wait for a process that is about to exit:
+        its peers already have the close frame. A node that lives on, or whose
+        process starts another node, passes nothing and waits for the drain.
+        """
         self._coordinator_rpc_stopped = True
         if self._coordinator_rpc_pool is not None:
             await self._coordinator_rpc_pool.close()
@@ -230,7 +250,13 @@ class IrohNode:
             return
         try:
             # ``Node.shutdown`` is async but takes no kwargs in 0.35.
-            await self._node.node().shutdown()
+            shutdown = self._node.node().shutdown()
+            if grace is None:
+                await shutdown
+            else:
+                await asyncio.wait_for(shutdown, grace)
+        except asyncio.TimeoutError:
+            logger.debug("iroh shutdown still draining after %.2fs", grace)
         except Exception as e:  # noqa: BLE001
             logger.debug("iroh shutdown failed: %s", e)
         self._node = None

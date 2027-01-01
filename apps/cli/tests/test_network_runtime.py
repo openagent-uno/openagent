@@ -10,7 +10,7 @@ from unittest.mock import AsyncMock, patch
 import iroh
 
 from openagent_cli import main
-from openagent_cli.client import GatewayClient
+from openagent_cli.client import EXIT_NODE_GRACE, GatewayClient
 from openagent_cli.network import user_store
 from openagent_cli.network.client.session import NetworkBinding, SessionDialer
 from openagent_cli.network.identity import Identity, user_identity_path
@@ -44,8 +44,9 @@ class _LifecycleNode:
     async def start(self):
         self.started = True
 
-    async def stop(self):
+    async def stop(self, *, grace=None):
         self.stopped = True
+        self.grace = grace
 
 
 class _LifecycleDialer:
@@ -135,11 +136,12 @@ class CoordinatorHintTests(unittest.IsolatedAsyncioTestCase):
             patch("openagent_cli.client.user_store.find", return_value=network),
             patch("openagent_cli.client.user_store.ensure_user_identity_dir"),
             patch("openagent_cli.client.user_store.user_identity_path", return_value="identity"),
+            patch("openagent_cli.client.user_store.device_port", return_value=41234),
             patch("openagent_cli.client.user_store.read_cert", return_value=None),
             patch("openagent_cli.client.user_store.write_cert"),
             patch("openagent_cli.network.user_store.save"),
             patch("openagent_cli.client.load_or_create_identity", return_value=object()),
-            patch("openagent_cli.client.IrohNode", return_value=node),
+            patch("openagent_cli.client.IrohNode", return_value=node) as make_node,
             patch("openagent_cli.client.SessionDialer", side_effect=make_dialer),
             patch("openagent_cli.client.LoopbackProxy", side_effect=_Proxy),
             patch("openagent_cli.network.client.login.refresh_cert", refresh),
@@ -168,8 +170,13 @@ class CoordinatorHintTests(unittest.IsolatedAsyncioTestCase):
             tuple(addresses),
         )
 
+        # A command comes back from the port its device used before.
+        self.assertEqual(make_node.call_args.kwargs, {"bind_port": 41234})
+
+        # A client that lives on waits for its node to drain.
         await client.disconnect()
         self.assertTrue(node.stopped)
+        self.assertIsNone(node.grace)
         self.assertTrue(dialer.closed)
 
     async def test_agents_command_uses_saved_hints(self):
@@ -191,11 +198,16 @@ class CoordinatorHintTests(unittest.IsolatedAsyncioTestCase):
             patch("openagent_cli.network.user_store.find", return_value=network),
             patch("openagent_cli.network.user_store.ensure_user_identity_dir"),
             patch("openagent_cli.network.user_store.user_identity_path", return_value="identity"),
+            patch("openagent_cli.network.user_store.device_port", return_value=41234),
             patch("openagent_cli.network.identity.load_or_create_identity", return_value=object()),
-            patch("openagent_cli.network.iroh_node.IrohNode", return_value=node),
+            patch("openagent_cli.network.iroh_node.IrohNode", return_value=node) as make_node,
             patch("openagent_cli.network.client.login.list_agents", lookup),
         ):
             await main._run_agents_cli("local")
+
+        self.assertEqual(make_node.call_args.kwargs, {"bind_port": 41234})
+        # The command exits after the listing: it does not wait for the drain.
+        self.assertEqual(node.grace, EXIT_NODE_GRACE)
 
         self.assertEqual(lookup.await_args.kwargs, {
             "node": node,
@@ -299,6 +311,134 @@ class DiscoveryOverrideTests(unittest.IsolatedAsyncioTestCase):
 
         self.assertIs(options["node_discovery"], iroh.NodeDiscoveryConfig.NONE)
         self.assertTrue(runtime.runtime_node.shutdown_called)
+
+
+class _ProvisioningNode:
+    """Stands in for the node that ``connect`` logs in with."""
+
+    made: list["_ProvisioningNode"] = []
+
+    def __init__(self, identity, *, bind_port=None):
+        self.bind_port = bind_port
+        self.stops: list[float | None] = []
+        type(self).made.append(self)
+
+    async def start(self):
+        return None
+
+    async def stop(self, *, grace=None):
+        self.stops.append(grace)
+
+
+class CommandExitTests(unittest.IsolatedAsyncioTestCase):
+    """Which commands wait for their network node to drain, and which leave at once."""
+
+    def setUp(self):
+        _ProvisioningNode.made = []
+
+    def _membership(self):
+        return SimpleNamespace(
+            name="homelab", network_id="n1", handle="alice", coordinator_node_id="c" * 64,
+            coordinator_pubkey_bytes=b"p" * 32, coordinator_pubkey_hex="70" * 32,
+            coordinator_relay_url=None, coordinator_addresses=[],
+        )
+
+    def _provisioning(self, opened, login):
+        return (
+            patch("openagent_cli.network.iroh_node.IrohNode", _ProvisioningNode),
+            patch("openagent_cli.network.identity.load_or_create_identity", return_value=object()),
+            patch("openagent_cli.network.client.login.login", new=login),
+            patch.object(user_store, "load", return_value=SimpleNamespace()),
+            patch.object(user_store, "find", return_value=self._membership()),
+            patch.object(user_store, "ensure_user_identity_dir"),
+            patch.object(user_store, "user_identity_path", return_value=Path("identity.key")),
+            patch.object(user_store, "device_port", return_value=41234),
+            patch.object(user_store, "write_cert"),
+            patch.object(user_store, "save"),
+            patch.object(GatewayClient, "from_network", new=opened),
+        )
+
+    async def _connect(self, *, interactive, opened, login=None):
+        from contextlib import ExitStack
+
+        with ExitStack() as stack:
+            for item in self._provisioning(opened, login or AsyncMock(return_value=b"cert")):
+                stack.enter_context(item)
+            return await main._run_connect(
+                target="alice@homelab", password="secret", handle_override=None,
+                target_agent_handle=None, interactive=interactive,
+            )
+
+    async def test_scripted_connect_prefers_the_device_port_and_leaves_without_the_drain(self):
+        opened = AsyncMock(side_effect=AssertionError("scripted connect opens no gateway"))
+        self.assertTrue(await self._connect(interactive=False, opened=opened))
+        (node,) = _ProvisioningNode.made
+        self.assertEqual(node.bind_port, 41234)
+        self.assertEqual(node.stops, [EXIT_NODE_GRACE])
+
+    async def test_interactive_connect_drains_its_first_node_before_it_starts_the_next(self):
+        seen = []
+
+        async def opened(**_kwargs):
+            # The client that follows starts a node of its own in this process:
+            # the first one must be gone, socket and all, by now.
+            seen.append(list(_ProvisioningNode.made[0].stops))
+            raise RuntimeError("stop here")
+
+        self.assertFalse(await self._connect(interactive=True, opened=opened))
+        self.assertEqual(seen, [[None]])
+
+    async def test_a_failed_login_stops_the_node(self):
+        from openagent_cli.network.client.login import LoginError
+
+        opened = AsyncMock(side_effect=AssertionError("no gateway after a failed login"))
+        joined = await self._connect(
+            interactive=False, opened=opened, login=AsyncMock(side_effect=LoginError("no")),
+        )
+        self.assertFalse(joined)
+        (node,) = _ProvisioningNode.made
+        self.assertEqual(len(node.stops), 1)
+
+    def _rest_client(self, **responses):
+        client = SimpleNamespace(
+            target_handle="racer", agent_name="racer", agent_version="1", shared_repl=None,
+            disconnect=AsyncMock(), rest_get=AsyncMock(side_effect=lambda path: responses.get(path, {})),
+            rest_post=AsyncMock(return_value={"ticket": "oa1x"}),
+        )
+        return client
+
+    async def test_the_listing_commands_leave_through_the_one_shot_exit(self):
+        net = SimpleNamespace(name="homelab", handle="alice")
+        for run in (
+            lambda: main._run_users_cli(None, None),
+            lambda: main._run_members_cli(None, None),
+            lambda: main._run_invitations_cli(None, None),
+        ):
+            client = self._rest_client()
+            with patch.object(main, "_open_gateway_for_rest", new=AsyncMock(return_value=(client, net))):
+                await run()
+            client.disconnect.assert_awaited_once_with(exiting=True)
+
+    async def test_the_terminal_waits_for_the_drain(self):
+        client = self._rest_client()
+        net = SimpleNamespace(name="homelab", handle="alice")
+        with (
+            patch.object(main, "_open_gateway_for_rest", new=AsyncMock(return_value=(client, net))),
+            patch.object(main, "_run_terminal", new=AsyncMock()),
+        ):
+            await main._run_terminal_cli(None, None, None, None)
+        client.disconnect.assert_awaited_once_with()
+
+    async def test_the_interactive_client_waits_for_the_drain(self):
+        client = self._rest_client()
+        client.collaboration = lambda: SimpleNamespace(supported=AsyncMock(return_value=False))
+        with patch.object(main.Prompt, "ask", side_effect=EOFError):
+            await main._interactive_loop(client, network_name="homelab", handle="alice")
+        client.disconnect.assert_awaited_once_with()
+
+    def test_the_exit_grace_is_a_fraction_of_a_second(self):
+        self.assertGreater(EXIT_NODE_GRACE, 0)
+        self.assertLessEqual(EXIT_NODE_GRACE, 0.5)
 
 
 if __name__ == "__main__":

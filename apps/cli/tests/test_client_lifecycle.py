@@ -10,6 +10,7 @@ import aiohttp
 
 from openagent_cli.client import (
     CLI_CLIENT_CAPABILITIES,
+    EXIT_NODE_GRACE,
     GatewayClient,
     _StreamCollector,
     _session_open_frame,
@@ -71,8 +72,9 @@ class _Node:
     async def start(self):
         self.started = True
 
-    async def stop(self):
+    async def stop(self, *, grace=None):
         self.stopped = True
+        self.grace = grace
 
 
 class _Dialer:
@@ -140,6 +142,7 @@ class GatewayLifecycleTests(unittest.IsolatedAsyncioTestCase):
             patch("openagent_cli.client.user_store.find", return_value=network),
             patch("openagent_cli.client.user_store.ensure_user_identity_dir"),
             patch("openagent_cli.client.user_store.user_identity_path", return_value="identity"),
+            patch("openagent_cli.client.user_store.device_port", return_value=None),
             patch("openagent_cli.client.user_store.read_cert", return_value=b"cert"),
             patch("openagent_cli.client.load_or_create_identity", return_value=object()),
             patch("openagent_cli.client.IrohNode", return_value=node),
@@ -199,6 +202,21 @@ class GatewayLifecycleTests(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(node.stopped)
         self.assertFalse(session.closed)
         await client.disconnect()
+
+    async def test_a_command_that_exits_does_not_wait_for_its_node_to_drain(self):
+        client = GatewayClient(url="ws://127.0.0.1:1/ws")
+        client._node = node = _Node()
+        await client.disconnect(exiting=True)
+        self.assertTrue(node.stopped)
+        self.assertEqual(node.grace, EXIT_NODE_GRACE)
+        self.assertIsNone(client._node)
+
+    async def test_a_client_that_lives_on_waits_for_its_node_to_drain(self):
+        client = GatewayClient(url="ws://127.0.0.1:1/ws")
+        client._node = node = _Node()
+        await client.disconnect()
+        self.assertTrue(node.stopped)
+        self.assertIsNone(node.grace)
 
     async def test_a_refused_gateway_fails_at_once_without_a_wait(self):
         class Refusing(_Session):

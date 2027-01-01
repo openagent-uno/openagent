@@ -258,6 +258,38 @@ def read_cert(stored: StoredNetwork) -> bytes | None:
     return p.read_bytes()
 
 
+def device_port() -> int | None:
+    """The IPv4 UDP port that short-lived commands of this device prefer for their network node.
+
+    Chosen once, when first asked, among the ports free at that moment, and kept
+    next to the device identity. ``IrohNode`` explains why a command that comes
+    back from the same port connects sooner. ``None`` means no preference: the
+    directory cannot be written, or the stored value is not a usable port.
+    Nothing here raises, and a stored value is never replaced: delete the file
+    to have another port chosen.
+    """
+    import socket
+
+    from .identity import _publish_new_secret
+
+    path = user_identity_path().with_name("device_port")
+    try:
+        try:
+            text = path.read_text(encoding="ascii")
+        except FileNotFoundError:
+            with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as probe:
+                probe.bind(("0.0.0.0", 0))
+                chosen = str(probe.getsockname()[1])
+            # Two commands may choose at the same moment. The file appears
+            # complete or not at all, the first one wins and both use its port.
+            _publish_new_secret(path, chosen.encode("ascii"))
+            text = path.read_text(encoding="ascii")
+        port = int(text.strip())
+    except (OSError, ValueError):
+        return None
+    return port if 1024 <= port <= 65535 else None
+
+
 def ensure_user_identity_dir() -> Path:
     """Make sure ``user_identity_path()`` and ``certs/`` exist."""
     p = user_identity_path()
