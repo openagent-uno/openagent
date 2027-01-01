@@ -28,7 +28,8 @@ probe = os.environ["PROBE_DIR"]
 if "invite" in args:
     print("oa1-test-ticket")
     sys.exit(0)
-open(os.path.join(probe, "serve-started"), "w").close()
+with open(os.path.join(probe, "serve-started"), "w") as f:
+    json.dump(args, f)
 signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))
 with open(os.path.join(agent_dir, "coordinator_addr.json"), "w") as f:
     f.write("{}")
@@ -140,6 +141,15 @@ def test_a_tool_call_during_the_turn_cannot_read_the_inputs(harness):
 
     result = json.loads((harness["tmp"] / "result.json").read_text())
     assert result["status"] == "ok" and result["exit_code"] == 0
+
+
+def test_the_server_of_one_task_starts_without_background_warmups(harness):
+    done = _run(harness)
+    assert done.returncode == 0, done.stderr
+
+    argv = json.loads((harness["probe"] / "serve-started").read_text())
+    agent_dir = str(harness["work"] / "openagent-task" / "agent")
+    assert argv == ["--agent-dir", agent_dir, "serve", "--no-warmup", agent_dir]
 
 
 def test_setup_and_message_reach_one_client_command_on_stdin_only(harness):

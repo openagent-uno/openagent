@@ -123,6 +123,18 @@ after it. `warmup: {first_turn: false}` in the agent configuration turns it
 off; `voice: {prefetch: false}` still turns the voice downloads off. An engine
 release without `openagent_core.warmup` is left as it is.
 
+`openagent serve --no-warmup` turns both off for that run without changing the
+configuration. It is for a server that answers one request and exits, which
+is how `openagent-task-run` starts it: the request arrives as soon as the
+gateway answers, so the warm-up would do the turn's own imports beside the
+turn, and the voice models would be fetched for a process that ends first.
+The measurements are in
+[performance-2026-11-17.md](performance-2026-11-17.md#one-task-per-process-2027-01-01).
+
+`serve` ends its process once the server has stopped, so it gives the network
+node half a second to drain instead of waiting for every peer to answer the
+close frame, which took up to 3.7 seconds of a stop.
+
 Install `openagent-cli` from the same qualified product release. Connect it using
 the verified invite/identity flow in getting started; use
 `openagent-cli --help` and `openagent-cli connect --help` for the current options.

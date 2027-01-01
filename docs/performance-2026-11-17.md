@@ -179,3 +179,35 @@ of the first row spent its time. A second pair of runs, with the shipped
 0.1-second limit and other work on the host, shows the fallback more often:
 seven of the twelve commands of the old CLI took 6.5 seconds or more (median
 6.6 s, slowest 8.2 s) against a median of 2.3 s and a slowest of 3.4 s.
+
+## One task per process (2027-01-01)
+
+`openagent-task-run` starts a server, sends it one task and stops it. Traces
+of such runs, with a scripted model so that only the product is measured,
+showed two costs that belong to a long-lived server:
+
+- The first-turn warm-up started when the gateway did, so it imported the
+  modules of a turn beside the turn that was already running: the answer left
+  0.6 to 1.1 seconds after the model finished, against 0.1 seconds without
+  it. The voice models were then fetched for a process that ended first.
+- At stop, the network node waited for its connections to drain: 0.5 seconds
+  in two runs of six and 3.7 seconds in the other four, with no client
+  connected any more.
+
+`openagent serve --no-warmup`, which the runner now uses, leaves out both
+warm-ups for that run. `serve` ends its process after the server stopped, so
+it now gives the drain of the node 0.5 seconds; a server embedded in a
+process that lives on still waits for all of it.
+
+On a 16-core Linux host, in a container with compiled bytecode, whole runs of
+one scripted task (start, join, setup of one provider and one model, one
+turn, stop):
+
+| Runner | Runs | Fastest | Slowest |
+| --- | --- | --- | --- |
+| Before, default configuration | 2 | 9.9 s | 11.5 s |
+| Before, both warm-ups turned off in the configuration | 6 | 8.1 s | 11.7 s |
+| With `--no-warmup` and the bounded drain | 6 | 7.5 s | 8.2 s |
+
+The memory reminder was off in the last two rows. A third run of the first
+row failed at setup and is not counted.

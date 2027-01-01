@@ -249,7 +249,8 @@ def main() -> int:
     started = time.monotonic()
     with open(log_path, "ab") as log:
         server = subprocess.Popen(
-            ["openagent", "--agent-dir", str(agent_dir), "serve", str(agent_dir)],
+            # One task, sent as soon as the gateway answers: nothing to warm for later.
+            ["openagent", "--agent-dir", str(agent_dir), "serve", "--no-warmup", str(agent_dir)],
             stdin=subprocess.DEVNULL, stdout=log, stderr=subprocess.STDOUT,
             start_new_session=True,
         )

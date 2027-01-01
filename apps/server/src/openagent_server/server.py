@@ -1348,6 +1348,11 @@ class AgentServer:
         self._scheduler = None
         self._gateway = None
         self._network_state = None
+        # Seconds the network node may drain at stop. ``None`` waits for the
+        # whole drain (one to three seconds); a host whose process exits right
+        # after ``stop`` sets a bound, since its peers already have the close
+        # frame and nothing in this process will use the node again.
+        self.node_exit_grace: float | None = None
         self._stop_event: asyncio.Event | None = None
 
     @classmethod
@@ -1782,7 +1787,10 @@ class AgentServer:
                 # alive, even if its runtime never finished construction.
                 if self._network_state is not None:
                     try:
-                        await asyncio.wait_for(self._network_state.stop(), timeout=10)
+                        # A host whose process exits after this stop bounds the
+                        # drain of the node: its peers have the close frame.
+                        grace = {} if self.node_exit_grace is None else {"grace": self.node_exit_grace}
+                        await asyncio.wait_for(self._network_state.stop(**grace), timeout=10)
                     except (asyncio.TimeoutError, Exception) as e:
                         logger.warning("NetworkState stop error: %s", e)
                     finally:

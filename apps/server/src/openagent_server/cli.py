@@ -693,6 +693,26 @@ def update(ctx, yes: bool, no_restart: bool) -> None:
         )
 
 
+# How long ``serve`` lets its network node drain before the process exits. The
+# close frames leave at once; waiting for every peer to answer them took up to
+# 3.7 s of a stop, with no client connected any more.
+SERVE_EXIT_NODE_GRACE = 0.5
+
+
+def _disable_background_warmups(config: dict) -> None:
+    """Turn off what ``serve`` prepares in the background for later chats.
+
+    A server started for one request gets that request at once: the first-turn
+    warm-up would do the turn's own imports beside it, and the voice models
+    would be fetched for a process that ends before anyone speaks. Both stay
+    plain configuration (``warmup.first_turn``, ``voice.prefetch``); this sets
+    them for the run without touching the file.
+    """
+    for section, key in (("warmup", "first_turn"), ("voice", "prefetch")):
+        current = config.get(section)
+        config[section] = {**(current if isinstance(current, dict) else {}), key: False}
+
+
 @main.command()
 @click.argument("agent_dir", required=False, default=None)
 @click.option(
@@ -706,6 +726,12 @@ def update(ctx, yes: bool, no_restart: bool) -> None:
     is_flag=True,
     help="Hermetic local client QA (marked disposable fixtures under the OS temp dir only).",
 )
+@click.option(
+    "--no-warmup",
+    is_flag=True,
+    help="Don't prepare the first chat or the voice models in the background "
+         "(for a server that answers one request and exits).",
+)
 @click.pass_context
 def serve(
     ctx,
@@ -713,6 +739,7 @@ def serve(
     channel: tuple[str, ...],
     no_auto_init: bool,
     local_e2e: bool,
+    no_warmup: bool,
 ):
     """Start the OpenAgent server for an agent directory.
 
@@ -757,6 +784,8 @@ def serve(
     config["_config_path"] = str(Path(ctx.obj["config_path"]).resolve())
     if local_e2e:
         _enable_local_e2e(config, active_dir)
+    if no_warmup:
+        _disable_background_warmups(config)
     only = list(channel) if channel else None
 
     async def _serve():
@@ -783,6 +812,9 @@ def serve(
         extensions = await resolve_engine_extensions(ctx.obj.get(_FACTORY), config, active_dir)
         assembly = {"engine_extensions": extensions} if extensions is not None else {}
         server = AgentServer.from_config(config, only_channels=only, **assembly)
+        # This command ends the process after the server stopped (``os._exit``
+        # below), so the node need not wait for its peers to finish draining.
+        server.node_exit_grace = SERVE_EXIT_NODE_GRACE
 
         restart_code = 0
         served = False

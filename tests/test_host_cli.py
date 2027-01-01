@@ -82,3 +82,38 @@ def test_host_serve_passes_extensions_to_the_stock_server_and_failure_starts_not
         result=CliRunner().invoke(host,['serve','--no-auto-init'])
     assert isinstance(result.exception,TypeError),result.exception
     constructor.assert_not_called()
+
+
+def test_serve_no_warmup_turns_off_the_background_preparation_for_this_run_only(tmp_path):
+    class StopBeforeStart(Exception):pass
+    stored={'name':'fixture','voice':{'prefetch':True,'language':'it'},'warmup':'yes'}
+    def load(ctx,path):ctx.obj.update(config=stored,config_path=str(tmp_path/'fixture.yaml'))
+    def started(*flags):
+        with patch.object(stock,'_setup_agent_dir'),patch.object(stock,'setup_logging'),patch.object(stock,'_startup_cleanup'),\
+             patch.object(stock,'_reload_context_config',load),patch.object(stock,'_managed_temp_root',return_value=None),\
+             patch.object(stock.paths,'get_agent_dir',return_value=None),\
+             patch('openagent_server.update_guard.boot_guard',return_value=None),\
+             patch.object(stock.AgentServer,'from_config',side_effect=StopBeforeStart) as constructor:
+            result=CliRunner().invoke(stock.main,['serve','--no-auto-init',*flags])
+        assert isinstance(result.exception,StopBeforeStart),result.exception
+        return constructor.call_args.args[0]
+    config=started('--no-warmup')
+    assert config['warmup']=={'first_turn':False}
+    assert config['voice']=={'prefetch':False,'language':'it'}
+    assert config['name']=='fixture'
+    # The stored configuration is not rewritten, and a plain start keeps it.
+    assert stored=={'name':'fixture','voice':{'prefetch':True,'language':'it'},'warmup':'yes'}
+    config=started()
+    assert config['warmup']=='yes' and config['voice']=={'prefetch':True,'language':'it'}
+
+
+def test_the_warmups_read_the_settings_that_no_warmup_sets():
+    import asyncio
+    from openagent_server import bootstrap
+    async def run():
+        config={'name':'fixture'}
+        stock._disable_background_warmups(config)
+        assert bootstrap.start_turn_warmup(object(),config)==set()
+        assert bootstrap.start_voice_warmups(config)==set()
+    asyncio.run(run())
+

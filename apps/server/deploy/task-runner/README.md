@@ -5,9 +5,13 @@ and exits. Use it when an orchestrator needs agent runs on demand — one job,
 container or VM per task, scaled to zero when idle — instead of a long-lived
 server. It composes only public commands:
 
-1. `openagent serve` in a new, empty agent directory (full module profile:
-   sessions, delegation/sub-agents, scheduler, vault, MCP, and the opted-in
-   `server_host_tools`, including `agent-in-chrome` and `computer-control`).
+1. `openagent serve --no-warmup` in a new, empty agent directory (full module
+   profile: sessions, delegation/sub-agents, scheduler, vault, MCP, and the
+   opted-in `server_host_tools`, including `agent-in-chrome` and
+   `computer-control`). `--no-warmup` leaves out what a long-lived server
+   prepares for later chats: the task arrives at once, so the first-turn
+   warm-up would only compete with it, and the voice models would be fetched
+   for a process that ends before anyone speaks.
 2. `openagent invite --first-user --ticket-only`: the host-created first-user
    invitation, which makes the runner account the agent owner.
 3. `openagent-cli connect <ticket> --no-interactive` with a random password.

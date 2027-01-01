@@ -176,7 +176,9 @@ class NetworkState:
                 name="device-revocation-watcher",
             )
 
-    async def stop(self) -> None:
+    async def stop(self, *, grace: float | None = None) -> None:
+        """Stop the services and the node. ``grace`` bounds the node's drain
+        for a process that exits next; see ``IrohNode.stop``."""
         if self._device_revocation_task is not None:
             self._device_revocation_task.cancel()
             try:
@@ -186,7 +188,7 @@ class NetworkState:
             self._device_revocation_task = None
         if self.coordinator_service is not None:
             await self.coordinator_service.stop()
-        await self.iroh_node.stop()
+        await self.iroh_node.stop(grace=grace)
 
     async def _device_revocation_loop(self) -> None:
         """Poll the authoritative roster and close revoked live streams."""
