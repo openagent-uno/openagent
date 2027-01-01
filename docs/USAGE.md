@@ -131,7 +131,7 @@ turn, and the voice models would be fetched for a process that ends first.
 The measurements are in
 [performance-2026-11-17.md](performance-2026-11-17.md#one-task-per-process-2027-01-01).
 
-`serve` ends its process once the server has stopped, so it gives the network
+The process ends when `serve` does, so it gives the network
 node half a second to drain instead of waiting for every peer to answer the
 close frame, which took up to 3.7 seconds of a stop.
 

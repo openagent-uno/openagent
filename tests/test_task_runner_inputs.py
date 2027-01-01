@@ -28,6 +28,15 @@ probe = os.environ["PROBE_DIR"]
 if "invite" in args:
     print("oa1-test-ticket")
     sys.exit(0)
+if os.environ.get("OLD_SERVER") and "--no-warmup" in args:
+    with open(os.path.join(probe, "refused-starts"), "a") as f:
+        f.write("x")
+    print("Usage: openagent serve [OPTIONS] [AGENT_DIR]", file=sys.stderr)
+    print("Error: No such option: --no-warmup", file=sys.stderr)
+    sys.exit(2)
+if os.environ.get("SERVER_FAILS_WITH"):
+    print("Error: the agent directory is in use", file=sys.stderr)
+    sys.exit(int(os.environ["SERVER_FAILS_WITH"]))
 with open(os.path.join(probe, "serve-started"), "w") as f:
     json.dump(args, f)
 signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))
@@ -150,6 +159,29 @@ def test_the_server_of_one_task_starts_without_background_warmups(harness):
     argv = json.loads((harness["probe"] / "serve-started").read_text())
     agent_dir = str(harness["work"] / "openagent-task" / "agent")
     assert argv == ["--agent-dir", agent_dir, "serve", "--no-warmup", agent_dir]
+
+
+def test_a_server_released_before_the_option_is_started_as_before(harness):
+    harness["env"]["OLD_SERVER"] = "1"
+    done = _run(harness)
+    assert done.returncode == 0, done.stderr
+
+    assert (harness["probe"] / "refused-starts").read_text() == "x"
+    argv = json.loads((harness["probe"] / "serve-started").read_text())
+    agent_dir = str(harness["work"] / "openagent-task" / "agent")
+    assert argv == ["--agent-dir", agent_dir, "serve", agent_dir]
+    result = json.loads((harness["tmp"] / "result.json").read_text())
+    assert result["status"] == "ok" and result["exit_code"] == 0
+
+
+@pytest.mark.parametrize("code", ["2", "1"])
+def test_a_server_that_fails_for_another_reason_is_not_started_again(harness, code):
+    harness["env"]["SERVER_FAILS_WITH"] = code
+    done = _run(harness)
+    assert done.returncode == 10
+    assert f"openagent serve exited with {code}" in done.stderr
+    assert not (harness["probe"] / "serve-started").exists()
+    assert not (harness["probe"] / "ask.json").exists()
 
 
 def test_setup_and_message_reach_one_client_command_on_stdin_only(harness):

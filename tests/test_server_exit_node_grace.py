@@ -69,6 +69,30 @@ class ServerExitNodeGraceTests(unittest.IsolatedAsyncioTestCase):
         await asyncio.wait_for(server.stop(), 5)
         network.stop.assert_awaited_once_with()
 
+    async def test_a_network_state_that_takes_no_bound_is_still_stopped_by_an_exiting_host(self):
+        class Plain:
+            stopped = 0
+
+            async def stop(self):
+                self.stopped += 1
+
+        server = self._server()
+        server.node_exit_grace = 0.5
+        network = Plain()
+        server._network_state = network
+        await asyncio.wait_for(server.stop(), 5)
+        self.assertEqual(network.stopped, 1)
+        self.assertIsNone(server._network_state)
+
+    async def test_the_bound_in_force_at_the_stop_is_the_one_used(self):
+        server = self._server()
+        server.node_exit_grace = 5.0
+        node = _Node()
+        server._network_state = _state(node)
+        server.node_exit_grace = 0.25
+        await asyncio.wait_for(server.stop(), 5)
+        self.assertEqual(node.graces, [0.25])
+
 
 class ServeSetsTheBoundTests(unittest.TestCase):
     def test_serve_bounds_the_drain_because_it_ends_the_process(self):
@@ -99,8 +123,7 @@ class ServeSetsTheBoundTests(unittest.TestCase):
             result = CliRunner().invoke(stock.main, ["serve", "--no-auto-init"])
         self.assertIsInstance(result.exception, StopBeforeStart, result.exception)
         self.assertEqual(Server.seen, stock.SERVE_EXIT_NODE_GRACE)
-        self.assertGreater(stock.SERVE_EXIT_NODE_GRACE, 0)
-        self.assertLessEqual(stock.SERVE_EXIT_NODE_GRACE, 1.0)
+        self.assertEqual(stock.SERVE_EXIT_NODE_GRACE, 0.5)
 
 
 if __name__ == "__main__":

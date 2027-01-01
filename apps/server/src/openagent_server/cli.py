@@ -812,8 +812,9 @@ def serve(
         extensions = await resolve_engine_extensions(ctx.obj.get(_FACTORY), config, active_dir)
         assembly = {"engine_extensions": extensions} if extensions is not None else {}
         server = AgentServer.from_config(config, only_channels=only, **assembly)
-        # This command ends the process after the server stopped (``os._exit``
-        # below), so the node need not wait for its peers to finish draining.
+        # The process ends when this command does, whether the server served
+        # (``os._exit`` below) or failed to start, so the node need not wait
+        # for its peers to finish draining.
         server.node_exit_grace = SERVE_EXIT_NODE_GRACE
 
         restart_code = 0

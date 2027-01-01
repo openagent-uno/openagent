@@ -11,7 +11,8 @@ server. It composes only public commands:
    `computer-control`). `--no-warmup` leaves out what a long-lived server
    prepares for later chats: the task arrives at once, so the first-turn
    warm-up would only compete with it, and the voice models would be fetched
-   for a process that ends before anyone speaks.
+   for a process that ends before anyone speaks. A server released before
+   the option refuses it; the runner then starts that server without it.
 2. `openagent invite --first-user --ticket-only`: the host-created first-user
    invitation, which makes the runner account the agent owner.
 3. `openagent-cli connect <ticket> --no-interactive` with a random password.

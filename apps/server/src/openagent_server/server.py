@@ -1315,6 +1315,19 @@ def _selected_bridge_names(
     return [name for name in supported if name in selected and channels_config.get(name)]
 
 
+def _accepts_grace(stop: Any) -> bool:
+    """Whether a network state's ``stop`` takes the bound of the node's drain.
+
+    A state without it is stopped in full, never left running.
+    """
+    import inspect
+    try:
+        parameters = inspect.signature(stop).parameters.values()
+    except (TypeError, ValueError):
+        return False
+    return any(p.name == "grace" or p.kind is p.VAR_KEYWORD for p in parameters)
+
+
 class AgentServer:
     """Owns the lifecycle of agent, gateway, bridges, and scheduler.
 
@@ -1789,8 +1802,11 @@ class AgentServer:
                     try:
                         # A host whose process exits after this stop bounds the
                         # drain of the node: its peers have the close frame.
-                        grace = {} if self.node_exit_grace is None else {"grace": self.node_exit_grace}
-                        await asyncio.wait_for(self._network_state.stop(**grace), timeout=10)
+                        stop = self._network_state.stop
+                        grace = {}
+                        if self.node_exit_grace is not None and _accepts_grace(stop):
+                            grace = {"grace": self.node_exit_grace}
+                        await asyncio.wait_for(stop(**grace), timeout=10)
                     except (asyncio.TimeoutError, Exception) as e:
                         logger.warning("NetworkState stop error: %s", e)
                     finally:

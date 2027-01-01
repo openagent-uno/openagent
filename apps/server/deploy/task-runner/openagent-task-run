@@ -46,6 +46,8 @@ EXIT_CLIENT_STOPPED = 11
 SERVER_GONE_GRACE = 15.0
 # What one setup request may take before the client gives up on it.
 SETUP_STEP_BUDGET = 300.0
+# Leaves out what a long-lived server prepares for later chats.
+NO_WARMUP = "--no-warmup"
 
 
 def _nothing_sent(stderr: str) -> bool:
@@ -55,6 +57,15 @@ def _nothing_sent(stderr: str) -> bool:
         return error["retryable"] is True and error["requests_sent"] == 0
     except (ValueError, LookupError, TypeError):
         return False
+
+
+def _refused_option(log_path: Path, option: str) -> bool:
+    """True when the server's output says its command line has no such option."""
+    try:
+        tail = log_path.read_bytes()[-2000:].decode("utf-8", "replace")
+    except OSError:
+        return False
+    return any("No such option" in line and option in line for line in tail.splitlines())
 
 
 def _fail(message: str, code: int = EXIT_SETUP) -> int:
@@ -247,17 +258,28 @@ def main() -> int:
 
     log_path = agent_dir.parent / "serve.log"
     started = time.monotonic()
-    with open(log_path, "ab") as log:
-        server = subprocess.Popen(
-            # One task, sent as soon as the gateway answers: nothing to warm for later.
-            ["openagent", "--agent-dir", str(agent_dir), "serve", "--no-warmup", str(agent_dir)],
-            stdin=subprocess.DEVNULL, stdout=log, stderr=subprocess.STDOUT,
-            start_new_session=True,
-        )
+
+    def serve(*options: str) -> subprocess.Popen:
+        with open(log_path, "ab") as log:
+            return subprocess.Popen(
+                ["openagent", "--agent-dir", str(agent_dir), "serve", *options, str(agent_dir)],
+                stdin=subprocess.DEVNULL, stdout=log, stderr=subprocess.STDOUT,
+                start_new_session=True,
+            )
+
+    # One task, sent as soon as the gateway answers: nothing to warm for later.
+    server = serve(NO_WARMUP)
+    warmup_option = True
     try:
         cache = agent_dir / "coordinator_addr.json"
         while not cache.is_file():
             if server.poll() is not None:
+                if warmup_option and server.returncode == 2 and _refused_option(log_path, NO_WARMUP):
+                    # A server released before the option: it refused the
+                    # command line and did nothing else. Start it as before.
+                    warmup_option = False
+                    server = serve()
+                    continue
                 return _fail(f"openagent serve exited with {server.returncode}; see {log_path}")
             if time.monotonic() - started > args.startup_timeout:
                 return _fail("openagent serve did not become reachable in time")
