@@ -164,6 +164,21 @@ metadata and rechecks the current canonical audience before revealing it.
 A configured local MCP recovering from its initial handshake timeout can
 appear as temporarily unavailable with zero tools for an authorized turn.
 
+Session authorization reads the current session row, its grants and the
+projection registries from the operational database on every check. The
+authorizer keeps one read-only connection for these reads and no longer opens
+one per check. Nothing is remembered between checks: no row, decision or
+device state. Each statement is executed, read to its last row and closed in
+one step on a single reading thread, so no statement is left open and the
+next one sees everything committed before it started. A database file that
+was replaced is reopened before the next statement, a failed statement
+discards the connection, and an unreadable database fails the check. The
+device and delegation checks at the start and end of each authorization are
+unchanged; the coordinator's device lookup is the same live read, executed
+and fetched in one step. On shutdown the runtime service closes this
+connection before the database owner closes, so the last writer still folds
+the write-ahead log into the database file.
+
 ## Shared vault and audio services
 
 Vault REST routes use the core's public `VaultAdministration`, including its

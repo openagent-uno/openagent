@@ -329,7 +329,10 @@ class CoordinatorStore:
         the live-auth view separate means suspending an account cannot make an
         already-paired computer look like a new device on reactivation.
         """
-        cur = await self._conn.execute(
+        # Every authorization asks this more than once, so the statement is
+        # executed and read in one trip to the connection thread. It is the
+        # same live read: nothing is kept for the next lookup.
+        rows = await self._conn.execute_fetchall(
             "SELECT d.device_pubkey, d.user_handle, d.label, d.status, "
             "d.added_at, d.last_seen "
             "FROM network_devices AS d "
@@ -337,7 +340,7 @@ class CoordinatorStore:
             "WHERE d.device_pubkey=? AND d.status='active' AND u.status='active'",
             (device_pubkey,),
         )
-        row = await cur.fetchone()
+        row = next(iter(rows), None)
         if row is None:
             return None
         return DeviceRow(**dict(row))

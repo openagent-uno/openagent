@@ -211,3 +211,44 @@ turn, stop):
 
 The memory reminder was off in the last two rows. A third run of the first
 row failed at setup and is not counted.
+
+## Authorization reads on a kept connection (2027-01-01)
+
+Every session authorization opened its own read-only connection to the
+operational database: a new thread, a file open and a parse of the whole
+schema before the first row. The authorizer now keeps one read-only
+connection and reads each statement to its end in one step on a single
+thread. The coordinator's device lookup is executed and fetched in one step
+as well. No permission result, row or device state is cached: each check
+still reads the session, its grants and the device roster when it runs, and
+still checks the device at its start and at its end.
+
+One thousand sequential checks on a real operational database (WSL2 on an
+i9-11900K, median of three rounds, two runs):
+
+| Check | Before | After |
+|---|---:|---:|
+| Owner reads a run, device check stubbed | 2.15–2.57 ms | 0.17–0.20 ms |
+| Owner publishes a run, device check stubbed | 2.40–2.62 ms | 0.31–0.36 ms |
+| Owner reads a run, live device roster | 2.59–2.71 ms | 0.38 ms |
+| Owner publishes a run, live device roster | 2.79–2.94 ms | 0.51–0.54 ms |
+| Device lookup alone | 0.18–0.19 ms | 0.09–0.10 ms |
+
+A traced five-message chat against a scripted model, on a running server
+with a connected client and other jobs loading the machine, made 104–114
+authorizer calls for a plain message and 154–164 for one with two tool
+calls. Their summed time per plain message had a median of 352 ms before and
+157 ms after (two chats, eight plain messages each). The median session read
+fell from 5.2 ms to 0.6 ms, 35–45 per plain message. The median device
+lookup fell from 0.71 ms to 0.48 ms. At 150–240 per message on the shared
+database connection, device lookups are now the larger share. Summed times
+count overlapping checks twice, so they bound the cost and do not state the
+delay of a message.
+
+Regression tests cover a grant removed by another connection, a reader that
+stops at the first row, checks that overlap a revocation, a replaced or
+missing database file, a failed statement, closing before the writers, an
+authorizer that is dropped without being closed, a reading thread that
+ended, and one database open for twenty checks. Fourteen source mutations,
+including a statement left open and rows remembered between reads, each fail
+a test.

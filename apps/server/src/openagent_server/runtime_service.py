@@ -736,6 +736,9 @@ class NativeRuntimeService:
                 self.document_vault = None
             if self.code_executor is not None:
                 await self.code_executor.close()
+            # Before the database owner shuts down: see _PolicyReader.close.
+            if isinstance(self.authorizer, NativeRuntimeAuthorizer):
+                await self.authorizer.close()
 
     def revoke_connection(self, connection_id):
         if self.dashboards is not None:

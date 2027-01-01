@@ -7,13 +7,18 @@ run snapshot, and reads current canonical ACLs before each authorization.
 
 from __future__ import annotations
 
+import asyncio
+from concurrent.futures import Future
 from dataclasses import dataclass, replace
 import hashlib
 import json
+import os
 from pathlib import Path
+import queue
+import sqlite3
+import threading
 from typing import Any, Awaitable, Callable
-
-import aiosqlite
+import weakref
 
 from openagent_core.contracts import ExecutionContext, PrincipalRef, ResourceRef
 from openagent_core.core.on_behalf_context import OnBehalfIdentity
@@ -77,6 +82,180 @@ def _principal(value: str | None, tenant: str) -> PrincipalRef | None:
     return None
 
 
+class _PolicyConnection:
+    """The connection itself. Only its reading thread calls this."""
+
+    def __init__(self, path: Path):
+        self._path = path
+        self._uri = path.as_uri() + "?mode=ro"
+        self._connection: sqlite3.Connection | None = None
+        self._file: tuple[int, int] | None = None
+
+    def _current_file(self) -> tuple[int, int] | None:
+        try:
+            status = os.stat(self._path)
+        except OSError:
+            return None
+        return status.st_dev, status.st_ino
+
+    def discard(self) -> None:
+        connection, self._connection, self._file = self._connection, None, None
+        if connection is not None:
+            connection.close()
+
+    def rows(self, sql: str, parameters) -> list[sqlite3.Row]:
+        current = self._current_file()
+        if self._connection is None or current is None or current != self._file:
+            self.discard()
+            # A missing or unreadable file fails here, as a fresh open did.
+            connection = sqlite3.connect(self._uri, uri=True)
+            connection.row_factory = sqlite3.Row
+            self._connection, self._file = connection, current
+        try:
+            cursor = self._connection.execute(sql, parameters)
+            try:
+                return cursor.fetchall()
+            finally:
+                cursor.close()
+        except BaseException:
+            self.discard()
+            raise
+
+
+class _PolicyThread(threading.Thread):
+    """Runs the reads of one connection, one at a time, then closes it."""
+
+    def __init__(self, path: Path):
+        super().__init__(name="runtime-policy-read", daemon=True)
+        self.connection = _PolicyConnection(path)
+        # The stop signal can come from a finalizer, which may interrupt any
+        # code at all. SimpleQueue.put is the one hand-over made for that: it
+        # takes no lock the interrupted code could be holding.
+        self.jobs: queue.SimpleQueue = queue.SimpleQueue()
+        self._begin = threading.Lock()
+        self._begun = False
+
+    def run(self) -> None:
+        while (job := self.jobs.get()) is not None:
+            done, function, arguments = job
+            if not done.set_running_or_notify_cancel():
+                continue
+            try:
+                result = function(*arguments)
+            except BaseException as error:  # noqa: BLE001 - handed to the caller
+                done.set_exception(error)
+            else:
+                done.set_result(result)
+        self.connection.discard()
+
+    def call(self, function, *arguments) -> Future:
+        done: Future = Future()
+        self.jobs.put((done, function, arguments))
+        with self._begin:
+            if not self._begun:
+                self._begun = True
+                self.start()
+        return done
+
+    @property
+    def ended(self) -> bool:
+        with self._begin:
+            return self._begun and not self.is_alive()
+
+    def stop(self) -> Future | None:
+        """Ask for the connection to be closed; the answer if a thread ran."""
+        with self._begin:
+            running = self._begun and self.is_alive()
+        # A thread that never ran or has ended holds no connection to wait for.
+        closed = self.call(self.connection.discard) if running else None
+        self.jobs.put(None)
+        return closed
+
+
+class _PolicyReader:
+    """One long-lived read-only connection to the product policy database.
+
+    Opening a connection for every authorization costs a thread, a file open
+    and a parse of the whole schema: several milliseconds for a check that
+    reads one row. This keeps the connection and changes nothing a check can
+    observe:
+
+    * Every statement runs to its end inside one call on the single reading
+      thread: execute, fetch every row, close the cursor. No statement stays
+      open between calls, so each one starts its own read and sees everything
+      committed before it started, exactly like a statement on a freshly
+      opened connection. (An unfinished statement would pin the connection to
+      an older snapshot for every later read.)
+    * No row, decision or identity is remembered. Every check reads again.
+    * A database file replaced on disk is reopened before the next statement,
+      and a failed statement discards the connection, so a check never keeps
+      reading a file or a connection that a fresh open would not have used.
+    """
+
+    def __init__(self, path: Path):
+        self._path = path
+        self._start()
+
+    def _start(self) -> None:
+        # A connection belongs to one thread for its whole life. The thread
+        # itself starts with the first read and ends when this reader closes
+        # or is no longer referenced.
+        self._thread = _PolicyThread(self._path)
+        self._finalizer = weakref.finalize(self, self._thread.jobs.put, None)
+
+    async def rows(self, sql: str, parameters=()) -> list[sqlite3.Row]:
+        if self._thread.ended:
+            # Never wait on a thread that can no longer answer.
+            self._finalizer.detach()
+            self._start()
+        thread = self._thread
+        return await asyncio.wrap_future(thread.call(thread.connection.rows, sql, parameters))
+
+    async def close(self) -> None:
+        """Close the connection before returning. A later read opens a new one.
+
+        A read-only connection cannot fold the write-ahead log into the
+        database file. Closed before the writers, it leaves that to them.
+        """
+        finalizer, thread = self._finalizer, self._thread
+        self._start()
+        finalizer.detach()
+        closed = thread.stop()
+        if closed is not None:
+            await asyncio.wrap_future(closed)
+
+
+class _Rows:
+    """The rows of one finished statement, read the way a cursor is read."""
+
+    def __init__(self, rows: list[sqlite3.Row]):
+        self._rows = iter(rows)
+
+    async def fetchone(self):
+        return next(self._rows, None)
+
+    async def fetchall(self):
+        return list(self._rows)
+
+
+class _PolicyReads:
+    """What one authorization may read, valid only inside its ``async with``."""
+
+    def __init__(self, reader: _PolicyReader):
+        self._reader: _PolicyReader | None = reader
+
+    async def __aenter__(self):
+        return self
+
+    async def __aexit__(self, *_exc) -> None:
+        self._reader = None
+
+    async def execute(self, sql: str, parameters=()) -> _Rows:
+        if self._reader is None:
+            raise ValueError("no active connection")
+        return _Rows(await self._reader.rows(sql, parameters))
+
+
 class NativeRuntimeAuthorizer:
     def __init__(
         self,
@@ -86,6 +265,7 @@ class NativeRuntimeAuthorizer:
     ):
         self.gateway = gateway
         self.db_path = Path(db_path).resolve()
+        self._policy_reader = _PolicyReader(self.db_path)
         self.source_authorizer = source_authorizer
         self.delegations = None
         self.memory_authorizer = None
@@ -192,8 +372,13 @@ class NativeRuntimeAuthorizer:
         return binding
 
     def _connection(self):
-        # Read-only product policy connection; runtime owns all run mutations.
-        return aiosqlite.connect(self.db_path.as_uri() + "?mode=ro", uri=True)
+        # Read-only product policy reads; runtime owns all run mutations. The
+        # connection is kept, the reads are not: see _PolicyReader.
+        return _PolicyReads(self._policy_reader)
+
+    async def close(self) -> None:
+        """Close the policy connection. A later check opens it again."""
+        await self._policy_reader.close()
 
     @staticmethod
     async def _session(connection: Any, session_id: str):
@@ -268,7 +453,6 @@ class NativeRuntimeAuthorizer:
             "openagent", identity.tenant_id, identity.handle, identity.principal_type
         )
         async with self._connection() as connection:
-            connection.row_factory = aiosqlite.Row
             row = await self._session(connection, session_id)
             if row is not None and row["tenant_id"] != principal.tenant_id:
                 raise PermissionError("Session belongs to a different tenant")
@@ -326,7 +510,6 @@ class NativeRuntimeAuthorizer:
                 if tuple(audience) != context.audience:
                     return False
                 async with self._connection() as connection:
-                    connection.row_factory = aiosqlite.Row
                     row = await self._session(connection, resource.resource_id)
                     if resource.resource_id != context.session_id and not (
                             action in {"run.read", "run.replay"} | _SESSION_HISTORY_ACTIONS and row is not None
@@ -378,7 +561,6 @@ class NativeRuntimeAuthorizer:
             )
         access = AccessContext.from_on_behalf_identity(identity)
         async with self._connection() as connection:
-            connection.row_factory = aiosqlite.Row
             row = await self._session(connection, resource.resource_id)
             if row is None:
                 return action == "run.submit" and context.audience == (
