@@ -514,7 +514,11 @@ function parseToolResult(result: unknown): Record<string, any> | undefined {
 // ONCE here and every detector (delegation, run-launch) shares the result — so
 // the cards render identically on every screen (chat, scheduled run, workflow
 // run) and at any delegation depth, no matter how the tool was invoked.
-const TOOL_SEARCH_DISPATCHER = 'tool_search_call_tool';
+// ``tool_search_call_named_tool({source_ref, tool_name, args})`` does the same by name.
+const TOOL_SEARCH_DISPATCHERS = new Map([
+  ['tool_search_call_tool', { server: 'server', tool: 'tool' }],
+  ['tool_search_call_named_tool', { server: 'source_ref', tool: 'tool_name' }],
+]);
 
 export interface EffectiveTool {
   /** The real tool the agent invoked (unwrapped from the dispatcher). */
@@ -541,10 +545,11 @@ export interface EffectiveTool {
 export function effectiveTool(t?: ToolInfo): EffectiveTool | undefined {
   if (!t) return undefined;
   const name = String(t.tool_name || '');
-  if (name === TOOL_SEARCH_DISPATCHER) {
+  const envelope = TOOL_SEARCH_DISPATCHERS.get(name);
+  if (envelope) {
     const outer = t.tool_args || {};
-    const innerName = String(t.effective_tool_name || outer.tool || '');
-    const innerServer = String(t.effective_tool_server || outer.server || '');
+    const innerName = String(t.effective_tool_name || outer[envelope.tool] || '');
+    const innerServer = String(t.effective_tool_server || outer[envelope.server] || '');
     const innerArgs =
       outer.args && typeof outer.args === 'object'
         ? (outer.args as Record<string, any>)

@@ -243,6 +243,10 @@ async def t_run_local_tool_deep_links(_ctx: TestContext) -> None:
                 ),
             ) == ("vault", "read_note")
             assert operational._effective_tool_identity(
+                "tool_search_call_named_tool",
+                json.dumps({"source_ref": "vault", "tool_name": "vault_read_note", "args": {"path": "private/note.md"}}),
+            ) == ("vault", "vault_read_note")
+            assert operational._effective_tool_identity(
                 "tool_search_call_tool", "not-json"
             ) == (None, None)
 

@@ -356,6 +356,7 @@ class NativeRuntimeService:
         evidence = Evidence()
         tool_statuses = {}
         provider_calls = {}
+        catalog_calls = {}
         child_links = {}
         child_observers = set()
         from openagent_core.stream.child_stream import current_child_stream_emitter
@@ -425,14 +426,25 @@ class NativeRuntimeService:
                         except (ValueError, TypeError):
                             status = None
                         if isinstance(status, dict):
-                            if status.get("tool_name") != "tool_search_call_tool":
+                            # The catalog reports what ran, and with the real arguments.
+                            name = str(status.get("tool_name"))
+                            if (name not in ("tool_search_call_tool", "tool_search_call_named_tool")
+                                    and catalog_calls.get(status.get("tool_call_id")) != name.rpartition("/")[2]):
                                 await status_update(status)
                         else:
                             await on_status(text)
                     elif event.kind in {"tool.invoking", "tool.completed"} and on_status is not None:
                         call_id = event.payload["call_id"]
                         binding = event.payload["binding"]
-                        status = tool_statuses.get(call_id) or {
+                        # A model can call this tool by its own name. Its card is then already there.
+                        provider_id = binding.get("provider_call_id")
+                        shown = tool_statuses.get(provider_id)
+                        if provider_id:
+                            catalog_calls[provider_id] = binding["name"]
+                        if shown and str(shown.get("tool_name")).rpartition("/")[2] == binding["name"]:
+                            call_id = provider_id
+                        status = {
+                            **tool_statuses.get(call_id, {}),
                             "tool_call_id": call_id,
                             "tool_name": binding["name"],
                             "tool_server": binding["source_id"],

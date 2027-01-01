@@ -122,6 +122,14 @@ test('authorized normalized run target reopens launcher cards without result JSO
   }
 });
 
+test('a call by name shows the tool that ran', () => {
+  const tool = effectiveTool({
+    tool_name: 'tool_search_call_named_tool',
+    tool_args: { source_ref: 'vault', tool_name: 'vault_read_note', args: { path: 'a.md' } },
+  });
+  assert.deepEqual([tool.tool_name, tool.server, tool.tool_args], ['vault_read_note', 'vault', { path: 'a.md' }]);
+});
+
 test('deferred summary preserves only the inner identity for friendly specialized cards', () => {
   const info = toolInfoFromSummary({
     id: 'tool-deferred',

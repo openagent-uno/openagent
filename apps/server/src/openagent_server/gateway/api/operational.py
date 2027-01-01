@@ -1249,7 +1249,7 @@ def _safe_tool_run_targets(
     name = (effective_name or raw_name).lower().replace("-", "_")
     full_name = raw_name.lower().replace("-", "_")
     raw_server_name = raw_server.lower().replace("-", "_")
-    deferred = raw_name == "tool_search_call_tool"
+    deferred = raw_name in _TOOL_ENVELOPES
 
     def matches(full: str, server_name: str, direct_prefix: str, leaf: str) -> bool:
         return (
@@ -1853,6 +1853,13 @@ def _execution_host_from_binding(raw):
     return {key:value for key,value in host.items() if key in {'kind','device_label','source_id','instance_id','generation'}}
 
 
+# The discovery tools that run another tool, and where each one names it.
+_TOOL_ENVELOPES = {
+    "tool_search_call_tool": ("server", "tool"),
+    "tool_search_call_named_tool": ("source_ref", "tool_name"),
+}
+
+
 def _effective_tool_identity(
     tool_name: str,
     raw_args: str | None,
@@ -1867,7 +1874,7 @@ def _effective_tool_identity(
     """
 
     if (
-        tool_name != "tool_search_call_tool"
+        tool_name not in _TOOL_ENVELOPES
         or not raw_args
         or len(raw_args) > _MAX_RUN_TARGET_ENVELOPE_CHARS
     ):
@@ -1879,8 +1886,9 @@ def _effective_tool_identity(
     if not isinstance(payload, dict):
         return None, None
 
-    raw_server = payload.get("server")
-    raw_tool = payload.get("tool")
+    server_key, tool_key = _TOOL_ENVELOPES[tool_name]
+    raw_server = payload.get(server_key)
+    raw_tool = payload.get(tool_key)
     server = raw_server.strip() if isinstance(raw_server, str) else ""
     inner_tool = raw_tool.strip() if isinstance(raw_tool, str) else ""
     if not 1 <= len(server) <= 256:

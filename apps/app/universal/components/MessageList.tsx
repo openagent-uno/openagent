@@ -889,7 +889,7 @@ const ToolCard = memo(function ToolCard({
   // in the debug body so the friendly title never hides what actually ran.
   const eff = effectiveTool(info);
   const rawName = eff?.tool_name || info.tool_name;
-  const dispatched = info.tool_name === 'tool_search_call_tool';
+  const dispatched = !!eff && eff.tool_name !== info.tool_name;
   const executionHost = info.execution_host;
   const executionHostLabel = executionHost?.kind === 'client'
     ? `This computer${executionHost.device_label ? ` · ${executionHost.device_label}` : ''}`
@@ -982,7 +982,7 @@ const ToolCard = memo(function ToolCard({
               <Text style={{ color: colors.primary }}>{rawName}</Text>
               {dispatched && (
                 <Text style={{ color: colors.textMuted }}>
-                  {`  (via tool_search_call_tool${eff?.server ? ` → ${eff.server}` : ''})`}
+                  {`  (via ${info.tool_name}${eff?.server ? ` → ${eff.server}` : ''})`}
                 </Text>
               )}
             </Text>
