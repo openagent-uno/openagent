@@ -1578,7 +1578,7 @@ class AgentServer:
             await self._start_product_services(local_e2e)
 
     async def _start_product_services(self, local_e2e):
-        from openagent_server.bootstrap import start_voice_warmups
+        from openagent_server.bootstrap import start_turn_warmup, start_voice_warmups
         # The gateway above is the production transport and API surface; the
         # remaining services are writers or external integrations and are
         # deliberately excluded from a disposable browsing/search fixture.
@@ -1586,7 +1586,8 @@ class AgentServer:
             elog("server.local_e2e.ready", agent=self.agent.name)
             return
 
-        self._warmup_tasks = start_voice_warmups(self.config)
+        turn_warmup = start_turn_warmup(self.agent, self.config)
+        self._warmup_tasks = turn_warmup | start_voice_warmups(self.config, after=turn_warmup)
         # 1.1. Budget guard: seed any yaml ``budgets:`` rules and prime the
         #      over-cap snapshot so the very first turn already routes around a
         #      capped scope (the operator's $100 DeepSeek brake must be armed at

@@ -90,6 +90,14 @@ class GatewayLifecycleTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(frame["client_capabilities"], CLI_CLIENT_CAPABILITIES)
         self.assertTrue(frame["client_capabilities"]["attachments"])
         self.assertFalse(frame["client_capabilities"]["inline_ui"])
+        # A client that does not say leaves the burst window to the server.
+        self.assertNotIn("coalesce_window_ms", frame)
+
+    async def test_a_complete_message_tells_the_server_not_to_wait_for_a_burst(self):
+        frame = _session_open_frame(
+            "session-1", profile="batched", language=None, client_kind="cli", coalesce_window_ms=0,
+        )
+        self.assertEqual(frame["coalesce_window_ms"], 0)
 
     async def test_text_final_carries_durable_structured_attachments(self):
         attachment = {

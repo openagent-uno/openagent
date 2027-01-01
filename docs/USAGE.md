@@ -102,6 +102,21 @@ receipt means the client has yet to confirm delivery. The `ask` timeout
 attempts cancellation only of a matching admitted run and reports its
 observed status.
 
+`ask` sends one complete message and waits for its reply, so it opens its
+session with `coalesce_window_ms: 0`: the server dispatches the message at once
+instead of waiting for a burst of typed parts. The App keeps the server
+default (200 ms).
+
+## First-turn warm-up
+
+After start the server imports what the first turn of a process imports and
+loads the tokenizer of the agent's model, on worker threads, so the first chat
+does not pay for them (about four seconds, and about six more for the first
+context measurement when the tokenizer cache is empty). Voice models load
+after it. `warmup: {first_turn: false}` in the agent configuration turns it
+off; `voice: {prefetch: false}` still turns the voice downloads off. An engine
+release without `openagent_core.warmup` is left as it is.
+
 Install `openagent-cli` from the same qualified product release. Connect it using
 the verified invite/identity flow in getting started; use
 `openagent-cli --help` and `openagent-cli connect --help` for the current options.

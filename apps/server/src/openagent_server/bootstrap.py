@@ -80,13 +80,46 @@ DEFAULT_HOT_TOOLS = (
 )
 
 
-def start_voice_warmups(config: dict[str, Any]) -> set[asyncio.Task]:
-    """Return product-owned background tasks so shutdown can drain them."""
+def start_turn_warmup(agent: Any, config: dict[str, Any]) -> set[asyncio.Task]:
+    """Pay the first turn's imports and tokenizer load before a chat arrives.
+
+    Returns the product-owned task so shutdown can drain it. ``warmup.first_turn:
+    false`` in the agent config leaves the first turn to pay for them.
+    """
+    if config.get("_local_e2e") is True:
+        return set()
+    settings = config.get("warmup") or {}
+    if not isinstance(settings, dict) or settings.get("first_turn", True) is False:
+        return set()
+
+    async def warm() -> None:
+        from openagent_core.core.logging import elog
+        try:
+            from openagent_core.warmup import warm_first_turn
+        except ImportError:  # an engine release without the warm-up
+            return
+        try:
+            await warm_first_turn(agent)
+        except asyncio.CancelledError:
+            raise
+        except Exception as exc:
+            elog("warmup.first_turn_error", level="warning", error=type(exc).__name__)
+
+    return {asyncio.create_task(warm(), name="product-first-turn-warmup")}
+
+
+def start_voice_warmups(config: dict[str, Any], *, after: set[asyncio.Task] | None = None) -> set[asyncio.Task]:
+    """Return product-owned background tasks so shutdown can drain them.
+
+    Voice models load after the tasks in ``after``: a chat is more likely to
+    arrive first than a voice note, and both warm-ups import large trees.
+    """
     if config.get("_local_e2e") is True:
         return set()
     settings = config.get("voice") or {}
     if settings.get("prefetch", True) is False:
         return set()
+    earlier = set(after or ())
 
     async def whisper() -> None:
         # Optional voice modules can cold-import large provider/schema trees.
@@ -112,6 +145,8 @@ def start_voice_warmups(config: dict[str, Any]) -> set[asyncio.Task]:
     async def guarded(name: str, operation: Any) -> None:
         from openagent_core.core.logging import elog
         try:
+            if earlier:
+                await asyncio.wait(earlier)
             await operation()
             elog(f"{name}.prefetch_done")
         except asyncio.CancelledError:

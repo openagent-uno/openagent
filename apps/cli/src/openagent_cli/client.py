@@ -131,7 +131,8 @@ def _fold_wire_frame(collector: _StreamCollector, data: dict) -> bool:
 def _session_open_frame(session_id: str, *, profile: str, language: str | None,
                         client_kind: str | None, speak: bool = False,
                         client_capabilities: dict | None = None,
-                        client_instance_id: str | None = None) -> dict:
+                        client_instance_id: str | None = None,
+                        coalesce_window_ms: int | None = None) -> dict:
     frame = {
         "type": "session_open",
         "session_id": session_id,
@@ -148,6 +149,8 @@ def _session_open_frame(session_id: str, *, profile: str, language: str | None,
     )
     if client_instance_id:
         frame["client_instance_id"] = client_instance_id
+    if coalesce_window_ms is not None:
+        frame["coalesce_window_ms"] = coalesce_window_ms
     return frame
 
 
@@ -932,6 +935,9 @@ class GatewayClient:
                 client_kind="cli",
                 speak=False,
                 client_instance_id=self.client_instance_id,
+                # One call sends one complete message and waits for its reply:
+                # there is no burst for the server to wait for.
+                coalesce_window_ms=0,
             ))
             self._opened_sessions.add(session_id)
 

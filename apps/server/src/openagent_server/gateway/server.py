@@ -3225,7 +3225,7 @@ class Gateway:
             language: str | None = None
             profile = "realtime"
             # ``None`` lets ``StreamSession`` pick its own default
-            # (currently 500 ms — the OpenAI-Realtime-style merged-burst
+            # (200 ms — the OpenAI-Realtime-style merged-burst
             # UX). The wire decoder hands us ``None`` whenever the client
             # didn't carry the field, and an explicit ``0`` whenever the
             # client opted out.
