@@ -313,7 +313,9 @@ def standalone_spec_resolver(config, *, environment=None):
                         command = None
                 else:
                     command = list(candidate.command) if candidate.command else None
-                if name == "computer-control" and not (environment or os.environ).get("OPENAGENT_COMPUTER_CONTROL_COMMAND"):
+                # discover_sidecars() reads the operator's command from the process
+                # environment, so look for it in the same place.
+                if name == "computer-control" and not os.environ.get("OPENAGENT_COMPUTER_CONTROL_COMMAND"):
                     from openagent_device_tools.media import native_desktop_command
                     qualified = native_desktop_command()
                     if qualified:

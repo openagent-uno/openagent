@@ -47,7 +47,10 @@ async def test_telegram_tool_uses_product_credential(monkeypatch) -> None:
         chat_id="42", text="hello"
     )
 
-    assert result == {"ok": True}
+    assert result["ok"] is True
+    # No conversation is open here, so the accepted message cannot be filed.
+    assert result["openagent_session"]["message_sent"] is True
+    assert result["openagent_session"]["recorded"] is False
     assert calls == [(
         "https://api.telegram.org/bothost-token/sendMessage",
         {"json": {"chat_id": "42", "text": "hello"}},

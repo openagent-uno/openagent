@@ -17,17 +17,22 @@ class _Client:
         self.reply = reply or {"type": "response", "text": "done", "model": "m", "attachments": []}
         self.delay = delay
         self.sent = []
-        self.interrupted = []
+        self.request_ids = []
+        self.cancelled = []
         self.disconnected = False
 
-    async def send_message(self, text, session_id):
+    async def send_message(self, text, session_id, *, request_id=None):
         self.sent.append((text, session_id))
+        self.request_ids.append(request_id)
         if self.delay:
             await asyncio.sleep(self.delay)
         return self.reply
 
-    async def send_interrupt(self, session_id, *, reason="manual"):
-        self.interrupted.append((session_id, reason))
+    async def runtime_run(self, request_id, *, cancel=False):
+        if cancel:
+            self.cancelled.append(request_id)
+        return {"run_id": request_id, "session_id": self.sent[-1][1],
+                "status": "cancelled" if cancel else "running"}
 
     async def disconnect(self):
         self.disconnected = True
@@ -67,6 +72,7 @@ class CLIAskTests(unittest.TestCase):
         self.assertEqual(payload["text"], "done")
         self.assertEqual(payload["session_id"], "s-1")
         self.assertEqual(client.sent, [("Summarize the report", "s-1")])
+        self.assertEqual(client.request_ids, [payload["request_id"]])
         self.assertEqual(client.opened[1], "from-env")
         self.assertTrue(client.disconnected)
 
@@ -77,15 +83,17 @@ class CLIAskTests(unittest.TestCase):
         self.assertEqual(result.exit_code, main.EXIT_SERVER, result.output)
         self.assertEqual(json.loads(result.output)["status"], "error")
 
-    def test_timeout_interrupts_the_turn(self):
+    def test_timeout_cancels_only_its_own_turn(self):
         client = _Client(delay=5)
         with patch.object(main, "_open_gateway_for_rest", new=_opener(client)):
             result = self.runner.invoke(
                 main.cli, ["ask", "--message", "hi", "--session", "s-2", "--timeout", "1", "--json"],
             )
         self.assertEqual(result.exit_code, main.EXIT_UNAVAILABLE, result.output)
-        self.assertEqual(json.loads(result.output)["status"], "timed_out")
-        self.assertEqual(client.interrupted, [("s-2", "timeout")])
+        payload = json.loads(result.output)
+        self.assertEqual(payload["status"], "cancelled")
+        self.assertEqual(client.request_ids, [payload["request_id"]])
+        self.assertEqual(client.cancelled, [payload["request_id"]])
         self.assertTrue(client.disconnected)
 
     def test_requires_exactly_one_message_source(self):
