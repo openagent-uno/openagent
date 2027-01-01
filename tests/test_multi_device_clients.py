@@ -62,6 +62,7 @@ class MultiDeviceClients(unittest.IsolatedAsyncioTestCase):
     async def asyncTearDown(self):
         reset_on_behalf_identity(self.token)
         await self.registry.close_all()
+        await self.service.authorizer.close()
         self.temp.cleanup()
 
     async def connect(self, device='laptop', owner='alice', network='network', instance='app', generation=1, kind='user'):

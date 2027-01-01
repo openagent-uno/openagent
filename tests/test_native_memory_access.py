@@ -27,7 +27,7 @@ class NativeMemoryTests(unittest.IsolatedAsyncioTestCase):
         await self.db._conn.execute("INSERT INTO sessions_v2 (id,tenant_id,owner_principal_id,visibility,session_type,kind,status,acl_version,created_at_ms,updated_at_ms,last_activity_at_ms,metadata_json) VALUES ('private','network','user:alice','private','chat','chat','idle',1,1,1,1,'{}')")
         await self.db._conn.commit()
     async def asyncTearDown(self):
-        await self.db.close();self.temp.cleanup()
+        await self.service.service.authorizer.close();await self.db.close();self.temp.cleanup()
     async def test_read_permission_does_not_publish_private_history_to_shared_session(self):
         resource=ResourceRef('session','network','private')
         self.assertTrue(await self.service.authorize(self.context,'memory.read',resource))

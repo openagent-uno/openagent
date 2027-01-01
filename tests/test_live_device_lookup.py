@@ -2,6 +2,7 @@
 from pathlib import Path
 import tempfile
 import unittest
+from unittest import mock
 
 from openagent_core.engine import MemoryDB
 from openagent_identity.coordinator.store import CoordinatorStore
@@ -37,22 +38,26 @@ class LiveDeviceLookupTests(unittest.IsolatedAsyncioTestCase):
         await self.store.revoke_device(DEVICE)
         self.assertIsNone(await self.store.get_active_device(DEVICE))
 
-    async def test_the_lookup_is_one_statement_run_to_its_end_in_one_trip(self):
+    async def test_the_lookup_asks_the_connection_once_for_the_whole_result(self):
         connection = self.db._conn
-        trips = []
-        run = connection._execute
+        statements, asked = [], []
+        fetch_all = connection.execute_fetchall
 
-        async def counted(function, *args, **kwargs):
-            trips.append(getattr(function, "__name__", str(function)))
-            return await run(function, *args, **kwargs)
+        async def counted(sql, parameters=None):
+            asked.append(sql)
+            return await fetch_all(sql, parameters)
 
-        connection._execute = counted
-        try:
+        async def cursor_first(*_arguments, **_options):
+            raise AssertionError("the lookup took a cursor and went back for its row")
+
+        await connection.set_trace_callback(statements.append)
+        with mock.patch.object(connection, "execute_fetchall", counted), \
+                mock.patch.object(connection, "execute", cursor_first):
             self.assertIsNotNone(await self.store.get_active_device(DEVICE))
-        finally:
-            del connection._execute
-        self.assertEqual(len(trips), 1, trips)
-        self.assertFalse(connection.in_transaction)
+            self.assertIsNone(await self.store.get_active_device(b"x" * 32))
+        await connection.set_trace_callback(None)
+        self.assertEqual(len(asked), 2)
+        self.assertEqual(len(statements), 2, statements)
 
 
 if __name__ == "__main__":

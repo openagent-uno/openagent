@@ -17,6 +17,7 @@ from pathlib import Path
 import queue
 import sqlite3
 import threading
+import time
 from typing import Any, Awaitable, Callable
 import weakref
 
@@ -82,14 +83,27 @@ def _principal(value: str | None, tenant: str) -> PrincipalRef | None:
     return None
 
 
+# A statement that meets a writer's lock is tried again for this long, counted
+# from the moment the check asked for it. It is the wait a connection opened
+# for the check alone had (the sqlite3 default).
+_LOCK_WAIT = 5.0
+# The pauses between those tries, in seconds: the ones SQLite itself takes.
+_LOCK_PAUSES = (0.001, 0.002, 0.005, 0.01, 0.015, 0.02, 0.025, 0.025, 0.025, 0.05, 0.05, 0.1)
+# A reader nobody has asked for this long gives its thread and file back.
+_IDLE_RELEASE = 5.0
+
+
 class _PolicyConnection:
-    """The connection itself. Only its reading thread calls this."""
+    """The connection itself. Only the reading thread opens, uses and closes it."""
 
     def __init__(self, path: Path):
         self._path = path
         self._uri = path.as_uri() + "?mode=ro"
         self._connection: sqlite3.Connection | None = None
         self._file: tuple[int, int] | None = None
+        # Held while the connection is swapped, so an interrupt from another
+        # thread never reaches a connection that is being closed.
+        self._guard = threading.Lock()
 
     def _current_file(self) -> tuple[int, int] | None:
         try:
@@ -99,77 +113,184 @@ class _PolicyConnection:
         return status.st_dev, status.st_ino
 
     def discard(self) -> None:
-        connection, self._connection, self._file = self._connection, None, None
+        with self._guard:
+            connection, self._connection, self._file = self._connection, None, None
         if connection is not None:
             connection.close()
 
-    def rows(self, sql: str, parameters) -> list[sqlite3.Row]:
+    def interrupt(self) -> None:
+        """Abort the statement that is running now, from any thread."""
+        with self._guard:
+            if self._connection is not None:
+                self._connection.interrupt()
+
+    def rows(self, read: _Read) -> list[sqlite3.Row]:
         current = self._current_file()
         if self._connection is None or current is None or current != self._file:
             self.discard()
             # A missing or unreadable file fails here, as a fresh open did.
-            connection = sqlite3.connect(self._uri, uri=True)
+            # The wait for a lock is the loop below, which a check that no
+            # longer waits can leave; SQLite's own wait cannot be left.
+            connection = sqlite3.connect(self._uri, uri=True, timeout=0)
             connection.row_factory = sqlite3.Row
-            self._connection, self._file = connection, current
+            with self._guard:
+                self._connection, self._file = connection, current
         try:
-            cursor = self._connection.execute(sql, parameters)
-            try:
-                return cursor.fetchall()
-            finally:
-                cursor.close()
+            # Time spent queued behind other reads is part of this read's wait.
+            deadline = read.asked + _LOCK_WAIT
+            tries = 0
+            while True:
+                try:
+                    cursor = self._connection.execute(read.sql, read.parameters)
+                    try:
+                        rows = cursor.fetchall()
+                    finally:
+                        cursor.close()
+                    break
+                except sqlite3.OperationalError as error:
+                    left = deadline - time.monotonic()
+                    locked = getattr(error, "sqlite_errorcode", 0) & 0xFF == sqlite3.SQLITE_BUSY
+                    if not locked or read.abandoned or left <= 0:
+                        raise
+                    time.sleep(min(_LOCK_PAUSES[min(tries, len(_LOCK_PAUSES) - 1)], left))
+                    tries += 1
+            if self._connection.in_transaction:
+                # A transaction left open would hold every later read at the
+                # state it started from. The connection is not used again.
+                raise sqlite3.ProgrammingError("a policy read may not open a transaction")
+            return rows
         except BaseException:
             self.discard()
             raise
 
 
-class _PolicyThread(threading.Thread):
-    """Runs the reads of one connection, one at a time, then closes it."""
+class _Read:
+    """One statement a check is waiting for."""
+
+    __slots__ = ("done", "sql", "parameters", "asked", "abandoned")
+
+    def __init__(self, sql: str, parameters):
+        self.done: Future = Future()
+        self.sql = sql
+        self.parameters = parameters
+        self.asked = time.monotonic()
+        self.abandoned = False
+
+
+class _PolicyWorker:
+    """Runs the reads of one connection, one at a time, on a thread of its own.
+
+    The thread starts with a read, ends after ``_IDLE_RELEASE`` seconds with
+    nothing to do (closing the connection) and starts again with the next
+    read. A stop signal ends it for good.
+    """
 
     def __init__(self, path: Path):
-        super().__init__(name="runtime-policy-read", daemon=True)
         self.connection = _PolicyConnection(path)
         # The stop signal can come from a finalizer, which may interrupt any
         # code at all. SimpleQueue.put is the one hand-over made for that: it
         # takes no lock the interrupted code could be holding.
         self.jobs: queue.SimpleQueue = queue.SimpleQueue()
-        self._begin = threading.Lock()
-        self._begun = False
+        self._lock = threading.Lock()
+        self._thread: threading.Thread | None = None
+        self._running: _Read | None = None
+        self._closed = False
+        self._stopped: Future | None = None
 
-    def run(self) -> None:
-        while (job := self.jobs.get()) is not None:
-            done, function, arguments = job
-            if not done.set_running_or_notify_cancel():
-                continue
+    def ask(self, sql: str, parameters) -> _Read:
+        read = _Read(sql, parameters)
+        with self._lock:
+            if self._closed:
+                raise ValueError("no active connection")
+            if self._thread is None:
+                thread = threading.Thread(target=self._serve, name="runtime-policy-read", daemon=True)
+                thread.start()
+                self._thread = thread
+            # Queued under the lock: a read is always ahead of the stop signal
+            # of close() and never behind a thread that decided to end.
+            self.jobs.put(read)
+        return read
+
+    def abandon(self, read: _Read) -> None:
+        """The check that asked no longer waits: skip the read or abort it."""
+        with self._lock:
+            read.abandoned = True  # Ends a wait for a lock.
+            if not read.done.cancel() and self._running is read:
+                self.connection.interrupt()  # Ends a statement that is running.
+
+    def close(self) -> Future | None:
+        """Refuse new reads and stop the thread; the answer if one is running."""
+        with self._lock:
+            if not self._closed:
+                self._closed = True
+                if self._thread is not None:
+                    self._stopped = Future()
+                    self.jobs.put(None)
+            return self._stopped
+
+    def _serve(self) -> None:
+        try:
+            if self._answer():
+                return
+        except BaseException:
+            # Not expected. No check may be left waiting for a thread that is gone.
+            self._end()
+            raise
+        self._end()
+
+    def _answer(self) -> bool:
+        """Answer reads until there is nothing to do (True) or a stop signal (False)."""
+        while True:
             try:
-                result = function(*arguments)
+                read = self.jobs.get(timeout=_IDLE_RELEASE)
+            except queue.Empty:
+                with self._lock:
+                    if not self.jobs.empty():
+                        continue
+                    self._thread = None
+                    self.connection.discard()
+                    return True
+            if read is None:
+                return False
+            with self._lock:
+                if not read.done.set_running_or_notify_cancel():
+                    continue
+                self._running = read
+            try:
+                rows = self.connection.rows(read)
             except BaseException as error:  # noqa: BLE001 - handed to the caller
-                done.set_exception(error)
+                failure, rows = error, None
             else:
-                done.set_result(result)
-        self.connection.discard()
+                failure = None
+            with self._lock:
+                self._running = None
+            if failure is not None:
+                read.done.set_exception(failure)
+            else:
+                read.done.set_result(rows)
 
-    def call(self, function, *arguments) -> Future:
-        done: Future = Future()
-        self.jobs.put((done, function, arguments))
-        with self._begin:
-            if not self._begun:
-                self._begun = True
-                self.start()
-        return done
-
-    @property
-    def ended(self) -> bool:
-        with self._begin:
-            return self._begun and not self.is_alive()
-
-    def stop(self) -> Future | None:
-        """Ask for the connection to be closed; the answer if a thread ran."""
-        with self._begin:
-            running = self._begun and self.is_alive()
-        # A thread that never ran or has ended holds no connection to wait for.
-        closed = self.call(self.connection.discard) if running else None
-        self.jobs.put(None)
-        return closed
+    def _end(self) -> None:
+        """Stopped for good: by close(), or because the reader is no longer referenced."""
+        with self._lock:
+            self._closed = True
+            self._thread = None
+            running, self._running = self._running, None
+            stopped = self._stopped
+        try:
+            self.connection.discard()
+        finally:
+            waiting = [] if running is None or running.done.done() else [running]
+            while True:
+                try:
+                    waiting.append(self.jobs.get_nowait())
+                except queue.Empty:
+                    break
+            # Nothing is left waiting for a thread that has ended.
+            for read in waiting:
+                if read is not None and (read is running or read.done.set_running_or_notify_cancel()):
+                    read.done.set_exception(ValueError("no active connection"))
+            if stopped is not None:
+                stopped.set_result(None)
 
 
 class _PolicyReader:
@@ -182,47 +303,48 @@ class _PolicyReader:
 
     * Every statement runs to its end inside one call on the single reading
       thread: execute, fetch every row, close the cursor. No statement stays
-      open between calls, so each one starts its own read and sees everything
-      committed before it started, exactly like a statement on a freshly
-      opened connection. (An unfinished statement would pin the connection to
-      an older snapshot for every later read.)
+      open between calls, and a statement that leaves a transaction open
+      fails and closes the connection. So each statement starts its own read
+      and sees everything committed before it started, exactly like a
+      statement on a freshly opened connection. (An unfinished statement or
+      an open transaction would pin the connection to an older snapshot for
+      every later read.)
     * No row, decision or identity is remembered. Every check reads again.
-    * A database file replaced on disk is reopened before the next statement,
-      and a failed statement discards the connection, so a check never keeps
-      reading a file or a connection that a fresh open would not have used.
+    * A database file put in place under another inode (renamed over the
+      path, or removed and created again) is reopened before the next
+      statement, and a failed statement closes the connection. A file
+      overwritten in place under the same inode is not noticed here.
+    * A statement waits for a writer's lock no longer than it did on a
+      connection of its own, counted from when the check asked. Checks that
+      queued behind one such wait do not each wait again, and none is failed
+      without trying: each reads if the lock is gone when its turn comes.
+    * A check that stops waiting (cancelled) ends its statement, running or
+      waiting for a lock, so the checks behind it are not held up.
     """
 
     def __init__(self, path: Path):
-        self._path = path
-        self._start()
-
-    def _start(self) -> None:
-        # A connection belongs to one thread for its whole life. The thread
-        # itself starts with the first read and ends when this reader closes
-        # or is no longer referenced.
-        self._thread = _PolicyThread(self._path)
-        self._finalizer = weakref.finalize(self, self._thread.jobs.put, None)
+        self._worker = _PolicyWorker(path)
+        self._finalizer = weakref.finalize(self, self._worker.jobs.put, None)
 
     async def rows(self, sql: str, parameters=()) -> list[sqlite3.Row]:
-        if self._thread.ended:
-            # Never wait on a thread that can no longer answer.
-            self._finalizer.detach()
-            self._start()
-        thread = self._thread
-        return await asyncio.wrap_future(thread.call(thread.connection.rows, sql, parameters))
+        read = self._worker.ask(sql, parameters)
+        try:
+            return await asyncio.wrap_future(read.done)
+        except asyncio.CancelledError:
+            self._worker.abandon(read)
+            raise
 
     async def close(self) -> None:
-        """Close the connection before returning. A later read opens a new one.
+        """Close the connection for good before returning.
 
-        A read-only connection cannot fold the write-ahead log into the
-        database file. Closed before the writers, it leaves that to them.
+        Reads already asked for are answered first. Any later read is
+        refused. A read-only connection cannot fold the write-ahead log into
+        the database file. Closed before the writers, it leaves that to them.
         """
-        finalizer, thread = self._finalizer, self._thread
-        self._start()
-        finalizer.detach()
-        closed = thread.stop()
-        if closed is not None:
-            await asyncio.wrap_future(closed)
+        self._finalizer.detach()
+        stopped = self._worker.close()
+        if stopped is not None:
+            await asyncio.wrap_future(stopped)
 
 
 class _Rows:
@@ -377,7 +499,7 @@ class NativeRuntimeAuthorizer:
         return _PolicyReads(self._policy_reader)
 
     async def close(self) -> None:
-        """Close the policy connection. A later check opens it again."""
+        """Close the policy connection for good. A later check is refused."""
         await self._policy_reader.close()
 
     @staticmethod

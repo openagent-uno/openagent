@@ -21,6 +21,7 @@ async def _fixture():
     with tempfile.TemporaryDirectory(prefix="oa-public-transcript-") as raw:
         db = MemoryDB(str(Path(raw) / "agent.db"))
         await db.connect()
+        authorizer = None
         try:
             conn = await db._ensure_connected()
             await conn.execute(
@@ -50,7 +51,7 @@ async def _fixture():
             gateway = Gateway()
             gateway.agent = SimpleNamespace(name="synthetic-agent", memory_db=db)
             service = SimpleNamespace(runtime=object(), agent=gateway.agent)
-            service.authorizer = NativeRuntimeAuthorizer(gateway, db.db_path)
+            service.authorizer = authorizer = NativeRuntimeAuthorizer(gateway, db.db_path)
             service.context = MethodType(NativeRuntimeService.context, service)
             gateway.runtime_service = service
 
@@ -67,6 +68,8 @@ async def _fixture():
 
             yield db, conn, gateway, Request
         finally:
+            if authorizer is not None:
+                await authorizer.close()
             await db.close()
 
 

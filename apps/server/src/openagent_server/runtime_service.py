@@ -716,29 +716,33 @@ class NativeRuntimeService:
         )
 
     async def close(self):
-        if self.project_tasks is not None:
-            await self.project_tasks.close()
-        if getattr(self, "mcp_apps", None) is not None:
-            await self.mcp_apps.shutdown()
-            if self.runtime is not None:
-                self.runtime.services.registry.unbind("mcp_apps", owner="host")
-            self.mcp_apps = None
-        await self.official_connectors.close()
         try:
-            if self.runtime is not None:
-                await self.runtime.close()
+            if self.project_tasks is not None:
+                await self.project_tasks.close()
+            if getattr(self, "mcp_apps", None) is not None:
+                await self.mcp_apps.shutdown()
+                if self.runtime is not None:
+                    self.runtime.services.registry.unbind("mcp_apps", owner="host")
+                self.mcp_apps = None
+            await self.official_connectors.close()
+            try:
+                if self.runtime is not None:
+                    await self.runtime.close()
+            finally:
+                if self.owner_learning is not None:
+                    self.owner_learning.close()
+                    self.owner_learning = None
+                if getattr(self, "document_vault", None) is not None:
+                    await self.document_vault.engine.dispose()
+                    self.document_vault = None
+                if self.code_executor is not None:
+                    await self.code_executor.close()
         finally:
-            if self.owner_learning is not None:
-                self.owner_learning.close()
-                self.owner_learning = None
-            if getattr(self, "document_vault", None) is not None:
-                await self.document_vault.engine.dispose()
-                self.document_vault = None
-            if self.code_executor is not None:
-                await self.code_executor.close()
-            # Before the database owner shuts down: see _PolicyReader.close.
-            if isinstance(self.authorizer, NativeRuntimeAuthorizer):
-                await self.authorizer.close()
+            # Whatever failed above, the policy connection closes before the
+            # database owner shuts down: see _PolicyReader.close.
+            authorizer = getattr(self, "authorizer", None)
+            if isinstance(authorizer, NativeRuntimeAuthorizer):
+                await authorizer.close()
 
     def revoke_connection(self, connection_id):
         if self.dashboards is not None:

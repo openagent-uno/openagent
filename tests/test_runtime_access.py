@@ -39,6 +39,7 @@ class RuntimeAccessTests(unittest.IsolatedAsyncioTestCase):
         self.bob_identity = await self.policy.bind_request(Request(self.gateway, "bob"))
 
     async def asyncTearDown(self):
+        await self.policy.close()
         await self.store.close()
         self.directory.cleanup()
 

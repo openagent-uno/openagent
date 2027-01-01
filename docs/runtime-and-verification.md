@@ -169,15 +169,38 @@ projection registries from the operational database on every check. The
 authorizer keeps one read-only connection for these reads and no longer opens
 one per check. Nothing is remembered between checks: no row, decision or
 device state. Each statement is executed, read to its last row and closed in
-one step on a single reading thread, so no statement is left open and the
-next one sees everything committed before it started. A database file that
-was replaced is reopened before the next statement, a failed statement
-discards the connection, and an unreadable database fails the check. The
-device and delegation checks at the start and end of each authorization are
-unchanged; the coordinator's device lookup is the same live read, executed
-and fetched in one step. On shutdown the runtime service closes this
-connection before the database owner closes, so the last writer still folds
-the write-ahead log into the database file.
+one step on a single reading thread, and a statement that leaves a
+transaction open fails and closes the connection. So nothing stays open
+between statements and the next one sees everything committed before it
+started. A failed statement closes the connection, and an unreadable database
+fails the check. The device and delegation checks at the start and end of
+each authorization are unchanged; the coordinator's device lookup is the same
+live read, executed and fetched in one step.
+
+The connection is opened again before the next statement when the database
+path leads to another file: one renamed into place, or removed and created
+again. A file overwritten in place keeps its identity and is not detected.
+What a connection then returns is up to SQLite: in a trial, the kept
+connection of a database in rollback-journal mode returned the rows from
+before the overwrite while a new connection returned the new ones, and with a
+write-ahead log and a connected writer both returned the rows from before.
+
+A statement that meets a writer's lock is tried again for up to five seconds,
+the wait a connection of its own had, counted from the moment the check asked
+for it. It then fails the check with the same error. Checks that queue behind
+such a wait share it: four checks against a locked database fail after five
+seconds in total, not twenty, and each still reads if the lock is gone when
+its turn comes. A cancelled check ends its statement, running or waiting for
+a lock, so it does not hold up the checks behind it.
+
+After five seconds without a check the authorizer closes the connection and
+ends its reading thread, and the next check opens them again. When the
+runtime service closes, it closes the connection for good as its last step,
+also when an earlier step fails, and the authorizer refuses every later
+check. On a clean shutdown this happens before the database owner closes, so
+the last writer folds the write-ahead log into the database file. After any
+other stop the log stays beside the database file and SQLite reads it at the
+next open, as for every database in write-ahead mode.
 
 ## Shared vault and audio services
 

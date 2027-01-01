@@ -109,6 +109,7 @@ async def t_member_mcp_catalog_and_stdio_recovery(ctx: TestContext) -> None:
         db_path = path / "agent.db"
         db = MemoryDB(str(db_path))
         await db.connect()
+        authorizer = None
         try:
             sources = []
             for name in ("shell", "files"):
@@ -125,7 +126,8 @@ async def t_member_mcp_catalog_and_stdio_recovery(ctx: TestContext) -> None:
             native.official_connectors = SimpleNamespace(authorize_source=AsyncMock(return_value=None))
             native._interactive_sources = {}
             native.directory = SimpleNamespace(owner_handle=AsyncMock(return_value="owner"))
-            native.authorizer = NativeRuntimeAuthorizer(gateway, db_path, source_authorizer=native._authorize_source)
+            native.authorizer = authorizer = NativeRuntimeAuthorizer(
+                gateway, db_path, source_authorizer=native._authorize_source)
             native.catalog_management = NativeCatalogService(agent, native.authorizer)
             await native.catalog_management.start()
             pool = MCPPool.from_config(sources, include_defaults=False)
@@ -205,4 +207,6 @@ async def t_member_mcp_catalog_and_stdio_recovery(ctx: TestContext) -> None:
                 finally:
                     await runtime.close()
         finally:
+            if authorizer is not None:
+                await authorizer.close()
             await db.close()
