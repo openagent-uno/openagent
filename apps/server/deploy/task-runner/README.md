@@ -42,6 +42,26 @@ stopped the client: the server process had ended 15 seconds before, or the
 client outlived the turn timeout, the startup wait and five minutes for each
 setup step.
 
+## Memory in a disposable run
+
+The runner starts in a new, empty agent directory and removes it at the end,
+so nothing the agent saves to its vault outlives the task. Turn the memory
+checkpoint and the memory review off in the task's configuration:
+
+```yaml
+memory:
+  vault_reminder:
+    enabled: false
+```
+
+With it on, the turn carries the marker of a memory review, and the review
+would run as a further model round after the answer, when the client already
+has its result. The runner stops the server at that point: a review that is
+running gets `review_stop_grace_seconds` (five seconds by default) and is
+then cancelled, and one that has not started is not started. Leave the setting
+on only for a run that mounts a vault it is meant to keep, and read the result
+of the review from that vault, not from the task result.
+
 ## Input handoff
 
 The runner **consumes** its inputs. Before `openagent serve` starts it reads

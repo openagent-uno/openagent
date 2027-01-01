@@ -318,6 +318,25 @@ actual audio encoding, and one utterance retains one selected model configuratio
 Five focused product/core adapter tests passed; actual microphones and external
 voice provider accounts remain separate qualification gates.
 
+## Stop order and the memory review
+
+A stop closes what a conversation still uses last. After the bridges and the
+scheduler, `AgentServer` closes the stream sessions (at most 10 seconds; a
+turn that is running is cancelled by its session) and then calls the agent's
+`drain_memory_reviews` with `memory.vault_reminder.review_stop_grace_seconds`
+(5 seconds by default). A memory review that is running may finish saving in
+that time. Reviews that have not started are not started. What is unfinished
+is cancelled within 3 more seconds and its turns stay open in the session
+journal for the review after the next turn of that session. Only then follow
+the last vault commit, the vault services, the gateway with its execution
+service (10 seconds), the network state and the agent. Each step has its own
+bound and a step that times out or fails does not skip the ones after it. The
+two new steps add nothing to a stop when no session is open and no review is
+running. Seven tests in `tests/test_server_stop_memory_reviews.py` hold the
+order, the bounds and the behaviour with an agent or gateway that lacks the
+step. The task runner gives the server 30 seconds to stop; a disposable run
+turns the review off (see the task runner README).
+
 ## Automation definition review
 
 Definition writes through native REST and MCP share a transaction with their

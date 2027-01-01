@@ -40,6 +40,12 @@ logger = logging.getLogger(__name__)
 # Exit code that signals the OS service manager to restart the process
 RESTART_EXIT_CODE = 75
 
+# A stop, before the vault services and the gateway close: how long the stream
+# sessions may take to close, and how long after its grace a cancelled memory
+# review may take to end. See ``AgentServer._finish_conversations``.
+_SESSIONS_STOP_SECONDS = 10.0
+_REVIEW_CANCEL_SECONDS = 3.0
+
 # Captured at import time (i.e. process start). If this changes by the
 # time ``run_upgrade`` is called, a sibling service that shares our
 # binary has already swapped it; we short-circuit instead of trying to
@@ -1893,6 +1899,10 @@ class AgentServer:
                 logger.warning("Scheduler stop error: %s", e)
             self._scheduler = None
 
+        # 3b. Conversations, while the vault services and the execution
+        # service they save through are still open.
+        await self._finish_conversations()
+
         # Final sweep: commit anything still pending so a clean shutdown
         # doesn't strand uncommitted vault edits.
         try:
@@ -1913,6 +1923,44 @@ class AgentServer:
                 await asyncio.wait_for(self._gateway.stop(), timeout=10)
             except (asyncio.TimeoutError, Exception) as e:
                 logger.warning("Gateway stop error: %s", e)
+
+    async def _finish_conversations(self) -> None:
+        """Close the stream sessions, then let the running memory review finish.
+
+        Both steps are bounded and neither skips what follows it in a stop. A
+        turn that is still running is cancelled by its session. A memory review
+        that is running gets ``memory.vault_reminder.review_stop_grace_seconds``
+        to finish saving; reviews that have not started are not started, and
+        whatever is unfinished is cancelled. Its turns stay open in the session
+        journal and are reviewed after the next turn of that session.
+        """
+        gateway = self._gateway
+        close_sessions = getattr(gateway, "close_stream_sessions", None)
+        if close_sessions is not None:
+            try:
+                await asyncio.wait_for(close_sessions(), timeout=_SESSIONS_STOP_SECONDS)
+            except (asyncio.TimeoutError, Exception) as e:
+                # Gateway.stop closes what is left.
+                logger.warning("Stream session close error: %s", e)
+        drain = getattr(self.agent, "drain_memory_reviews", None)
+        if drain is None:
+            return
+        grace = self._memory_review_stop_grace()
+        try:
+            # The drain cancels what outlasts the grace and waits for it briefly;
+            # cancelled from here it still leaves no review running.
+            await asyncio.wait_for(drain(grace), timeout=grace + _REVIEW_CANCEL_SECONDS)
+        except (asyncio.TimeoutError, Exception) as e:
+            logger.warning("Memory review drain error: %s", e)
+
+    def _memory_review_stop_grace(self) -> float:
+        """Seconds a stop gives the memory review that is running."""
+        try:
+            from openagent_core.learning.memory_review import MemoryReviewSettings
+            settings = MemoryReviewSettings.from_config(self.config)
+            return settings.stop_grace_seconds if settings.enabled else 0.0
+        except Exception:  # noqa: BLE001 - a Core without memory reviews has nothing to wait for
+            return 0.0
 
     async def wait(self) -> None:
         """Block until stop() is called or a termination signal arrives.

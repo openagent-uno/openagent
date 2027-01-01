@@ -1377,8 +1377,7 @@ class Gateway:
         if self._runner:
             await self._runner.cleanup()
             self._runner = None
-        for key in list(self._stream_sessions):
-            await self._close_stream_session(key)
+        await self.close_stream_sessions()
         self._live_replays.clear()
         await self.capabilities.close_all()
         self.clients.clear()
@@ -3347,6 +3346,16 @@ class Gateway:
             execution_origin=execution_origin,
             ingress_identity=ingress_identity,
         )
+
+    async def close_stream_sessions(self) -> None:
+        """Close every stream session that is open now. Safe to call again.
+
+        A stop calls it before it closes what a running turn or the memory
+        review after it still uses (the vault services, the execution service),
+        and ``stop`` calls it again for a session opened in between.
+        """
+        for key in list(self._stream_sessions):
+            await self._close_stream_session(key)
 
     async def _close_stream_session(self, key: tuple[str, str]) -> None:
         """Pop and close one stream session. Idempotent + crash-safe."""
