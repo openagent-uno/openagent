@@ -173,6 +173,13 @@ def _text_final_frame(
     return frame
 
 
+class GatewayRefused(PermissionError, ConnectionError):
+    """The gateway answered and refused this client: trying again gives the same answer.
+
+    It stays a ConnectionError for callers that handle every failed connection alike.
+    """
+
+
 class GatewayClient:
     """Async WebSocket client to an OpenAgent Gateway."""
 
@@ -436,8 +443,7 @@ class GatewayClient:
             if resp.get("type") == _P_AUTH_ERROR:
                 # The reason is server-controlled and can contain echoed
                 # account/input data; callers only need the stable category.
-                # A refusal, not a lost connection: trying again gives the same answer.
-                raise PermissionError("Gateway authentication failed")
+                raise GatewayRefused("Gateway authentication failed")
             self.agent_name = resp.get("agent_name")
             self.agent_version = resp.get("version")
             self.agent_handle = resp.get("handle")
