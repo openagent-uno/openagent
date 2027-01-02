@@ -27,7 +27,8 @@ from openagent_server.server import AgentServer
 CATALOG = [{"name": "openai", "framework": "api-based", "enabled": True,
             "models": [{"model": "fixture", "enabled": True}]}]
 MISSION = "You are the memory review of a conversation."
-DEVICE = "device-alice"
+PUBKEY = bytes(range(32))
+DEVICE = PUBKEY.hex()
 
 
 class Provider(Model):
@@ -38,6 +39,9 @@ class Provider(Model):
     hold_turn: asyncio.Event | None = None
     reviewing: asyncio.Event
     answering: asyncio.Event
+    swallows = False            # goes on and finishes after it was cancelled
+    lingers = 0.0
+    lingered: asyncio.Event
 
     def invoke(self, *args, **kwargs):
         raise AssertionError("Unexpected synchronous inference")
@@ -52,7 +56,7 @@ class Provider(Model):
         context = rt.current_execution_context()
         self.requests.append({
             "texts": texts, "review": review, "tools": current_tool_allowlist(),
-            "denied": capabilities._denied_tools.get(),
+            "only": capabilities._only_tools.get(),
             "caps": (run.max_requests, run.max_output_tokens) if run else None,
             "identity": getattr(current_on_behalf_identity(), "handle", None),
             "initiator": getattr(context, "initiator", None),
@@ -63,7 +67,19 @@ class Provider(Model):
         if review:
             self.reviewing.set()
             if self.hold is not None:
-                await self.hold.wait()
+                try:
+                    await self.hold.wait()
+                except asyncio.CancelledError:
+                    if not self.swallows:
+                        raise
+                    # It goes on for this long, whatever is cancelled meanwhile.
+                    until = asyncio.get_running_loop().time() + self.lingers
+                    while asyncio.get_running_loop().time() < until and not self.lingered.is_set():
+                        try:
+                            await asyncio.sleep(.05)
+                        except asyncio.CancelledError:
+                            pass
+                    self.lingered.set()
             return ProviderResponse(role="assistant", content="saved")
         self.answering.set()
         if self.hold_turn is not None:
@@ -83,10 +99,11 @@ class Provider(Model):
 class Host:
     """What a server process holds: the agent, the runtime in front of it, the gateway and the server."""
 
-    def __init__(self, directory, monkeypatch, review):
+    def __init__(self, directory, monkeypatch, review, roster=None):
         self.provider = Provider(id="fixture", provider="openai")
         self.provider.requests = []
         self.provider.reviewing, self.provider.answering = asyncio.Event(), asyncio.Event()
+        self.provider.lingered = asyncio.Event()
         monkeypatch.setattr(catalog, "_maybe_prime_openrouter_cache", lambda: None)
         monkeypatch.setattr(NativeProvider, "_build_runtime_model", lambda _self: self.provider)
         monkeypatch.setattr(Agent, "_active_module_ids", lambda _self: frozenset(("vault",)))
@@ -97,6 +114,9 @@ class Host:
         self.config = {"_local_e2e": True, "memory": {"vault_reminder": {
             "review_idle_seconds": 0, **review}}}
         self.authorized = True
+        # ``active``, ``inactive`` or ``down``: with one of them the gateway
+        # asks the real authorization state of a network, over this roster.
+        self.roster = roster
         self.seen, self.readers, self.sessions = [], [], []
 
     async def start(self):
@@ -111,12 +131,26 @@ class Host:
         model.set_db(self.db)
         self.agent = Agent(name="test-agent", model=model, memory=self.db, config=self.config,
                            owns_memory=False)
-        self.gateway = Gateway(self.agent, SimpleNamespace(auth_state=None))
+        self.auth = None
+        if self.roster is not None:
+            from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+            from openagent_identity.auth.middleware import NetworkAuthState
 
-        async def still_authorized(_request, _certificate):
-            return self.authorized
+            async def lookup(_key):
+                if self.roster == "down":
+                    raise ConnectionError("the coordinator cannot be reached")
+                return SimpleNamespace(status=self.roster)
 
-        self.gateway._request_device_still_authorized = still_authorized
+            self.auth = NetworkAuthState(coordinator_pubkey=Ed25519PrivateKey.generate().public_key(),
+                                         network_id="network", device_lookup=lookup)
+        self.gateway = Gateway(self.agent, SimpleNamespace(auth_state=self.auth))
+        # What ``Gateway.start`` does: the session rows are written to the agent's store.
+        self.gateway.sessions.set_db(self.db)
+        if self.auth is None:
+            async def still_authorized(_request, _certificate):
+                return self.authorized
+
+            self.gateway._request_device_still_authorized = still_authorized
         self.service = self.gateway.runtime_service = NativeRuntimeService(self.gateway, self.agent)
         await self.service.start()
         # The runtime gave the agent its tool pool; no tool server is connected here.
@@ -128,15 +162,27 @@ class Host:
         self.server._gateway = self.gateway
         self.server._stop_event = asyncio.Event()
 
-        class Request(dict):
-            app = {"gateway": self.gateway}
+        self.identity = await self.bind(1 if self.auth is None else self.epoch)
+        return self
 
-        self.identity = await self.service.authorizer.bind_request(Request(
-            device_cert=SimpleNamespace(network_id="network", handle="alice",
+    @property
+    def epoch(self):
+        """The epoch the host counts for the device now."""
+        return self.auth.device_epoch(PUBKEY)
+
+    async def bind(self, epoch):
+        """What the middleware does for a verified request of the device at this epoch."""
+        gateway = self.gateway
+
+        class Request(dict):
+            app = {"gateway": gateway}
+
+        self.request = Request(
+            device_cert=SimpleNamespace(network_id="network", handle="alice", device_pubkey=PUBKEY,
                                         device_pubkey_hex=DEVICE, capabilities=()),
             network_id="network", user_handle="alice", client_id=DEVICE,
-            auth_kind="device_cert", device_auth_epoch=1))
-        return self
+            auth_kind="device_cert", device_auth_epoch=epoch)
+        return await self.service.authorizer.bind_request(self.request)
 
     async def close(self):
         for reader in self.readers:
@@ -153,6 +199,10 @@ class Host:
         async def none(_db):
             return None
 
+        if session_id is None:
+            # A conversation as the gateway creates one: its row names the owner.
+            session_id = self.gateway.sessions.create_session(DEVICE, handle="alice")
+            await self.gateway.sessions.ensure_session_persisted(session_id, DEVICE, handle="alice")
         session = StreamSession(self.facade, client_id=DEVICE, session_id=session_id, handle="alice",
                                 on_behalf_identity=self.identity, coalesce_window_ms=0)
         await session.start(stt_factory=none, tts_factory=none)
@@ -168,14 +218,16 @@ class Host:
             session=session, channel=SimpleNamespace(close=session.close))
         return session
 
-    async def send(self, session, text, *, epoch=1):
+    async def send(self, session, text, *, epoch=None):
+        if epoch is None:
+            epoch = 1 if self.auth is None else self.epoch
         await session.push_in(
             TextFinal(session_id=session.session_id, seq=now_ms(), ts_ms=now_ms(), text=text,
                       source="user_typed"),
             ingress_identity=TrustedIngressIdentity(device_id=DEVICE, connection_id="c%d" % epoch,
                                                     auth_epoch=epoch))
 
-    async def say(self, session, text, *, epoch=1):
+    async def say(self, session, text, *, epoch=None):
         done = sum(isinstance(e, TurnComplete) for e in self.seen) + 1
         await self.send(session, text, epoch=epoch)
         await self.turn_over(session, done)
@@ -206,10 +258,24 @@ class Host:
         key = (await self.ends(session_id))[0]["memory_review"]
         return await memory_review.reviewed_seq(self.db, session_id, key) or 0
 
+    async def settled(self, count):
+        """Wait until the model has seen this many review requests and none is left."""
+        async with asyncio.timeout(10):
+            while len(self.reviews) < count or self.waiting:
+                await asyncio.sleep(.02)
+
+    async def barriers(self):
+        return list(await (await self.db._conn.execute(
+            "SELECT device, barrier_ms FROM memory_review_barriers")).fetchall())
+
+    def read(self):
+        """Everything the reviews were given to read."""
+        return "\n".join(review["texts"][-1] for review in self.reviews)
+
 
 @asynccontextmanager
-async def host(tmp_path, monkeypatch, **review):
-    h = Host(tmp_path, monkeypatch, review)
+async def host(tmp_path, monkeypatch, roster=None, **review):
+    h = Host(tmp_path, monkeypatch, review, roster)
     try:
         await h.start()
         yield h
@@ -230,11 +296,11 @@ async def test_the_host_admits_a_review_as_a_bounded_run_of_the_same_principal(t
         assert review["hosted"] and review["identity"] == "alice"
         assert review["initiator"] == turn["initiator"] == review["authority"]
         assert review["parent_run"] is None
-        # What bounds it travelled with it: the tool families, the caps, the refused tools.
+        # What bounds it travelled with it: the tool families, the caps, the tools it may call.
         assert review["tools"] == frozenset({"vault", "vault_gate"})
         assert review["caps"] == (memory_review.REVIEW_MAX_REQUESTS, memory_review.REVIEW_MAX_OUTPUT_TOKENS)
-        assert set(memory_review.REVIEW_DENIED_TOOLS) <= set(review["denied"])
-        assert turn["tools"] is None and turn["caps"] is None and not turn["denied"]
+        assert review["only"] == memory_review.REVIEW_TOOLS
+        assert turn["tools"] is None and turn["caps"] is None and turn["only"] is None
         assert "My dog is called Otto" in review["texts"][-1]
         assert await h.position() > 0
         # Its session is no conversation of its own, and is gone when it ends.
@@ -383,3 +449,263 @@ async def test_a_device_revoked_while_its_turn_runs_is_reviewed_for_no_turn(tmp_
         await asyncio.sleep(.1)
         assert [bool(end.get("memory_review")) for end in await h.ends()] == [True, False]
         assert not h.waiting and not h.reviews
+
+
+# ── a device that went away, and one whose access was withdrawn ─────
+
+
+async def closed_for(h):
+    """Wait until the gateway has closed what the device had open."""
+    async with asyncio.timeout(10):
+        while h.gateway.capabilities.device_block_epoch(DEVICE) < h.epoch:
+            await asyncio.sleep(.01)
+    await asyncio.sleep(.05)
+
+
+@pytest.mark.asyncio
+async def test_a_roster_that_cannot_be_read_closes_the_device_and_keeps_its_review(tmp_path, monkeypatch):
+    async with host(tmp_path, monkeypatch, roster="active", review_idle_seconds=0.6) as h:
+        session = await h.open()
+        await h.say(session, "My dentist is Dr. Rossi")
+        key, = h.waiting
+        # The coordinator cannot be reached when the device's next request is checked.
+        h.roster = "down"
+        assert await h.gateway._request_device_still_authorized(h.request, h.request["device_cert"]) is False
+        await closed_for(h)
+        assert h.epoch == 1 and not h.auth.device_denied_since(PUBKEY, 0)
+        # Its transports are closed; its review is not dropped, and nothing was withdrawn.
+        assert list(h.waiting) == [key] and not h.logged("memory_review.revoked")
+        assert await h.barriers() == []
+        # The review starts while the device is away: the host admits no run
+        # for an authorization that is not current, and the turn stays open.
+        async with asyncio.timeout(10):
+            while not h.logged("memory_review.failed"):
+                await asyncio.sleep(.02)
+        assert not h.reviews and await h.position() == 0
+        # The coordinator is back and the device connects again, at the next epoch.
+        h.roster = "active"
+        h.identity = await h.bind(h.epoch)
+        again = await h.open()
+        await h.say(again, "And my doctor is Dr. Bianchi")
+        await h.settled(1)
+        assert "Dr. Rossi" in h.read() and "Dr. Bianchi" in h.read()
+        assert {end["memory_review"] for end in await h.ends()} == {key[1]}
+        assert await h.position() == [e["seq"] for e in await h.db.list_session_events("session", limit=100)
+                                      if e["type"] == "turn/end"][-1]
+
+
+@pytest.mark.asyncio
+async def test_a_turn_left_open_is_found_after_a_restart_whatever_epoch_the_device_has(tmp_path, monkeypatch):
+    async with host(tmp_path, monkeypatch, roster="active") as h:
+        # The device had been disconnected once in this process: its epoch is 1.
+        h.auth.disconnect(PUBKEY, denied=False)
+        await closed_for(h)
+        h.identity = await h.bind(h.epoch)
+        h.provider.hold = asyncio.Event()
+        session = await h.open()
+        await h.say(session, "My dentist is Dr. Rossi")
+        await asyncio.wait_for(h.provider.reviewing.wait(), 10)
+        assert h.epoch == 1 and await h.position() == 0
+        # The process stops with the review in the middle.
+    async with host(tmp_path, monkeypatch, roster="active") as h:
+        assert h.epoch == 0 and not h.waiting
+        session = await h.open()
+        await h.say(session, "And my doctor is Dr. Bianchi")
+        await h.settled(1)
+        assert "Dr. Rossi" in h.read() and "Dr. Bianchi" in h.read()
+        assert len({end["memory_review"] for end in await h.ends()}) == 1
+
+
+@pytest.mark.asyncio
+async def test_what_a_refused_device_wrote_is_read_by_no_review_also_after_a_restart(tmp_path, monkeypatch):
+    async with host(tmp_path, monkeypatch, roster="active", review_idle_seconds=600) as h:
+        session = await h.open()
+        await h.say(session, "The safe code is 4411")
+        assert len(h.waiting) == 1
+        # The roster answers, and the device is no longer an active member.
+        h.roster = "inactive"
+        assert await h.gateway._request_device_still_authorized(h.request, h.request["device_cert"]) is False
+        await closed_for(h)
+        assert h.auth.device_denied_since(PUBKEY, 0)
+        async with asyncio.timeout(10):
+            while h.waiting:
+                await asyncio.sleep(.02)
+        assert h.logged("memory_review.revoked") and len(await h.barriers()) >= 1
+        assert all(DEVICE not in tag and "alice" not in tag for tag, _ in await h.barriers())
+    # The member is active again, and the process was restarted in between.
+    async with host(tmp_path, monkeypatch, roster="active") as h:
+        session = await h.open()
+        await h.say(session, "The office is in Turin")
+        await h.settled(1)
+        assert "office is in Turin" in h.read() and "4411" not in h.read()
+        later = await h.open(None)
+        await h.say(later, "And the car is a Panda")
+        await h.settled(2)
+        assert "4411" not in h.read()
+
+
+@pytest.mark.asyncio
+async def test_a_hard_revocation_reaches_the_reviews_through_the_gateways_listener(tmp_path, monkeypatch):
+    async with host(tmp_path, monkeypatch, roster="active", review_idle_seconds=600) as h:
+        session = await h.open()
+        await h.say(session, "The safe code is 4411")
+        await h.gateway.close_stream_sessions()
+        assert len(h.waiting) == 1
+        h.auth.revoke(PUBKEY)
+        async with asyncio.timeout(10):
+            while h.waiting:
+                await asyncio.sleep(.02)
+        assert h.logged("memory_review.revoked") and await h.barriers()
+
+
+@pytest.mark.asyncio
+async def test_the_core_in_use_is_asked_to_keep_reviews_only_when_it_can(tmp_path, monkeypatch):
+    calls = []
+
+    class Old:
+        """A session of a Core that knows no memory review."""
+
+        async def revoke_ingress_device(self, device_id, *, revocation_epoch=None):
+            calls.append(("old", revocation_epoch))
+
+    class New:
+        async def revoke_ingress_device(self, device_id, *, revocation_epoch=None, withdrawn=True):
+            calls.append(("new", revocation_epoch, withdrawn))
+
+    async with host(tmp_path, monkeypatch, review_idle_seconds=600) as h:
+        reviews = []
+
+        async def revoke_memory_reviews(device_id, revocation_epoch=None):
+            reviews.append((device_id, revocation_epoch))
+
+        monkeypatch.setattr(h.agent, "revoke_memory_reviews", revoke_memory_reviews, raising=False)
+        for name, session in (("old", Old()), ("new", New())):
+            h.gateway._stream_sessions[(DEVICE, name)] = _StreamHolder(
+                session=session, channel=SimpleNamespace(close=None))
+        await h.gateway._close_device_connections(DEVICE, revocation_epoch=3, denied=False)
+        assert sorted(calls) == [("new", 3, False), ("old", 3)] and not reviews
+        calls.clear()
+        await h.gateway._close_device_connections(DEVICE, revocation_epoch=4)
+        assert sorted(calls) == [("new", 4, True), ("old", 4)] and reviews == [(DEVICE, 4)]
+        for name in ("old", "new"):
+            del h.gateway._stream_sessions[(DEVICE, name)]
+
+
+# ── the look for open turns, on conversations the gateway created ───
+
+
+@pytest.mark.asyncio
+async def test_the_next_turn_finds_the_open_turns_of_conversations_the_gateway_created(tmp_path, monkeypatch):
+    async with host(tmp_path, monkeypatch, review_idle_seconds=600) as h:
+        first, second = await h.open(None), await h.open(None)
+        await h.say(first, "My dentist is Dr. Rossi")
+        await h.say(second, "My doctor is Dr. Bianchi")
+        assert len(h.waiting) == 2
+        rows = await h.db.list_all_sessions("alice", limit=10)
+        assert {row["session_id"] for row in rows} == {first.session_id, second.session_id}
+        # The process stops: neither review ran.
+    async with host(tmp_path, monkeypatch) as h:
+        assert not h.waiting
+        third = await h.open(None)
+        await h.say(third, "My car is a Panda")
+        await h.settled(3)
+        assert h.logged("memory_review.sweep") == [{"session_id": third.session_id, "found": 2}]
+        for text in ("Dr. Rossi", "Dr. Bianchi", "a Panda"):
+            assert h.read().count(text) == 1
+
+
+@pytest.mark.asyncio
+async def test_a_conversation_whose_row_names_no_owner_is_reached_by_its_own_next_turn_only(
+        tmp_path, monkeypatch):
+    async with host(tmp_path, monkeypatch, review_idle_seconds=600) as h:
+        # A session the harness opened without the gateway's session store.
+        await h.say(await h.open("bare"), "My dentist is Dr. Rossi")
+        assert len(h.waiting) == 1
+    async with host(tmp_path, monkeypatch) as h:
+        await h.say(await h.open(None), "My car is a Panda")
+        await h.settled(1)
+        assert h.logged("memory_review.sweep")[-1]["found"] == 0 and "Dr. Rossi" not in h.read()
+        await h.say(await h.open("bare"), "And my doctor is Dr. Bianchi")
+        await h.settled(2)
+        assert "Dr. Rossi" in h.read() and "Dr. Bianchi" in h.read()
+
+
+# ── a review that goes on after it was told to stop ─────────────────
+
+
+@pytest.mark.asyncio
+async def test_a_stop_is_bounded_and_stores_nothing_for_a_review_that_ignores_its_cancellation(
+        tmp_path, monkeypatch):
+    async with host(tmp_path, monkeypatch, review_stop_grace_seconds=0.3) as h:
+        h.provider.hold, h.provider.swallows = asyncio.Event(), True
+        session = await h.open()
+        await h.say(session, "My dog is called Otto")
+        await asyncio.wait_for(h.provider.reviewing.wait(), 10)
+        running = next(iter(h.waiting.values())).task
+        loop = asyncio.get_running_loop()
+        started = loop.time()
+        await h.server._finish_conversations()
+        waited = loop.time() - started
+        # The grace, and at most the two seconds a cancelled review is waited for.
+        assert .25 < waited < .3 + 2.0 + .5
+        assert not h.waiting
+        await asyncio.wait({running}, timeout=10)
+        await asyncio.sleep(.2)
+        # Whatever the run still did, the review stored nothing: the turn is open.
+        assert running.done() and await h.position() == 0
+        assert not [d for d in h.logged("memory_review.done") if d["outcome"] == "reviewed"]
+        h.provider.hold, h.provider.swallows = None, False
+
+
+@pytest.mark.asyncio
+async def test_a_withdrawal_stores_nothing_for_a_review_that_ignores_its_cancellation(tmp_path, monkeypatch):
+    async with host(tmp_path, monkeypatch) as h:
+        h.provider.hold, h.provider.swallows = asyncio.Event(), True
+        session = await h.open()
+        await h.say(session, "The safe code is 4411")
+        await asyncio.wait_for(h.provider.reviewing.wait(), 10)
+        running = next(iter(h.waiting.values())).task
+        loop = asyncio.get_running_loop()
+        started = loop.time()
+        await h.gateway._close_device_connections(DEVICE, revocation_epoch=2)
+        assert loop.time() - started < 2.5 and not h.waiting
+        await asyncio.wait({running}, timeout=10)
+        await asyncio.sleep(.2)
+        assert running.done() and await h.position() == 0
+        assert not [d for d in h.logged("memory_review.done") if d["outcome"] == "reviewed"]
+        h.provider.hold, h.provider.swallows = None, False
+
+
+@pytest.mark.asyncio
+async def test_a_whole_stop_goes_on_without_a_review_run_that_ignores_its_cancellation(tmp_path, monkeypatch):
+    from openagent_server import server as server_module
+
+    monkeypatch.setattr(server_module, "_GATEWAY_STOP_SECONDS", 1.0)
+    reached = []
+
+    async def connections(self):
+        # The agent's own close waits for a model call in flight, for as long
+        # as the server lets it (15 seconds): not what is measured here.
+        reached.append(asyncio.get_running_loop().time())
+
+    monkeypatch.setattr(Agent, "_shutdown_connections", connections)
+    async with host(tmp_path, monkeypatch, review_stop_grace_seconds=0.3) as h:
+        # The model call of the review swallows every cancellation for a minute.
+        h.provider.hold, h.provider.swallows, h.provider.lingers = asyncio.Event(), True, 60.0
+        session = await h.open()
+        await h.say(session, "My dog is called Otto")
+        await asyncio.wait_for(h.provider.reviewing.wait(), 10)
+        loop = asyncio.get_running_loop()
+        started = loop.time()
+        await h.server._finish_conversations()
+        # The review is told to stop at the end of its grace and is gone from the agent.
+        assert loop.time() - started < .3 + 2.0 + .5 and not h.waiting
+        await asyncio.wait_for(h.server.stop(), 30)
+        whole = loop.time() - started
+        # Its run goes on in the execution service. The gateway is given its
+        # bound and a second to settle, and the stop goes on without it.
+        assert not h.provider.lingered.is_set() and whole < 5 and len(reached) == 1
+        assert await h.position() == 0
+        assert not [d for d in h.logged("memory_review.done") if d["outcome"] == "reviewed"]
+        h.provider.lingered.set()
+        await asyncio.sleep(.3)
