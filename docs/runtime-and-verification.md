@@ -324,18 +324,50 @@ A stop closes what a conversation still uses last. After the bridges and the
 scheduler, `AgentServer` closes the stream sessions (at most 10 seconds; a
 turn that is running is cancelled by its session) and then calls the agent's
 `drain_memory_reviews` with `memory.vault_reminder.review_stop_grace_seconds`
-(5 seconds by default). A memory review that is running may finish saving in
-that time. Reviews that have not started are not started. What is unfinished
-is cancelled within 3 more seconds and its turns stay open in the session
-journal for the review after the next turn of that session. Only then follow
-the last vault commit, the vault services, the gateway with its execution
-service (10 seconds), the network state and the agent. Each step has its own
-bound and a step that times out or fails does not skip the ones after it. The
-two new steps add nothing to a stop when no session is open and no review is
-running. Seven tests in `tests/test_server_stop_memory_reviews.py` hold the
-order, the bounds and the behaviour with an agent or gateway that lacks the
-step. The task runner gives the server 30 seconds to stop; a disposable run
-turns the review off (see the task runner README).
+(5 seconds by default) and `stopping=True`. A memory review that is running
+may finish saving in that time. Reviews that have not started are not
+started. What is unfinished is cancelled; the drain waits up to 2 more seconds
+for it and the server gives the whole step 3 seconds beyond the grace. From
+this step on the agent schedules no review, so a turn that still ends while
+the gateway closes starts none. The turns that are left stay open in the
+session journal: after the next start, the first turn of the same principal
+on any conversation finds them (Core `docs/memory-review.md`, "Turns left
+open"). Only then follow the last vault commit, the vault services, the
+gateway with its execution service (10 seconds), the network state and the
+agent. Each step has its own bound and a step that times out or fails does
+not skip the ones after it. The two steps add nothing to a stop when no
+session is open and no review is running.
+
+The sessions of the gateway reason through `RuntimeAgentFacade`, not through
+the agent. A review belongs to the agent all the same: the facade forwards
+`memory_review_scope`, so the agent's drain and shutdown find the reviews its
+sessions scheduled.
+
+A device revocation (`Gateway._close_device_connections`) revokes the device
+on every open session and calls the agent's `revoke_memory_reviews`, so the
+review of a conversation whose session is closed is dropped too. A review
+that would start for a device without a current authorization is refused by
+the admission of its run and fails.
+
+The host admits a review as a run of its own of the same principal
+(`admit_message`, no parent run). Its tool allowlist (`vault`, `vault-gate`),
+its request and output caps and the tools it is refused travel with that run.
+Because the run is
+admitted as the principal's, the review's prompt is recorded as a message of
+that principal in the review's child session. That session is deleted when
+the review ends: it is not listed, and its rows stay deleted in the store
+until deleted sessions are pruned.
+
+Six tests in `tests/test_server_stop_memory_reviews.py` hold the order and the
+bounds of the stop steps with stand-ins, and the behaviour with an agent or
+gateway that lacks a step. Eight tests in
+`tests/test_memory_review_real_host.py` run the real agent behind the real
+facade, runtime, gateway and server: the admission of a review and what
+travels with it, the refusal for a device without authorization, the drain
+that waits for a save, the cancellation after the grace, the whole
+`AgentServer.stop`, the agent's own shutdown, and both revocation paths. The
+task runner gives the server 30 seconds to stop; a disposable run turns the
+review off (see the task runner README).
 
 ## Automation definition review
 
