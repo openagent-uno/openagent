@@ -100,6 +100,16 @@ def report_handler_failure(request: Any, exc: Exception) -> None:
          path=request.path, method=request.method, error=str(exc))
 
 
+def _accepts(call: Any, name: str) -> bool:
+    """Whether a callable of the Core in use takes this keyword."""
+    try:
+        parameters = inspect.signature(call).parameters
+    except (TypeError, ValueError):
+        return False
+    return name in parameters or any(
+        parameter.kind is inspect.Parameter.VAR_KEYWORD for parameter in parameters.values())
+
+
 @dataclass
 class _StreamHolder:
     """A server-owned stream session with a rebindable client transport."""
@@ -330,6 +340,15 @@ class Gateway:
         revocation_epoch = (
             epoch_reader(device_pubkey) if callable(epoch_reader) else None
         )
+        # A disconnect closes the device's transports whatever caused it. Only
+        # one that followed a refusal withdraws access: a roster that could
+        # not be read leaves the device expected back, and the memory of its
+        # turns with their reviews. What cannot be told apart counts as a
+        # refusal.
+        denied = True
+        denied_since = getattr(auth_state, "device_denied_since", None)
+        if callable(denied_since) and type(revocation_epoch) is int:
+            denied = bool(denied_since(device_pubkey, revocation_epoch - 1))
         loop = self._event_loop
         if loop is None:
             try:
@@ -342,7 +361,7 @@ class Gateway:
         def _schedule_close() -> None:
             if not loop.is_closed():
                 loop.create_task(self._close_device_connections(
-                    device_id, revocation_epoch=revocation_epoch,
+                    device_id, revocation_epoch=revocation_epoch, denied=denied,
                 ))
 
         # Coordinator callbacks currently run on the gateway loop, but using
@@ -368,7 +387,15 @@ class Gateway:
         device_id: str,
         *,
         revocation_epoch: int | None = None,
+        denied: bool = True,
     ) -> None:
+        """Close everything a device has open, below ``revocation_epoch``.
+
+        ``denied`` says the device's access was withdrawn. ``False`` is a
+        device whose transports close without that (its membership could not
+        be read): its work in progress goes all the same, but the memory
+        reviews of its turns stay, for when it is back.
+        """
         cleanup: list[Awaitable[Any]] = [self._close_device_capabilities(
             device_id, revocation_epoch=revocation_epoch,
         )]
@@ -382,13 +409,18 @@ class Gateway:
         for holder in list(self._stream_sessions.values()):
             revoke_ingress = getattr(holder.session, "revoke_ingress_device", None)
             if callable(revoke_ingress):
+                kept = {}
+                if not denied and _accepts(revoke_ingress, "withdrawn"):
+                    # A Core without memory reviews has nothing to keep.
+                    kept["withdrawn"] = False
                 cleanup.append(revoke_ingress(
-                    device_id, revocation_epoch=revocation_epoch,
+                    device_id, revocation_epoch=revocation_epoch, **kept,
                 ))
         # Memory reviews wait on the store, also for conversations whose
-        # session is closed: none runs for a turn this device wrote.
+        # session is closed: none reads a turn this device wrote before its
+        # access was withdrawn, in this process or a later one.
         revoke_reviews = getattr(self.agent, "revoke_memory_reviews", None)
-        if inspect.iscoroutinefunction(revoke_reviews):
+        if denied and inspect.iscoroutinefunction(revoke_reviews):
             cleanup.append(revoke_reviews(device_id, revocation_epoch))
 
         async def close_chat(ws: Any) -> None:
