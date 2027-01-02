@@ -97,6 +97,77 @@ class StopOrderTests(unittest.IsolatedAsyncioTestCase):
                 "gateway.stop", "agent.shutdown",
             ])
 
+    async def test_a_step_that_ignores_its_cancellation_is_left_behind_at_its_bound(self):
+        released = asyncio.Event()
+
+        async def deaf():
+            # What a step does that waits for a run whose model call swallows cancellations.
+            while not released.is_set():
+                try:
+                    await asyncio.sleep(.02)
+                except asyncio.CancelledError:
+                    pass
+
+        self.build()
+        for name in ("sessions.close", "reviews.drain", "gateway.stop"):
+            owner, attribute = {"sessions.close": (self.gateway, "close_stream_sessions"),
+                                "reviews.drain": (self.agent, "drain_memory_reviews"),
+                                "gateway.stop": (self.gateway, "stop")}[name]
+            real = getattr(owner, attribute)
+
+            async def never(*args, real=real, **kwargs):
+                await real(*args, **kwargs)
+                await deaf()
+
+            setattr(owner, attribute, never)
+        self.server.config = {"memory": {"vault_reminder": {"review_stop_grace_seconds": 0.1}}}
+        loop = asyncio.get_running_loop()
+        started = loop.time()
+        with patch.object(server_module, "_SESSIONS_STOP_SECONDS", 0.1), \
+                patch.object(server_module, "_REVIEW_CANCEL_SECONDS", 0.1), \
+                patch.object(server_module, "_GATEWAY_STOP_SECONDS", 0.1), \
+                patch.object(server_module, "_STEP_SETTLE_SECONDS", 0.1):
+            with self.assertLogs("openagent_server.server", level="WARNING"):
+                await asyncio.wait_for(self.server.stop(), 5)
+        # Three steps at their bound, each waited for a moment more, and none skipped.
+        self.assertLess(loop.time() - started, 2)
+        self.assertEqual(self.names(), [
+            "sessions.close", "reviews.drain", "vault.autocommit", "vault.close",
+            "gateway.stop", "agent.shutdown",
+        ])
+        released.set()
+        await asyncio.sleep(.1)
+
+    async def test_a_bounded_step_returns_what_it_returns_and_goes_when_the_stop_is_cancelled(self):
+        async def value():
+            return 7
+
+        self.assertEqual(await server_module._within(value(), 1), 7)
+
+        async def fail():
+            raise RuntimeError("no")
+
+        with self.assertRaises(RuntimeError):
+            await server_module._within(fail(), 1)
+        cancelled = []
+
+        async def hang():
+            try:
+                await asyncio.Future()
+            except asyncio.CancelledError:
+                cancelled.append(True)
+                raise
+
+        with self.assertRaises(asyncio.TimeoutError):
+            await server_module._within(hang(), .05)
+        outer = asyncio.create_task(server_module._within(hang(), 30))
+        await asyncio.sleep(.05)
+        outer.cancel()
+        with self.assertRaises(asyncio.CancelledError):
+            await outer
+        await asyncio.sleep(0)
+        self.assertEqual(cancelled, [True, True])
+
     async def test_an_agent_or_gateway_without_the_step_stops_as_before(self):
         self.build()
         del self.agent.drain_memory_reviews

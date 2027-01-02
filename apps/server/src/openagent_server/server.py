@@ -45,6 +45,34 @@ RESTART_EXIT_CODE = 75
 # review may take to end. See ``AgentServer._finish_conversations``.
 _SESSIONS_STOP_SECONDS = 10.0
 _REVIEW_CANCEL_SECONDS = 3.0
+# How long the gateway, with the execution service it owns, may take to stop,
+# and how long a step that was cancelled at its bound is waited for.
+_GATEWAY_STOP_SECONDS = 10.0
+_STEP_SETTLE_SECONDS = 1.0
+
+
+async def _within(step: Any, seconds: float) -> Any:
+    """Run one step of a stop for at most ``seconds``, then go on without it.
+
+    ``asyncio.wait_for`` waits for the step it cancelled. A step that waits
+    for a run which ignores its cancellation (a model call that swallows it)
+    would then hold the whole stop for as long as that run goes on. Here the
+    step is cancelled at its bound, waited for ``_STEP_SETTLE_SECONDS`` more
+    and then left behind. Raises ``TimeoutError`` when the bound was reached.
+    """
+    task = asyncio.ensure_future(step)
+    try:
+        done, _ = await asyncio.wait({task}, timeout=seconds)
+    except asyncio.CancelledError:
+        task.cancel()
+        raise
+    if done:
+        return task.result()
+    task.cancel()
+    await asyncio.wait({task}, timeout=_STEP_SETTLE_SECONDS)
+    # Whatever it still raises is nobody's to handle any more.
+    task.add_done_callback(lambda ended: ended.cancelled() or ended.exception())
+    raise asyncio.TimeoutError()
 
 # Captured at import time (i.e. process start). If this changes by the
 # time ``run_upgrade`` is called, a sibling service that shares our
@@ -1920,7 +1948,7 @@ class AgentServer:
         # 2. Gateway
         if self._gateway:
             try:
-                await asyncio.wait_for(self._gateway.stop(), timeout=10)
+                await _within(self._gateway.stop(), _GATEWAY_STOP_SECONDS)
             except (asyncio.TimeoutError, Exception) as e:
                 logger.warning("Gateway stop error: %s", e)
 
@@ -1939,7 +1967,7 @@ class AgentServer:
         close_sessions = getattr(gateway, "close_stream_sessions", None)
         if close_sessions is not None:
             try:
-                await asyncio.wait_for(close_sessions(), timeout=_SESSIONS_STOP_SECONDS)
+                await _within(close_sessions(), _SESSIONS_STOP_SECONDS)
             except (asyncio.TimeoutError, Exception) as e:
                 # Gateway.stop closes what is left.
                 logger.warning("Stream session close error: %s", e)
@@ -1950,8 +1978,7 @@ class AgentServer:
         try:
             # The drain cancels what outlasts the grace and waits for it briefly;
             # cancelled from here it still leaves no review running.
-            await asyncio.wait_for(drain(grace, stopping=True),
-                                   timeout=grace + _REVIEW_CANCEL_SECONDS)
+            await _within(drain(grace, stopping=True), grace + _REVIEW_CANCEL_SECONDS)
         except (asyncio.TimeoutError, Exception) as e:
             logger.warning("Memory review drain error: %s", e)
 
