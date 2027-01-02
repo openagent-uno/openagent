@@ -14,12 +14,12 @@ dependencies = [
     "openagent-channel-bridges==0.1.0b36",
     "openagent-device-tools==1.0.1",
     "openagent-connectors==0.1.16",
-    "openagent-storage-sqlite==1.2.28",
-    "openagent-gateway==1.2.28",
+    "openagent-storage-sqlite==1.2.29",
+    "openagent-gateway==1.2.29",
     "openagent-modules==1.1.0b13",
     "openagent-execution==1.0.0",
     "openagent-client-transport==1.1.17",
-    "openagent-core[capabilities,engine,subscriptions]==1.2.28",
+    "openagent-core[capabilities,engine,subscriptions]==1.2.29",
     "openagent-identity==1.1.17",
     "openagent-dashboards==1.1.17",
     "openagent-product-config==1.1.0b32",
@@ -215,33 +215,33 @@ openagent_server = ["**/*.json", "**/*.yaml"]
 [tool.uv]
 constraint-dependencies = [
     "openagent-channel-bridges @ https://github.com/openagent-uno/openagent/releases/download/channel-bridges-v0.1.0-beta.36/openagent_channel_bridges-0.1.0b36-py3-none-any.whl?download=1#sha256=67c417b7889c53e2d516cddf279e7706e99c19fe3c3a5df38491ee067f21f9e8",
-    "openagent-storage-sqlite @ https://github.com/openagent-uno/openagent-core/releases/download/v1.2.28/openagent_storage_sqlite-1.2.28-py3-none-any.whl?download=1#sha256=53ea91d86639cd9a736bad0e58071a059e3e1de11afd4c4720a9c0d1cbcb7e49",
-    "openagent-gateway @ https://github.com/openagent-uno/openagent-core/releases/download/v1.2.28/openagent_gateway-1.2.28-py3-none-any.whl?download=1#sha256=6e9e0fcb8e9cbced691a5eabab9ad31028b1c576bbf8eb496a8ea01409db6c65",
-    "openagent-core @ https://github.com/openagent-uno/openagent-core/releases/download/v1.2.28/openagent_core-1.2.28-py3-none-any.whl?download=1#sha256=6f9072b2573c9d9c64e425de2cb5da1dc640dbe440283b13a5745a9eb5c0ceff",
-    "openagent-module-attachments @ https://github.com/openagent-uno/openagent-core/releases/download/v1.2.28/openagent_module_attachments-1.1.0b1-py3-none-any.whl?download=1#sha256=c179eb923ccc78e60146a0ede62aee1eaab015485a48e4636e6a7d15c29f6e35",
-    "openagent-module-budget @ https://github.com/openagent-uno/openagent-core/releases/download/v1.2.28/openagent_module_budget-1.1.0b1-py3-none-any.whl?download=1#sha256=579706b76d8fae13c2e40891cffc1309987036c6f2ddaac5dbba1e688a0249a7",
-    "openagent-module-delegation @ https://github.com/openagent-uno/openagent-core/releases/download/v1.2.28/openagent_module_delegation-1.1.0b1-py3-none-any.whl?download=1#sha256=59b9db6a3250308084aa7fc9fe36151edbf008ed4998e1ccc16cfe475188c3bd",
-    "openagent-module-events @ https://github.com/openagent-uno/openagent-core/releases/download/v1.2.28/openagent_module_events-1.1.0b2-py3-none-any.whl?download=1#sha256=428e396d72f60c7c855a37d57f088aa4d00f57f932b4a4fc31a2d2bb1c82c4a7",
-    "openagent-module-logs @ https://github.com/openagent-uno/openagent-core/releases/download/v1.2.28/openagent_module_logs-1.1.0b1-py3-none-any.whl?download=1#sha256=810fdda42cdcffdfaab438927b6ca779da47c48eac574f8ea0a0ad8d2cc7a731",
-    "openagent-module-mcp @ https://github.com/openagent-uno/openagent-core/releases/download/v1.2.28/openagent_module_mcp-1.1.0b2-py3-none-any.whl?download=1#sha256=4aef859699f5e89ede911d6e4baf0114476568bc52f059e724bbf17e9be17392",
-    "openagent-module-models @ https://github.com/openagent-uno/openagent-core/releases/download/v1.2.28/openagent_module_models-1.1.0b2-py3-none-any.whl?download=1#sha256=1a6c14c54c979eadf805037114e052a4c5990742f2269f545c8859e37999061a",
-    "openagent-module-ptc @ https://github.com/openagent-uno/openagent-core/releases/download/v1.2.28/openagent_module_ptc-1.1.0b1-py3-none-any.whl?download=1#sha256=6fab4f46afdd4f572b95c779f16766fc826f35414f72d5fb5b5e96190278e1c4",
-    "openagent-module-scheduler @ https://github.com/openagent-uno/openagent-core/releases/download/v1.2.28/openagent_module_scheduler-1.1.0b2-py3-none-any.whl?download=1#sha256=7360cefef4285c02011a1d9598c8c79bd27487388d9b353cdade6fb8a8e99fdf",
-    "openagent-module-search @ https://github.com/openagent-uno/openagent-core/releases/download/v1.2.28/openagent_module_search-1.1.0b3-py3-none-any.whl?download=1#sha256=7377a5c6411f69b81d847f83e56450c62e7de67f021daaf27bd19dd7885ab5a1",
-    "openagent-module-sessions @ https://github.com/openagent-uno/openagent-core/releases/download/v1.2.28/openagent_module_sessions-1.1.0b6-py3-none-any.whl?download=1#sha256=ec3b328fe239c2fbfa1dbd35b345ad4fcd0a5ef8199e6f2eed1f520ff68b18c7",
-    "openagent-module-skills @ https://github.com/openagent-uno/openagent-core/releases/download/v1.2.28/openagent_module_skills-1.1.0b1-py3-none-any.whl?download=1#sha256=b3c5346fc9f4d50286b192337301aaa5b1a998e310ccdb03bcd16632d2f85bca",
-    "openagent-module-tool-discovery @ https://github.com/openagent-uno/openagent-core/releases/download/v1.2.28/openagent_module_tool_discovery-1.1.0b4-py3-none-any.whl?download=1#sha256=8ef40cf10df130cf5d70d977bc192c0471c76df0f710f36f404b90d1bc56d870",
-    "openagent-module-vault @ https://github.com/openagent-uno/openagent-core/releases/download/v1.2.28/openagent_module_vault-1.1.0b8-py3-none-any.whl?download=1#sha256=481a04baeec1b07ee5340bdb26275c4159dcc191618ed65008483e00fa86c218",
-    "openagent-module-workflows @ https://github.com/openagent-uno/openagent-core/releases/download/v1.2.28/openagent_module_workflows-1.1.0b2-py3-none-any.whl?download=1#sha256=926f22d0ed39f97ec5984007f110d9db76968b39edefcac3441ccf25b691bcff",
-    "openagent-modules @ https://github.com/openagent-uno/openagent-core/releases/download/v1.2.28/openagent_modules-1.1.0b13-py3-none-any.whl?download=1#sha256=ae15544c8e050550756def14816e5fe8aaa5e066b29be4754e7b4945bb05903f",
-    "openagent-modules-full @ https://github.com/openagent-uno/openagent-core/releases/download/v1.2.28/openagent_modules_full-1.1.0b13-py3-none-any.whl?download=1#sha256=6ad870887994fee92d65b0b652af21f52d17b0f56fde96c3e9edf62047aed5cf",
+    "openagent-storage-sqlite @ https://github.com/openagent-uno/openagent-core/releases/download/v1.2.29/openagent_storage_sqlite-1.2.29-py3-none-any.whl?download=1#sha256=dabbc4ea3084aa585f5010ab09996349e82e47f108c1ca095d6d8439d7ce70a5",
+    "openagent-gateway @ https://github.com/openagent-uno/openagent-core/releases/download/v1.2.29/openagent_gateway-1.2.29-py3-none-any.whl?download=1#sha256=97a41fa9368254666e5bdc8ad1a85d3cb286de69b4ea24bba65f0472bdd62a34",
+    "openagent-core @ https://github.com/openagent-uno/openagent-core/releases/download/v1.2.29/openagent_core-1.2.29-py3-none-any.whl?download=1#sha256=aa343ed513851b35989d3829e32a767b25c7038c222a2608d7db83c5cdf2807d",
+    "openagent-module-attachments @ https://github.com/openagent-uno/openagent-core/releases/download/v1.2.29/openagent_module_attachments-1.1.0b1-py3-none-any.whl?download=1#sha256=26a35755fc37c4cbc9c323292af72c719acbcd6ea20252e09f52703193b1bd09",
+    "openagent-module-budget @ https://github.com/openagent-uno/openagent-core/releases/download/v1.2.29/openagent_module_budget-1.1.0b1-py3-none-any.whl?download=1#sha256=2002be8e35a29420bbea1dbd1dabedffafc967d5b8215fd3e21774fe85b0f575",
+    "openagent-module-delegation @ https://github.com/openagent-uno/openagent-core/releases/download/v1.2.29/openagent_module_delegation-1.1.0b1-py3-none-any.whl?download=1#sha256=ae84fd9e868ac8d8836f0504689b0c0e1317c76485c5afcbdd7b86f338b05125",
+    "openagent-module-events @ https://github.com/openagent-uno/openagent-core/releases/download/v1.2.29/openagent_module_events-1.1.0b2-py3-none-any.whl?download=1#sha256=6ad057e61bd50ab1f9c36337f18100a22d9128193d219b6d8775865721405516",
+    "openagent-module-logs @ https://github.com/openagent-uno/openagent-core/releases/download/v1.2.29/openagent_module_logs-1.1.0b1-py3-none-any.whl?download=1#sha256=a621b4497a01076bc1b25ad51c9adb501bde78978b20cfac4764071a2608da2d",
+    "openagent-module-mcp @ https://github.com/openagent-uno/openagent-core/releases/download/v1.2.29/openagent_module_mcp-1.1.0b2-py3-none-any.whl?download=1#sha256=ec0a9c496adbd15b82f5c9fb7dce455d96ec6a2c0d79f9b69854aebaef17914b",
+    "openagent-module-models @ https://github.com/openagent-uno/openagent-core/releases/download/v1.2.29/openagent_module_models-1.1.0b2-py3-none-any.whl?download=1#sha256=81221fb9780dbcfa4a867af2e73744794e61f695799020fa008e9ea609a77c4e",
+    "openagent-module-ptc @ https://github.com/openagent-uno/openagent-core/releases/download/v1.2.29/openagent_module_ptc-1.1.0b1-py3-none-any.whl?download=1#sha256=62cdc04f1e2197a7f31800c83a10907d672ba9599804c02b5c8fc926bd3374b6",
+    "openagent-module-scheduler @ https://github.com/openagent-uno/openagent-core/releases/download/v1.2.29/openagent_module_scheduler-1.1.0b2-py3-none-any.whl?download=1#sha256=0c847e85cd5546ddd73e16d2c1ea03d09ae709c29c161e6052c9bb24feb1d4fc",
+    "openagent-module-search @ https://github.com/openagent-uno/openagent-core/releases/download/v1.2.29/openagent_module_search-1.1.0b3-py3-none-any.whl?download=1#sha256=5caf7f34ce4364a42d421a18d159941fef1dc54e00ca9d8543862a1e0bf5d2ac",
+    "openagent-module-sessions @ https://github.com/openagent-uno/openagent-core/releases/download/v1.2.29/openagent_module_sessions-1.1.0b6-py3-none-any.whl?download=1#sha256=46bc7ca9975b0c1013843a2e5539bb9cabe58e15f285ec0cb647cc87b652c438",
+    "openagent-module-skills @ https://github.com/openagent-uno/openagent-core/releases/download/v1.2.29/openagent_module_skills-1.1.0b1-py3-none-any.whl?download=1#sha256=93e368ddae4363837c1b290d3e308963b7dbbce59bd025b5b40be52883da056f",
+    "openagent-module-tool-discovery @ https://github.com/openagent-uno/openagent-core/releases/download/v1.2.29/openagent_module_tool_discovery-1.1.0b4-py3-none-any.whl?download=1#sha256=0c67dad85a37ee84599d5ad71e6bf2fcd99eee44b4778ad2d23eb319d2ff821a",
+    "openagent-module-vault @ https://github.com/openagent-uno/openagent-core/releases/download/v1.2.29/openagent_module_vault-1.1.0b8-py3-none-any.whl?download=1#sha256=d1bf522ff1d1ee8301bd10c79d3892005a5ce3981838fb1d9049e565783c6ce5",
+    "openagent-module-workflows @ https://github.com/openagent-uno/openagent-core/releases/download/v1.2.29/openagent_module_workflows-1.1.0b2-py3-none-any.whl?download=1#sha256=2f22ad8b65caf9bfc9f2a7ffe69a3bf983ca07dac02f32a47953996301fa4a8d",
+    "openagent-modules @ https://github.com/openagent-uno/openagent-core/releases/download/v1.2.29/openagent_modules-1.1.0b13-py3-none-any.whl?download=1#sha256=16ca5b30e51aa6270f13aee82d0dca6d89c760e73e4d8cd7b889e7a27469811a",
+    "openagent-modules-full @ https://github.com/openagent-uno/openagent-core/releases/download/v1.2.29/openagent_modules_full-1.1.0b13-py3-none-any.whl?download=1#sha256=6a49abf265d046104faf9ce857611c778ca72d90142d94459a29a4c4b74ba624",
     "openagent-capability-host @ https://github.com/openagent-uno/openagent-core/releases/download/v1.2.0/openagent_capability_host-1.0.0b6-py3-none-any.whl?download=1#sha256=1f61cf07203be49cf9aacf2360910afc747374401abee10877c4ce33f53bbd60",
     "openagent-connectors @ https://github.com/openagent-uno/openagent-tools/releases/download/connectors-v0.1.16/openagent_connectors-0.1.16-py3-none-any.whl?download=1#sha256=4f16f9b58b7bdcb62d48cb4f4b7706d930d40f8a01b6f888bbd67fb34441bf70",
     "openagent-device-tools @ https://github.com/openagent-uno/openagent-tools/releases/download/device-tools-v1.0.1/openagent_device_tools-1.0.1-py3-none-any.whl?download=1#sha256=05aca06424cc6e016e2c2d3c3fce59fda29b6ae5b43493fc4d840fadf5d7eaa8",
     "openagent-editor @ https://github.com/openagent-uno/openagent-tools/releases/download/v1.0.0/openagent_editor-1.0.0b3-py3-none-any.whl?download=1#sha256=45c90f0bcdf8bd428f7f1da07abab0ddb7280d10e7ec622337929ccee87a2116",
     "openagent-execution @ https://github.com/openagent-uno/openagent-tools/releases/download/v1.0.0/openagent_execution-1.0.0-py3-none-any.whl?download=1#sha256=374ac195200b6367f1f5a926e09a7702ef1d55cf0de2560c2819dd468f5f21b5",
     "openagent-filesystem @ https://github.com/openagent-uno/openagent-tools/releases/download/v1.0.0/openagent_filesystem-1.0.0b4-py3-none-any.whl?download=1#sha256=4551e3b95f00078488a0c51f2860a2a7e8c07f2e5d064ffc88590516b6acdcb2",
-    "openagent-sdk @ https://github.com/openagent-uno/openagent-core/releases/download/v1.2.28/openagent_sdk-1.2.28-py3-none-any.whl?download=1#sha256=1fdd3413ea9559c8c6f6f9978c9746a16ab6cd034b85ce13686d5079529c9d78",
+    "openagent-sdk @ https://github.com/openagent-uno/openagent-core/releases/download/v1.2.29/openagent_sdk-1.2.29-py3-none-any.whl?download=1#sha256=155fcd46df0359731c35e8033319592e03344134649d2c32f1638fd4034a56e0",
     "openagent-shell @ https://github.com/openagent-uno/openagent-tools/releases/download/v1.0.0/openagent_shell-1.0.0-py3-none-any.whl?download=1#sha256=2cfdad616451b5fc0115c6aaa634b41081b08f84540925062da0e0bc0530c1c7",
     "openagent-host-tools @ https://github.com/openagent-uno/openagent/releases/download/host-tools-python-v1.0.3/openagent_host_tools-1.0.3-py3-none-any.whl?download=1#sha256=2054589a4b322fb745a8fc0367d4df14b0318ed30a252a6fab0980f34ec3fe06",
     "openagent-tool-protocol @ https://github.com/openagent-uno/openagent-tools/releases/download/v1.0.0/openagent_tool_protocol-1.0.0b2-py3-none-any.whl?download=1#sha256=1e0cbdc1007ddcf96aae9538983727841228b40ebb50f481a915d2020115ea6c",
@@ -250,9 +250,9 @@ constraint-dependencies = [
 # Same-product composition with independently released SDK artifacts.
 [tool.uv.sources]
 openagent-channel-bridges = { url = "https://github.com/openagent-uno/openagent/releases/download/channel-bridges-v0.1.0-beta.36/openagent_channel_bridges-0.1.0b36-py3-none-any.whl?download=1" }
-openagent-gateway = { url = "https://github.com/openagent-uno/openagent-core/releases/download/v1.2.28/openagent_gateway-1.2.28-py3-none-any.whl?download=1" }
-openagent-storage-sqlite = { url = "https://github.com/openagent-uno/openagent-core/releases/download/v1.2.28/openagent_storage_sqlite-1.2.28-py3-none-any.whl?download=1" }
-openagent-core = { url = "https://github.com/openagent-uno/openagent-core/releases/download/v1.2.28/openagent_core-1.2.28-py3-none-any.whl?download=1" }
+openagent-gateway = { url = "https://github.com/openagent-uno/openagent-core/releases/download/v1.2.29/openagent_gateway-1.2.29-py3-none-any.whl?download=1" }
+openagent-storage-sqlite = { url = "https://github.com/openagent-uno/openagent-core/releases/download/v1.2.29/openagent_storage_sqlite-1.2.29-py3-none-any.whl?download=1" }
+openagent-core = { url = "https://github.com/openagent-uno/openagent-core/releases/download/v1.2.29/openagent_core-1.2.29-py3-none-any.whl?download=1" }
 openagent-client-transport = { path = "../../packages/client-transport" }
 openagent-dashboards = { path = "../../packages/dashboards" }
 openagent-identity = { path = "../../packages/identity" }

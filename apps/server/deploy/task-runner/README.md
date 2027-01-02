@@ -303,3 +303,56 @@ A final reply must follow tool use. The adapter rejects replies containing
 a literal XML tool-call opener, which can occur when a local model exhausts
 its tool budget. This check shares the single correction attempt with
 output and regression checks.
+
+### Automatic selection within a disposable job
+
+Core 1.2.29 provides short strategy hints in ordinary chat. They do
+not switch the user's session into the disposable runner. The server
+continues to require normal session admission, permissions and device
+selection. The following options are for the isolated Python adapter
+only. A filename in a chat message never authorizes a file read.
+
+A trusted orchestrator can pass `auto_route=True` instead of specifying
+`transform_json` or `inline_python`. Two caller-selected JSON names
+(`preview_input` and `json_output`) select the transformation tool.
+Other requests use general tools with task-specific guidance for code,
+correspondence, logs and data conversion. The shell grant and external
+isolation are mandatory in both cases. There is no fallback to general
+execution if a selected transformation fails.
+
+Use `artifact_only=True` for JSON jobs that require just a file. The
+first successful tool batch that passes validation returns a fixed
+receipt. It does not claim semantic correctness. A malformed textual
+tool proposal may trigger one formatting retry before any tool runs.
+It is never executed as code. After a definitive rejection there is
+at most one correction within the original time and tool budgets.
+
+The optional synchronous `verify_transform(source, output)` receives
+the parsed original input and proposed result. A trusted caller may
+supply an independent invariant without exposing a reference answer
+to the model. The adapter checks for a successful write and unchanged
+input. Both this function and `check_json` must be pure and bounded.
+Only literal True accepts. A verifier exception fails the operation.
+
+```python
+def check_total(rows, value):
+    return type(value) is int and value == sum(r["units"] * r["price"] for r in rows)
+
+result = await run_isolated_task(
+    endpoint=trusted_chat_completions_endpoint, model=selected_model,
+    workspace=Path("/work"), grant_sandbox_shell=True,
+    message="Write the total cost in cents as a JSON number.",
+    preview_input="cart.json", json_output="total.json",
+    auto_route=True, artifact_only=True, verify_transform=check_total,
+)
+```
+
+All in-guest checks remain subject to the guest's trust boundary.
+Recheck exported artifacts independently outside it before accepting
+results or allowing further effects.
+
+By default the initial transformation prompt only carries a structural
+sample. Only set `include_small_input=True` if the complete source is
+authorized for the provider. This sends the full UTF-8 input up to 4096
+bytes. Larger files retain the sample. This setting governs the initial
+prompt, not the authority of code running inside the guest.

@@ -331,3 +331,165 @@ class IsolatedChecks(unittest.IsolatedAsyncioTestCase):
         self.assertIn("plain text", result["next_step"])
         self.assertFalse(result["executed"])
         shell.call.assert_awaited_once()
+
+    async def test_auto_artifact_independent_source_check_and_repair(self):
+        import json
+        from unittest.mock import patch
+
+        from openagent_core.ephemeral import EphemeralTurnError
+        from openagent_server import isolated_task
+
+        def step(n, code):
+            return {
+                "role": "assistant",
+                "tool_calls": [
+                    {
+                        "id": str(n),
+                        "type": "function",
+                        "function": {
+                            "name": "transform_json",
+                            "arguments": json.dumps({"code": code}),
+                        },
+                    }
+                ],
+            }
+
+        with tempfile.TemporaryDirectory() as root:
+            work = Path(root)
+            source, out = work / "source.json", work / "answer.json"
+            source.write_text("[7, 1, 21]")
+            options = {
+                "endpoint": "http://unused",
+                "model": "unused",
+                "workspace": work,
+                "message": "write answer.json",
+                "grant_sandbox_shell": True,
+                "preview_input": source.name,
+                "json_output": out.name,
+                "auto_route": True,
+                "artifact_only": True,
+            }
+            seen = []
+
+            def independent(original, result):
+                seen.append(result)
+                total = sum(original)
+                original.clear()
+                return type(result) is int and result == total
+
+            provider = AsyncMock()
+            with patch.object(
+                isolated_task, "OpenAIChatTurnProvider", return_value=provider
+            ):
+                provider.reply.side_effect = [
+                    step(1, "result = sum(data[:2])"),
+                    step(2, "result = sum(data)"),
+                ]
+                result = await run_isolated_task(
+                    **options, verify_transform=independent
+                )
+                self.assertEqual(seen, [8, 29])
+                self.assertEqual(result.tool_calls, 2)
+                self.assertEqual(provider.reply.await_count, 2)
+                self.assertEqual(out.read_text(), "29")
+                self.assertEqual(
+                    [x.name for x in provider.reply.await_args.args[2]],
+                    ["transform_json"],
+                )
+                out.unlink()
+                provider.reply.side_effect = [
+                    step(1, "result = sum(data)"),
+                    step(2, "raise ValueError()"),
+                ]
+                with self.assertRaisesRegex(EphemeralTurnError, "verification_failed"):
+                    await run_isolated_task(
+                        **options, verify_transform=lambda *_: False
+                    )
+                out.unlink()
+                provider.reply.side_effect = [
+                    step(1, "open('source.json','w').write('[]'); result=0")
+                ]
+                with self.assertRaisesRegex(
+                    EphemeralTurnError, "verification_unavailable"
+                ):
+                    await run_isolated_task(**options)
+                for overrides in (
+                    {"auto_route": 1},
+                    {"transform_json": True},
+                    {"preview_input": None},
+                    {"json_output": "note.txt"},
+                ):
+                    with self.assertRaises(ValueError):
+                        await run_isolated_task(**(options | overrides))
+
+    async def test_native_call_format_retry_once_before_effects_only(self):
+        from openagent_core.ephemeral import EphemeralProviderReply
+        from openagent_server.isolated_task import _ArtifactProvider
+
+        def response(text, n):
+            return EphemeralProviderReply(
+                {"role": "assistant", "content": text},
+                usage={"total_tokens": n},
+            )
+
+        invalid = response("transform_json>\nprivate-content", 8)
+        client = AsyncMock()
+        client.reply.side_effect = [invalid, invalid, invalid]
+        provider = _ArtifactProvider(client)
+        first = await provider.reply("ctx", [], ())
+        self.assertEqual(first.usage["total_tokens"], 16)
+        self.assertNotIn("private-content", str(client.reply.await_args))
+        await provider.reply("ctx", [], ())
+        self.assertEqual(client.reply.await_count, 3)
+        for msg in (
+            response("cannot complete", 1),
+            invalid | {"tool_calls": [{"id": "a"}]},
+        ):
+            client = AsyncMock()
+            client.reply.return_value = EphemeralProviderReply(msg)
+            await _ArtifactProvider(client).reply("ctx", [], ())
+            client.reply.assert_awaited_once()
+
+    async def test_full_preview_permission_has_a_byte_limit(self):
+        import json
+        from unittest.mock import patch
+
+        from openagent_core.ephemeral import EphemeralTurnError
+        from openagent_server import isolated_task
+
+        provider = AsyncMock()
+        provider.reply.return_value = {"role": "assistant", "content": "no artifact"}
+        with (
+            tempfile.TemporaryDirectory() as root,
+            patch.object(
+                isolated_task, "OpenAIChatTurnProvider", return_value=provider
+            ),
+        ):
+            work = Path(root)
+            opts = {
+                "endpoint": "http://unused",
+                "model": "unused",
+                "workspace": work,
+                "message": "write answer.json",
+                "grant_sandbox_shell": True,
+                "preview_input": "source.json",
+                "json_output": "answer.json",
+                "auto_route": True,
+                "artifact_only": True,
+            }
+            for permit, length, visible in [
+                (False, 1, False),
+                (True, 1, True),
+                (True, 2100, False),
+            ]:
+                (work / "source.json").write_text(
+                    json.dumps(["à" * length, "b", "marker-value"], ensure_ascii=False)
+                )
+                with self.assertRaisesRegex(EphemeralTurnError, "verification_failed"):
+                    await run_isolated_task(**opts, include_small_input=permit)
+                self.assertEqual(
+                    "marker-value" in provider.reply.await_args.args[1][-1]["content"],
+                    visible,
+                )
+            with self.assertRaises(ValueError):
+                await run_isolated_task(**opts, include_small_input=1)
