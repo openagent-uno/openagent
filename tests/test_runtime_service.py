@@ -468,3 +468,17 @@ class GatewayStopTests(unittest.IsolatedAsyncioTestCase):
                 await self.gateway.stop()
         self.assertIs(self.gateway.runtime_service, self.service)
         await self.policy_connection_is_closed()
+
+
+class RunPollTests(unittest.IsolatedAsyncioTestCase):
+    async def test_wakeup_reads_final_page_before_publishing(self):
+        page = SimpleNamespace(events=(), cursor=0, has_more=False)
+        final = SimpleNamespace(terminal=True, status="success", output="done")
+        runtime = SimpleNamespace(events_page=mock.AsyncMock(return_value=page),
+                                  poll_run=mock.AsyncMock(side_effect=[None, final, final]))
+        service = SimpleNamespace(runtime=runtime)
+        prepared = SimpleNamespace(request=SimpleNamespace(run_id="r"), context=object())
+        frames = [f async for f in NativeRuntimeService.observe_run(service, prepared)]
+        self.assertEqual(frames, [{"kind": "done", "text": "done", "run_id": "r"}])
+        self.assertEqual(runtime.events_page.await_count, 3)
+        self.assertTrue(all(c.args[:2] == ("r", prepared.context) for c in runtime.poll_run.await_args_list))

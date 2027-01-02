@@ -461,8 +461,12 @@ class NativeRuntimeService:
                         await status_update(status, provider_id=binding.get("provider_call_id"))
                 if page.has_more:
                     continue
-                record = await self.runtime.get_run(identifier, context)
-                if record.terminal:
+                if page.events:
+                    poll_delay = _RUN_OBSERVER_MIN_POLL_SECONDS
+                poll = getattr(self.runtime, "poll_run", None)
+                record = (await poll(identifier, context, poll_delay) if poll is not None
+                          else await self.runtime.get_run(identifier, context))
+                if record is not None and record.terminal:
                     if not terminal_seen and not completed_frame:
                         # The final event can land between reading the page
                         # and reading the terminal record. Drain it once more
@@ -482,9 +486,8 @@ class NativeRuntimeService:
                             "run_id": identifier,
                         }
                     return
-                if page.events:
-                    poll_delay = _RUN_OBSERVER_MIN_POLL_SECONDS
-                await asyncio.sleep(poll_delay)
+                if poll is None:
+                    await asyncio.sleep(poll_delay)
                 poll_delay = min(poll_delay * 2, _RUN_OBSERVER_MAX_POLL_SECONDS)
         except asyncio.CancelledError:
             # StreamSession cancels its consumer for an explicit stop/barge-in;

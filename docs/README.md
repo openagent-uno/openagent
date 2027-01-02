@@ -1,5 +1,7 @@
 # OpenAgent documentation
 
+See [incremental CLI messages](cli-message-stream.md) for the streaming input mode on main.
+
 - [Server and CLI 1.1.17 with private learning, automatic analysis and independent checks](releases/v1.1.17.md).
 - [App 1.1.6 with private teams, personal learning controls and delivery recovery](releases/app-v1.1.6.md).
 - [Server and CLI 1.1.16 with scoped computer actions](releases/v1.1.16.md).

@@ -1229,6 +1229,9 @@ async def _run_server_info_cli(
               help="Message text for one agent turn.")
 @click.option("--message-file", "message_file", type=click.File("r", encoding="utf-8"),
               default=None, help="Read the message from a UTF-8 file ('-' for stdin).")
+@click.option("--messages-jsonl", is_flag=True,
+              help="Read one JSON string per stdin line and reply before reading the next. "
+                   "New session per line unless --session is given. Stop on failure or EOF.")
 @click.option("--messages-file", type=click.File("r", encoding="utf-8"), default=None,
               help="JSON array of messages. One connection, separate sessions unless --session is given. "
                    "Outputs one JSON line per turn and stops at the first failure.")
@@ -1253,7 +1256,7 @@ async def _run_server_info_cli(
               help="Only needed when the cached device certificate is stale.")
 @click.option("--json", "as_json", is_flag=True,
               help="Emit stable machine-readable JSON.")
-def ask_cmd(message: str | None, message_file, job_file, messages_file, wait_gateway: float,
+def ask_cmd(message: str | None, message_file, job_file, messages_file, messages_jsonl, wait_gateway: float,
             session_id: str | None, request_id: uuid.UUID | None,
             timeout_seconds: float, network_name: str | None, agent_handle: str | None,
             principal_handle: str | None, password: str | None, as_json: bool):
@@ -1266,8 +1269,21 @@ def ask_cmd(message: str | None, message_file, job_file, messages_file, wait_gat
     applied first, over the same connection, and the turn is not sent when a
     setup request fails.
     """
-    if sum(source is not None for source in (message, message_file, job_file, messages_file)) != 1:
-        raise click.UsageError("Provide exactly one of --message, --message-file, --messages-file or --job-file")
+    if messages_jsonl + sum(source is not None for source in (message, message_file, job_file, messages_file)) != 1:
+        raise click.UsageError("Provide exactly one of --message, --message-file, --messages-file, --messages-jsonl or --job-file")
+    if messages_jsonl:
+        if request_id is not None:
+            raise click.UsageError("--request-id identifies a single turn only")
+        stream = sys.stdin.buffer
+        first = _read_ask_line(stream)
+        if first is None:
+            return
+        _finish_remote_command(asyncio.run(_run_ask_cli(
+            first, session_id or f"cli-ask-{uuid.uuid4().hex}", timeout_seconds,
+            network_name, agent_handle, principal_handle, password, True,
+            wait_gateway=wait_gateway, shared_session=bool(session_id), input_lines=stream,
+        )))
+        return
     if messages_file is not None:
         if request_id is not None:
             raise click.UsageError("--request-id identifies a single turn only")
@@ -1346,6 +1362,22 @@ async def _apply_steps(client, steps: list[dict], sent: _Sent) -> tuple[list[dic
     return results, 0
 
 
+def _read_ask_line(stream):
+    line = stream.readline(1048577)
+    if not line:
+        return None
+    if len(line) > 1048576:
+        raise click.UsageError("Message line exceeds 1 MiB")
+    try:
+        value = json.loads(line.decode("utf-8"))
+        if isinstance(value, str) and value.strip():
+            value.encode("utf-8")
+            return value
+    except (ValueError, RecursionError):
+        pass  # Never echo a malformed line from a private conversation.
+    raise click.UsageError("Expected one non-empty JSON string per line")
+
+
 async def _run_ask_cli(
     text: str,
     session_id: str,
@@ -1361,6 +1393,7 @@ async def _run_ask_cli(
     wait_gateway: float = 0.0,
     remaining: list[str] | None = None,
     shared_session: bool = False,
+    input_lines=None,
 ) -> int:
     client = None
     request_id = request_id or str(uuid.uuid4())
@@ -1390,16 +1423,22 @@ async def _run_ask_cli(
                              if last.get("status") else str(last.get("error") or "a setup step is invalid"))
                     console.print(Text(f"The setup stopped ({where}); no message was sent.", style="red"))
                 return exit_code
-        for index, message in enumerate([text, *(remaining or [])]):
-            if index:
+        queued = iter(remaining or ())
+        message = text
+        while message is not None:
+            code = await _ask_turn(client, message, session_id, request_id, timeout_seconds,
+                                   as_json, sent, compact=remaining is not None or input_lines is not None)
+            if code:
+                return code
+            message = (await asyncio.to_thread(_read_ask_line, input_lines)
+                       if input_lines is not None else next(queued, None))
+            if message is not None:
                 request_id = str(uuid.uuid4())
                 if not shared_session:
                     session_id = f"cli-ask-{uuid.uuid4().hex}"
-            code = await _ask_turn(client, message, session_id, request_id, timeout_seconds,
-                                   as_json, sent, compact=remaining is not None)
-            if code:
-                return code
         return 0
+    except click.UsageError:
+        raise
     except Exception as exc:
         # A caller may repeat the job safely only when nothing was sent.
         return _emit_remote_error(exc, as_json=as_json, requests_sent=sent.count)

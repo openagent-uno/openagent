@@ -329,5 +329,46 @@ class CLIAskTests(unittest.TestCase):
         self.assertEqual(result.exit_code, 2)
 
 
+class InteractiveBatchTests(unittest.TestCase):
+    def test_streaming_and_invalid_input(self):
+        for opts in ([], ["--session", "continued"]):
+            client = _Client(reply={"text": "a\nb"})
+            with patch.object(main, "_open_gateway_for_rest", new=_opener(client)):
+                result = CliRunner().invoke(main.cli, ["ask", "--messages-jsonl", *opts],
+                                            input='"one"\n"two"\n')
+            self.assertEqual(result.exit_code, 0, result.output)
+            lines = list(map(json.loads, result.output.splitlines()))
+            self.assertEqual([x["text"] for x in lines], ["a\nb"] * 2)
+            self.assertEqual(len(set(client.request_ids)), 2)
+            self.assertEqual(len({s for _, s in client.sent}), 1 if opts else 2)
+            self.assertEqual(client.opens, 1)
+            self.assertTrue(client.disconnected)
+
+    def test_bad_line_stops_without_replay(self):
+        client = _Client(reply={"text": "ok"})
+        with patch.object(main, "_open_gateway_for_rest", new=_opener(client)):
+            result = CliRunner().invoke(main.cli, ["ask", "--messages-jsonl"],
+                                        input='"one"\nprivate-invalid\n"two"\n')
+        self.assertEqual(result.exit_code, 2)
+        self.assertNotIn("private-invalid", result.output)
+        self.assertEqual(len(client.sent), 1)
+        self.assertTrue(client.disconnected)
+
+    def test_bad_first_line_never_opens_connection(self):
+        for text in ('{}', 'null', '""', '"  "', '"x"' + ' ' * 1048574, '"\\ud800"'):
+            with patch.object(main, "_open_gateway_for_rest") as dial:
+                result = CliRunner().invoke(main.cli, ["ask", "--messages-jsonl"], input=text)
+                self.assertEqual(result.exit_code, 2)
+                dial.assert_not_called()
+
+    def test_failure_does_not_send_next_line(self):
+        client = _Client(reply={"type": "error", "text": "failed"})
+        with patch.object(main, "_open_gateway_for_rest", new=_opener(client)):
+            result = CliRunner().invoke(main.cli, ["ask", "--messages-jsonl"], input='"a"\n"b"\n')
+        self.assertNotEqual(result.exit_code, 0)
+        self.assertEqual(len(client.sent), 1)
+        self.assertTrue(client.disconnected)
+
+
 if __name__ == "__main__":
     unittest.main()
