@@ -65,3 +65,48 @@ def test_per_operation_routes_require_core_support(monkeypatch):
     assert set(approved.executor_options()["operation_inference"]) == {"select"}
     with pytest.raises(ValueError):
         ApprovedOperations([operation], lookup=AsyncMock(), inference=routes)
+
+
+@pytest.mark.asyncio
+async def test_standalone_gateway_dispatches_approved_message(tmp_path):
+    from types import SimpleNamespace
+    from openagent_core.memory.db import MemoryDB
+    from openagent_core.operations import CompleteOperation
+    from openagent_server.gateway.server import Gateway
+    from openagent_server.runtime_service import NativeRuntimeService
+    from test_runtime_access import Request
+    from test_runtime_service import FakeAgent
+
+    agent = FakeAgent(tmp_path / "state.sqlite3")
+    agent.product_environment = {}
+    agent.memory_db = database = MemoryDB(str(tmp_path / "state.sqlite3"))
+    await database.connect()
+    try:
+        def finish(state):
+            assert state.inputs["binding"] == "approved-record"
+            return CompleteOperation("verified")
+
+        async def lookup(run_id, context):
+            if run_id == "approved":
+                expected = RunRequest("approved", "session", "approved", "project")
+                return ApprovedProjection(expected.fingerprint(context), "select", 1, "approved-record", "Select IDs")
+
+        catalog = ApprovedOperations([StagedOperation("select", 1, finish)], lookup=lookup, inference=AsyncMock())
+        state = SimpleNamespace(identity=SimpleNamespace(public_hex="fixture"), network_name="network",
+                                role="coordinator")
+        gateway = Gateway(agent, state, approved_operations=catalog)
+        gateway._request_device_still_authorized = AsyncMock(return_value=True)
+        gateway.runtime_service = service = NativeRuntimeService(gateway, agent)
+        await service.start()
+        try:
+            identity = await service.authorizer.bind_request(Request(gateway, "alice"))
+            for key, answer in [("approved", "verified"), ("ordinary", "answer: project")]:
+                prepared = await service.admit_message(identity=identity, message="project",
+                                                       session_id="session", run_id=key)
+                events = [event async for event in service.observe_run(prepared)]
+                assert events[-1]["text"] == answer
+            assert len(agent.calls) == 1
+        finally:
+            await gateway.stop()
+    finally:
+        await database.close()
