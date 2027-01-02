@@ -65,6 +65,50 @@ class CLIAskTests(unittest.TestCase):
     def setUp(self):
         self.runner = CliRunner()
 
+    def _many(self, client, messages, *args):
+        with patch.object(main, "_open_gateway_for_rest", new=_opener(client)):
+            return self.runner.invoke(main.cli, ["ask", "--messages-file", "-", *args],
+                                      input=json.dumps(messages))
+
+    def test_many_one_connection_fresh_ids(self):
+        for opts in ([], ["--session", "continued"]):
+            client = _Client(reply={"text": "first\nsecond"})
+            result = self._many(client, ["one", "two"], *opts)
+            self.assertEqual(result.exit_code, 0, result.output)
+            lines = list(map(json.loads, result.output.splitlines()))
+            self.assertEqual([x["text"] for x in lines], ["first\nsecond"] * 2)
+            self.assertEqual([x["request_id"] for x in lines], client.request_ids)
+            self.assertEqual(len(set(client.request_ids)), 2)
+            self.assertEqual([x["session_id"] for x in lines], [s for _, s in client.sent])
+            self.assertEqual(len({s for _, s in client.sent}), 1 if opts else 2)
+            self.assertEqual(client.opens, 1)
+            self.assertTrue(client.disconnected)
+
+    def test_many_reject_invalid_before_first_send(self):
+        for data, opts in (([], []), (["ok", " "], []), (["ok", 4], []),
+                           (["ok"], ["--request-id", "01234567-89ab-cdef-0123-456789abcdef"]),
+                           (["ok"], ["--message", "another"])):
+            client = _Client()
+            self.assertEqual(self._many(client, data, *opts).exit_code, 2)
+            self.assertFalse(hasattr(client, "opens"))
+
+    def test_many_stops_at_error(self):
+        client = _Client(reply={"type": "error", "text": "failed"})
+        result = self._many(client, ["one", "two"])
+        self.assertEqual(result.exit_code, main.EXIT_SERVER)
+        self.assertEqual(json.loads(result.output)["status"], "error")
+        self.assertEqual(len(client.sent), 1)
+        self.assertTrue(client.disconnected)
+
+    def test_many_reconciles_exact_timeout_once(self):
+        client = _Client(delay=3)
+        result = self._many(client, ["one", "two"], "--timeout", "1")
+        self.assertEqual(result.exit_code, main.EXIT_UNAVAILABLE)
+        self.assertEqual(json.loads(result.output)["status"], "cancelled")
+        self.assertEqual(len(client.sent), 1)
+        self.assertEqual(client.cancelled, client.request_ids)
+        self.assertTrue(client.disconnected)
+
     def test_one_turn_json_from_stdin(self):
         client = _Client()
         with patch.object(main, "_open_gateway_for_rest", new=_opener(client)):

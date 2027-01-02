@@ -385,9 +385,9 @@ def _request_from_time(since: str | None, from_time: str | None) -> str | None:
     return from_time or _since_to_utc(since)
 
 
-def _json_output(payload: dict) -> None:
+def _json_output(payload: dict, *, compact=False) -> None:
     # ``click.echo`` avoids Rich markup/ANSI in machine-readable output.
-    click.echo(json.dumps(payload, ensure_ascii=False, indent=2, sort_keys=True))
+    click.echo(json.dumps(payload, ensure_ascii=False, indent=None if compact else 2, sort_keys=True))
 
 
 def _short_time(value: Any) -> str:
@@ -1229,6 +1229,9 @@ async def _run_server_info_cli(
               help="Message text for one agent turn.")
 @click.option("--message-file", "message_file", type=click.File("r", encoding="utf-8"),
               default=None, help="Read the message from a UTF-8 file ('-' for stdin).")
+@click.option("--messages-file", type=click.File("r", encoding="utf-8"), default=None,
+              help="JSON array of messages. One connection, separate sessions unless --session is given. "
+                   "Outputs one JSON line per turn and stops at the first failure.")
 @click.option("--job-file", "job_file", type=click.File("r", encoding="utf-8"), default=None,
               help="JSON object {message, setup} ('-' for stdin). `setup` is a list as for "
                    "`request --batch-file`, applied over the same connection before the turn.")
@@ -1250,7 +1253,7 @@ async def _run_server_info_cli(
               help="Only needed when the cached device certificate is stale.")
 @click.option("--json", "as_json", is_flag=True,
               help="Emit stable machine-readable JSON.")
-def ask_cmd(message: str | None, message_file, job_file, wait_gateway: float,
+def ask_cmd(message: str | None, message_file, job_file, messages_file, wait_gateway: float,
             session_id: str | None, request_id: uuid.UUID | None,
             timeout_seconds: float, network_name: str | None, agent_handle: str | None,
             principal_handle: str | None, password: str | None, as_json: bool):
@@ -1263,8 +1266,23 @@ def ask_cmd(message: str | None, message_file, job_file, wait_gateway: float,
     applied first, over the same connection, and the turn is not sent when a
     setup request fails.
     """
-    if sum(source is not None for source in (message, message_file, job_file)) != 1:
-        raise click.UsageError("Provide exactly one of --message, --message-file or --job-file")
+    if sum(source is not None for source in (message, message_file, job_file, messages_file)) != 1:
+        raise click.UsageError("Provide exactly one of --message, --message-file, --messages-file or --job-file")
+    if messages_file is not None:
+        if request_id is not None:
+            raise click.UsageError("--request-id identifies a single turn only")
+        try:
+            texts = json.load(messages_file)
+        except (ValueError, RecursionError):
+            raise click.UsageError("Expected a JSON array of messages") from None
+        if not isinstance(texts, list) or not texts or not all(isinstance(t, str) and t.strip() for t in texts):
+            raise click.UsageError("Expected a non-empty array of non-empty messages")
+        _finish_remote_command(asyncio.run(_run_ask_cli(
+            texts[0], session_id or f"cli-ask-{uuid.uuid4().hex}", timeout_seconds,
+            network_name, agent_handle, principal_handle, password, True,
+            wait_gateway=wait_gateway, remaining=texts[1:], shared_session=bool(session_id),
+        )))
+        return
     setup: list[dict] = []
     if job_file is not None:
         try:
@@ -1341,6 +1359,8 @@ async def _run_ask_cli(
     request_id: str | None = None,
     setup: list[dict] | None = None,
     wait_gateway: float = 0.0,
+    remaining: list[str] | None = None,
+    shared_session: bool = False,
 ) -> int:
     client = None
     request_id = request_id or str(uuid.uuid4())
@@ -1370,34 +1390,16 @@ async def _run_ask_cli(
                              if last.get("status") else str(last.get("error") or "a setup step is invalid"))
                     console.print(Text(f"The setup stopped ({where}); no message was sent.", style="red"))
                 return exit_code
-        sent.count += 1
-        try:
-            reply = await asyncio.wait_for(
-                client.send_message(text, session_id, request_id=request_id), timeout=timeout_seconds,
-            )
-        except asyncio.TimeoutError:
-            return await _reconcile_ask(client, request_id, session_id, as_json, timed_out=True)
-        except (aiohttp.ClientError, ConnectionError, OSError):
-            return await _reconcile_ask(client, request_id, session_id, as_json)
-        if reply.get("connection_lost"):
-            return await _reconcile_ask(client, request_id, session_id, as_json)
-        failed = reply.get("type") == "error"
-        payload = {
-            "session_id": session_id,
-            "request_id": request_id,
-            "status": "error" if failed else "completed",
-            "text": reply.get("text") or "",
-            "model": reply.get("model"),
-            "attachments": reply.get("attachments") or [],
-            "agent_handle": client.target_handle,
-        }
-        if as_json:
-            _json_output(payload)
-        elif failed:
-            console.print(Text(payload["text"], style="red"))
-        else:
-            click.echo(payload["text"])
-        return EXIT_SERVER if failed else 0
+        for index, message in enumerate([text, *(remaining or [])]):
+            if index:
+                request_id = str(uuid.uuid4())
+                if not shared_session:
+                    session_id = f"cli-ask-{uuid.uuid4().hex}"
+            code = await _ask_turn(client, message, session_id, request_id, timeout_seconds,
+                                   as_json, sent, compact=remaining is not None)
+            if code:
+                return code
+        return 0
     except Exception as exc:
         # A caller may repeat the job safely only when nothing was sent.
         return _emit_remote_error(exc, as_json=as_json, requests_sent=sent.count)
@@ -1406,7 +1408,38 @@ async def _run_ask_cli(
             await _disconnect_remote(client)
 
 
-def _show_ask_status(client, record, request_id, session_id, as_json):
+async def _ask_turn(client, text, session_id, request_id, timeout_seconds, as_json, sent, *, compact):
+    sent.count += 1
+    try:
+        reply = await asyncio.wait_for(
+            client.send_message(text, session_id, request_id=request_id), timeout=timeout_seconds,
+        )
+    except asyncio.TimeoutError:
+        return await _reconcile_ask(client, request_id, session_id, as_json, timed_out=True, compact=compact)
+    except (aiohttp.ClientError, ConnectionError, OSError):
+        return await _reconcile_ask(client, request_id, session_id, as_json, compact=compact)
+    if reply.get("connection_lost"):
+        return await _reconcile_ask(client, request_id, session_id, as_json, compact=compact)
+    failed = reply.get("type") == "error"
+    payload = {
+        "session_id": session_id,
+        "request_id": request_id,
+        "status": "error" if failed else "completed",
+        "text": reply.get("text") or "",
+        "model": reply.get("model"),
+        "attachments": reply.get("attachments") or [],
+        "agent_handle": client.target_handle,
+    }
+    if as_json:
+        _json_output(payload, compact=compact)
+    elif failed:
+        console.print(Text(payload["text"], style="red"))
+    else:
+        click.echo(payload["text"])
+    return EXIT_SERVER if failed else 0
+
+
+def _show_ask_status(client, record, request_id, session_id, as_json, *, compact=False):
     status = record["status"] if record is not None else "not_observed"
     output = record.get("output") if record is not None and status == "success" else None
     payload = {
@@ -1417,7 +1450,7 @@ def _show_ask_status(client, record, request_id, session_id, as_json):
         "agent_handle": client.target_handle,
     }
     if as_json:
-        _json_output(payload)
+        _json_output(payload, compact=compact)
     elif status == "success":
         click.echo(payload["text"])
     else:
@@ -1425,7 +1458,7 @@ def _show_ask_status(client, record, request_id, session_id, as_json):
     return status
 
 
-async def _reconcile_ask(client, request_id, session_id, as_json, *, timed_out=False):
+async def _reconcile_ask(client, request_id, session_id, as_json, *, timed_out=False, compact=False):
     record = None
     try:
         async with asyncio.timeout(3):
@@ -1438,7 +1471,7 @@ async def _reconcile_ask(client, request_id, session_id, as_json, *, timed_out=F
         # Transport loss or a missing receipt gives no proof that the turn
         # stopped. Never resend text or interrupt the whole session here.
         pass
-    status = _show_ask_status(client, record, request_id, session_id, as_json)
+    status = _show_ask_status(client, record, request_id, session_id, as_json, compact=compact)
     if status == "success":
         return 0
     return EXIT_UNAVAILABLE if timed_out or status in {"queued", "running", "not_observed"} else EXIT_SERVER
