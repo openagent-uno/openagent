@@ -1931,8 +1931,9 @@ class AgentServer:
         turn that is still running is cancelled by its session. A memory review
         that is running gets ``memory.vault_reminder.review_stop_grace_seconds``
         to finish saving; reviews that have not started are not started, and
-        whatever is unfinished is cancelled. Its turns stay open in the session
-        journal and are reviewed after the next turn of that session.
+        whatever is unfinished is cancelled. From here on the agent schedules
+        no review. The turns that are left stay open in the session journal,
+        for the review after a later turn of the same principal.
         """
         gateway = self._gateway
         close_sessions = getattr(gateway, "close_stream_sessions", None)
@@ -1949,7 +1950,8 @@ class AgentServer:
         try:
             # The drain cancels what outlasts the grace and waits for it briefly;
             # cancelled from here it still leaves no review running.
-            await asyncio.wait_for(drain(grace), timeout=grace + _REVIEW_CANCEL_SECONDS)
+            await asyncio.wait_for(drain(grace, stopping=True),
+                                   timeout=grace + _REVIEW_CANCEL_SECONDS)
         except (asyncio.TimeoutError, Exception) as e:
             logger.warning("Memory review drain error: %s", e)
 

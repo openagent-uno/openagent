@@ -11,6 +11,7 @@ from openagent_server.bootstrap import start_stream
 
 import asyncio
 import base64
+import inspect
 import json
 import logging
 import os
@@ -384,6 +385,11 @@ class Gateway:
                 cleanup.append(revoke_ingress(
                     device_id, revocation_epoch=revocation_epoch,
                 ))
+        # Memory reviews wait on the store, also for conversations whose
+        # session is closed: none runs for a turn this device wrote.
+        revoke_reviews = getattr(self.agent, "revoke_memory_reviews", None)
+        if inspect.iscoroutinefunction(revoke_reviews):
+            cleanup.append(revoke_reviews(device_id, revocation_epoch))
 
         async def close_chat(ws: Any) -> None:
             if ws is None or getattr(ws, "closed", False):
