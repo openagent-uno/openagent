@@ -372,3 +372,21 @@ class InteractiveBatchTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class PreconnectedAskTests(unittest.TestCase):
+    def test_ready_before_first_message_and_clean_eof(self):
+        for text, count in (("", 0), ('"first"\n"second"\n', 2)):
+            client = _Client()
+            with patch.object(main, "_open_gateway_for_rest", new=_opener(client)):
+                result = CliRunner().invoke(main.cli, ["ask", "--messages-jsonl", "--preconnect"], input=text)
+            self.assertEqual(result.exit_code, 0, result.output)
+            rows = list(map(json.loads, result.output.splitlines()))
+            self.assertEqual(rows[0], {"type": "ready"})
+            self.assertEqual(len(rows), count + 1)
+            self.assertEqual(len(set(client.request_ids)), count)
+            self.assertTrue(client.disconnected)
+
+    def test_only_streams_preconnect(self):
+        result = CliRunner().invoke(main.cli, ["ask", "--preconnect", "--message", "ignored"])
+        self.assertEqual(result.exit_code, 2)

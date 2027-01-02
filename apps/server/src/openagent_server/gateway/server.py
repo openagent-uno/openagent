@@ -207,7 +207,9 @@ class Gateway:
         vault_path: str | None = None,
         config_path: str | None = None,
         stop_event: asyncio.Event | None = None,
+        *, approved_operations=None,
     ):
+        self.approved_operations = approved_operations
         self.agent = agent
         self._network_state = network_state
         self.vault_path = vault_path

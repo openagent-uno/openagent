@@ -31,3 +31,33 @@ to 9.38 seconds and from 17.94 to 11.33 seconds. This comparison
 includes repeated CLI startup and cache costs. The Core observer
 optimization requires a package exposing `poll_run`. The current
 pinned package uses the compatible timed fallback.
+
+### Connect before input
+
+With `ask --messages-jsonl --preconnect` the CLI connects first and emits
+one extra JSON line `{"type":"ready"}` before reading the first input
+line. A caller can start the connection while preparing a message.
+Include startup in cold timings. Without this flag EOF on an empty
+stream still avoids opening a connection.
+
+### Host-approved operations
+
+Embedders may construct the standalone gateway with
+`approved_operations=ApprovedOperations(definitions, lookup=lookup, inference=provider)`
+from `openagent_server.approved_operations`. The async lookup receives
+the run ID and current execution context. It returns an immutable
+`ApprovedProjection` for an exact authenticated request fingerprint
+and approved operation name, version, opaque binding and task. Return
+`None` only for ordinary chat. Raise on revocation, expiration or an
+inaccessible record. Never derive approval from conversation text.
+
+For retry, grant a new run with the same task and binding and set
+`resume_run_id` to the failed run. Retain the original approval for
+revalidation. Core checks checkpoint ancestry and input digests. The
+commit tool must atomically check revisions and deduplicate by key.
+
+A single provider works with the pinned Core. A dictionary keyed by
+all definition names requires a Core exposing
+`AgentExecutor.supports_operation_routes`. Use a Core containing
+`json_projection_operation` for that helper. No approval database,
+provider or filesystem write destination is enabled by default.

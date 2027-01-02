@@ -1229,6 +1229,7 @@ async def _run_server_info_cli(
               help="Message text for one agent turn.")
 @click.option("--message-file", "message_file", type=click.File("r", encoding="utf-8"),
               default=None, help="Read the message from a UTF-8 file ('-' for stdin).")
+@click.option("--preconnect", is_flag=True, help="Connect before reading JSONL and emit a ready event.")
 @click.option("--messages-jsonl", is_flag=True,
               help="Read one JSON string per stdin line and reply before reading the next. "
                    "New session per line unless --session is given. Stop on failure or EOF.")
@@ -1256,7 +1257,7 @@ async def _run_server_info_cli(
               help="Only needed when the cached device certificate is stale.")
 @click.option("--json", "as_json", is_flag=True,
               help="Emit stable machine-readable JSON.")
-def ask_cmd(message: str | None, message_file, job_file, messages_file, messages_jsonl, wait_gateway: float,
+def ask_cmd(message: str | None, message_file, job_file, messages_file, messages_jsonl, preconnect, wait_gateway: float,
             session_id: str | None, request_id: uuid.UUID | None,
             timeout_seconds: float, network_name: str | None, agent_handle: str | None,
             principal_handle: str | None, password: str | None, as_json: bool):
@@ -1269,14 +1270,16 @@ def ask_cmd(message: str | None, message_file, job_file, messages_file, messages
     applied first, over the same connection, and the turn is not sent when a
     setup request fails.
     """
+    if preconnect and not messages_jsonl:
+        raise click.UsageError("--preconnect requires --messages-jsonl")
     if messages_jsonl + sum(source is not None for source in (message, message_file, job_file, messages_file)) != 1:
         raise click.UsageError("Provide exactly one of --message, --message-file, --messages-file, --messages-jsonl or --job-file")
     if messages_jsonl:
         if request_id is not None:
             raise click.UsageError("--request-id identifies a single turn only")
         stream = sys.stdin.buffer
-        first = _read_ask_line(stream)
-        if first is None:
+        first = None if preconnect else _read_ask_line(stream)
+        if not preconnect and first is None:
             return
         _finish_remote_command(asyncio.run(_run_ask_cli(
             first, session_id or f"cli-ask-{uuid.uuid4().hex}", timeout_seconds,
@@ -1379,7 +1382,7 @@ def _read_ask_line(stream):
 
 
 async def _run_ask_cli(
-    text: str,
+    text: str | None,
     session_id: str,
     timeout_seconds: float,
     network_name: str | None,
@@ -1424,6 +1427,9 @@ async def _run_ask_cli(
                     console.print(Text(f"The setup stopped ({where}); no message was sent.", style="red"))
                 return exit_code
         queued = iter(remaining or ())
+        if text is None and input_lines is not None:
+            click.echo(json.dumps({"type": "ready"}))
+            text = await asyncio.to_thread(_read_ask_line, input_lines)
         message = text
         while message is not None:
             code = await _ask_turn(client, message, session_id, request_id, timeout_seconds,

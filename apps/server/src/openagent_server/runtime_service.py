@@ -520,8 +520,11 @@ class NativeRuntimeService:
 
             self.project_tasks = await StandaloneProjectTasks.from_service(self)
         self.authorizer.project_task_access = self.project_tasks.session_access if self.project_tasks else None
-        executor = AgentExecutor(self.agent, owns_agent=False, **(
-            {"request_scope": self.project_tasks.request_scope} if self.project_tasks else {}))
+        approvals = getattr(self.gateway, "approved_operations", None)
+        options = approvals.executor_options() if approvals is not None else {}
+        if self.project_tasks:
+            options["request_scope"] = self.project_tasks.request_scope
+        executor = AgentExecutor(self.agent, owns_agent=False, **options)
         environment = dict(getattr(self.agent, "product_environment", os.environ))
         from openagent_server.code_execution import build_code_executor
 
