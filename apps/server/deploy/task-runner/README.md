@@ -215,3 +215,91 @@ the sidecar as `OPENAGENT_CHROME_PROXY`) when a task must leave through a
 specific network.
 Sites may still require interactive verification: the runner never automates
 CAPTCHAs or disguises the browser (see the Agent in Chrome README).
+
+## Isolated local transformations
+
+For a single file operation a trusted orchestrator can opt into
+`openagent_server.isolated_task.run_isolated_task` **inside a fresh,
+disposable Linux guest** with the server and shell package installed. This
+is a Python adapter over Core's ephemeral engine. It does not replace
+`openagent-task-run`, the authenticated CLI, persistent sessions, personal
+memory, delegation or device tools. There is no listener or automatic
+routing from a chat. Never attach it to an authenticated user's session.
+
+The adapter grants arbitrary code execution as the guest user, including
+in transformation mode. The directory argument is a working directory,
+not isolation. Enforce isolation outside the process. Use a non-root
+guest with bounded CPU, RAM, processes, storage and lifetime, network
+access only to a trusted model proxy, synthetic or authorized input, and
+no host credentials, private mounts, Docker socket or existing state.
+Destroy the guest after one operation. Treat every output as untrusted.
+For authoritative checks run a separate validator outside the guest
+after it has stopped. Never key delivery or other external writes solely
+on a model's message.
+
+```python
+from pathlib import Path
+from openagent_server.isolated_task import run_isolated_task
+
+result = await run_isolated_task(
+    endpoint=trusted_chat_completions_endpoint,
+    model=selected_model,
+    workspace=Path("/work"),
+    grant_sandbox_shell=True,
+    message="Sum the numbers in readings.json and write a single number to total.json.",
+    preview_input="readings.json",
+    json_output="total.json",
+    transform_json=True,
+    check_json=lambda value: type(value) in (float, int) and value >= 0,
+)
+```
+
+Only pass a preview filename when its contents may be sent to the model.
+The shell path sends up to 512 initial bytes. Transformation mode reads
+one UTF-8 JSON file up to 1 MiB and sends a shortened structural sample.
+The model supplies Python that sets `result` from the full parsed `data`.
+The guest writes a new file. Input and output names are single path
+components. The JSON check rejects existing outputs, duplicate keys,
+oversized files and symlinks. An optional synchronous check must be
+bounded, side-effect free and return a boolean. Rejection permits one
+correction with the remaining budget. A timeout or uncertain command
+can leave effects. Discard the workspace before retrying.
+
+Leave `template_thinking` unset for provider defaults. Only on a compatible
+local endpoint can `template_thinking=False` request shorter reasoning.
+Measure both accuracy and latency for the intended workload.
+
+General tasks offer the foreground shell and inline Python for computations
+without leaving script files. Set `inline_python=False` for shell only.
+Transformation mode exposes only the transformation tool.
+Both modes require the same shell grant and external isolation.
+
+For code tasks a trusted caller may additionally set `test_command` to a
+repeatable regression check such as `python3 -B -m unittest discover`.
+Never derive this parameter from model output or grant it additional
+permissions. The command runs inside the same disposable guest and
+counts against the turn timeout. A nonzero exit permits one correction,
+sharing the JSON repair budget. A timeout or missing receipt fails the
+check. Treat the guest filesystem and its test results as untrusted.
+For instance, run independent tests on the exported artifact in a fresh
+sandbox before accepting a code change.
+
+In general mode an identical command immediately following a successful
+execution is skipped. The tool reports that nothing ran. Use a single
+bounded command for deliberate repetition. This guard compares exact
+command strings only. It cannot guarantee that equivalent operations
+will never run twice.
+
+For several files use `preview_files=("src/main.py", "docs/spec.md")`
+instead of `preview_input`. Only list files whose contents the endpoint
+may receive. Relative paths cannot traverse symlinks or parent directories.
+Up to 60 files are selected in caller order. Files over 2048 bytes provide
+only their first 400 bytes, with a combined budget of 12000 source bytes.
+All other files remain accessible to the guest shell. The preview list
+controls initial disclosure, never filesystem permissions. Test accuracy
+on representative inputs before enabling samples.
+
+A final reply must follow tool use. The adapter rejects replies containing
+a literal XML tool-call opener, which can occur when a local model exhausts
+its tool budget. This check shares the single correction attempt with
+output and regression checks.
