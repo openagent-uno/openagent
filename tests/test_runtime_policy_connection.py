@@ -1,8 +1,9 @@
 """The authorizer keeps one read-only policy connection; every check still reads the latest state."""
 import asyncio
-from contextlib import closing
+from contextlib import closing, contextmanager
 import gc
 import json
+import mmap
 import os
 from pathlib import Path
 import queue
@@ -28,15 +29,62 @@ from openagent_server.runtime_access import NativeRuntimeAuthorizer, _PolicyRead
 
 # Windows refuses to rename or replace a file that SQLite has open.
 OPEN_FILES_CAN_BE_RENAMED = os.name != "nt"
-# How long after a change a file's times prove nothing yet (see _PolicyConnection._look).
+# How long a file's times must have been seen before they prove anything (see _PolicyConnection._look).
 STAMP_STEP = runtime_access._STAMP_STEP
+# Whether the product keeps the connection on this host, as decided before any test changed it.
+KEPT_ON_THIS_HOST = runtime_access._TRUE_CHANGE_TIME
 
 
 def settled_at_once(test):
-    """Let a connection be kept from its first statement; the tests of the wait set it back."""
-    step = mock.patch.object(runtime_access, "_STAMP_STEP", 0.0)
-    step.start()
-    test.addCleanup(step.stop)
+    """Keep the connection from its first statement, on every host; the tests of the wait and of the hosts undo it."""
+    for name, value in (("_STAMP_STEP", 0.0), ("_TRUE_CHANGE_TIME", True)):
+        patch = mock.patch.object(runtime_access, name, value)
+        patch.start()
+        test.addCleanup(patch.stop)
+
+
+class Clock:
+    """The clock the step is counted on, moved by the test alone."""
+
+    def __init__(self, test):
+        self.now = time.monotonic()
+        patch = mock.patch.object(runtime_access, "_clock", lambda: self.now)
+        patch.start()
+        test.addCleanup(patch.stop)
+
+    def wait(self, seconds):
+        self.now += seconds
+
+
+class Shown:
+    """The status of a file, with the given fields in place of its own."""
+
+    def __init__(self, status, **fields):
+        self._status = status
+        self.__dict__.update(fields)
+
+    def __getattr__(self, name):
+        return getattr(self._status, name)
+
+
+def times_moved(moved):
+    """A file's status with its time of writing and its time of change passed through ``moved``."""
+    return lambda status: Shown(status, st_mtime_ns=moved(status.st_mtime_ns), st_ctime_ns=moved(status.st_ctime_ns))
+
+
+@contextmanager
+def status_of(name, shown):
+    """While this runs ``os.stat`` answers ``shown(status)`` for the file called ``name``, the truth for any other."""
+    real = os.stat
+
+    def stat(target, *args, **kwargs):
+        status = real(target, *args, **kwargs)
+        if isinstance(target, (str, os.PathLike)) and os.path.basename(os.fspath(target)) == name:
+            return shown(status)
+        return status
+
+    with mock.patch.object(os, "stat", stat):
+        yield
 
 
 class Request(dict):
@@ -214,33 +262,82 @@ class KeptPolicyConnectionTests(unittest.IsolatedAsyncioTestCase):
     async def test_a_database_file_changed_a_moment_ago_costs_one_open_for_each_check(self):
         """As in the seconds after a checkpoint. A check made several statements on its own connection too."""
         self.fold()
-        status = os.stat(self.path)
-        changed = max(status.st_mtime_ns, status.st_ctime_ns) / 1e9
+        clock = Clock(self)
         statements = []
         opened = []
         with policy_connections(lambda connection: (opened.append(connection),
                                                     connection.set_trace_callback(statements.append))), \
-                mock.patch.object(runtime_access, "_STAMP_STEP", STAMP_STEP), \
-                mock.patch.object(runtime_access, "_now", lambda: changed + STAMP_STEP / 2):
+                mock.patch.object(runtime_access, "_STAMP_STEP", STAMP_STEP):
             for _ in range(5):
                 self.assertTrue(await self.allowed())
-        self.assertEqual(len(opened), 5)
-        self.assertGreater(len(statements), 5 * 2)
+                clock.wait(STAMP_STEP / 10)
+            self.assertEqual(len(opened), 5)
+            self.assertGreater(len([sql for sql in statements if "shrink_memory" not in sql]), 5 * 2)
+            clock.wait(STAMP_STEP)
+            for _ in range(5):
+                self.assertTrue(await self.allowed())
+            self.assertEqual(len(opened), 6)  # Once more, and that one is kept.
 
     @unittest.skipIf(os.name == "nt", "a file's times can all be set back here")
     async def test_an_earlier_copy_given_the_size_and_time_of_the_file_it_replaces_is_still_noticed(self):
         """As a restore that keeps the time of change does: only the time of the write itself moves."""
         backup = await self.an_earlier_copy_without_the_grant()
-        await asyncio.sleep(0.05)
-        for _ in range(3):
-            self.assertTrue(await self.allowed())
-        before = os.stat(self.path)
-        await asyncio.sleep(0.05)
-        self.write_over_the_database_file(backup)
-        os.utime(self.path, ns=(before.st_atime_ns, before.st_mtime_ns))
-        after = os.stat(self.path)
-        self.assertEqual((after.st_size, after.st_mtime_ns), (before.st_size, before.st_mtime_ns))
-        self.assertFalse(await self.allowed())
+        opened = []
+        with policy_connections(opened.append):
+            await asyncio.sleep(0.05)
+            for _ in range(3):
+                self.assertTrue(await self.allowed())
+            before = os.stat(self.path)
+            await asyncio.sleep(0.05)
+            self.write_over_the_database_file(backup)
+            os.utime(self.path, ns=(before.st_atime_ns, before.st_mtime_ns))
+            after = os.stat(self.path)
+            self.assertEqual((after.st_size, after.st_mtime_ns), (before.st_size, before.st_mtime_ns))
+            opens = len(opened)
+            self.assertFalse(await self.allowed())
+            self.assertEqual(len(opened), opens + 1)  # The time of change alone had the connection opened again.
+
+    async def outcome(self, context=None):
+        """What the check answers, or how it fails."""
+        try:
+            return await self.allowed(context)
+        except sqlite3.Error as error:
+            return type(error).__name__
+
+    async def test_a_log_written_over_with_an_earlier_copy_of_the_same_length_is_what_the_very_next_check_reads(self):
+        """As a restore in place of the log alone: same file, same header, same length, and the index knows nothing."""
+        log = Path(str(self.path) + "-wal")
+        self.writer.execute("PRAGMA wal_autocheckpoint=0")
+        self.writer.execute("CREATE TABLE filler(value TEXT)")
+        self.writer.execute("BEGIN")
+        self.writer.executemany("INSERT INTO filler VALUES(?)", [("x" * 500,) for _ in range(2000)])
+        self.writer.execute("COMMIT")
+        busy, frames, moved = self.writer.execute("PRAGMA wal_checkpoint(PASSIVE)").fetchone()
+        self.assertEqual((busy, frames), (0, moved))
+        length = os.path.getsize(log)
+        self.writer.execute(REVOKE_BOB)  # The first commit after that starts the log over; its length stays.
+        earlier = log.read_bytes()
+        self.writer.execute(GRANT_BOB)
+        opened = []
+        with policy_connections(opened.append):
+            for _ in range(3):
+                self.assertTrue(await self.allowed())
+            self.assertEqual(len(opened), 1)  # A kept connection, as in production.
+            before, current = os.stat(log), log.read_bytes()
+            with open(log, "r+b") as file:
+                file.write(earlier)
+            try:
+                after = os.stat(log)
+                self.assertEqual((after.st_ino, after.st_size, log.read_bytes()[:32]),
+                                 (before.st_ino, length, current[:32]))
+                kept = await self.outcome()
+                with mock.patch.object(runtime_access, "_TRUE_CHANGE_TIME", False):
+                    on_a_connection_of_its_own = await self.outcome()
+            finally:
+                with open(log, "r+b") as file:  # What the index counts is in the log again, for the store to close on.
+                    file.write(current)
+        self.assertIsNot(kept, True)
+        self.assertEqual(kept, on_a_connection_of_its_own)
 
     async def test_twenty_checks_open_the_policy_database_once(self):
         opened = []
@@ -700,56 +797,180 @@ class PolicyReaderTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(refusal, "no active connection")
         self.assertTrue(await ended(thread))
 
-    async def test_a_file_changed_less_than_a_stamp_step_ago_is_opened_for_every_check(self):
-        status = os.stat(self.path)
-        changed = max(status.st_mtime_ns, status.st_ctime_ns) / 1e9
+    async def test_a_file_whose_times_were_seen_for_less_than_a_step_is_opened_for_every_check(self):
+        clock = Clock(self)
         opened = []
         with policy_connections(opened.append), mock.patch.object(runtime_access, "_STAMP_STEP", STAMP_STEP):
-            with mock.patch.object(runtime_access, "_now", lambda: changed + STAMP_STEP / 2):
-                for _ in range(3):  # Reads that belong to no check.
-                    self.assertEqual(await self.notes(), ["first", "second"])
-                self.assertEqual(len(opened), 3)
-                one, other = object(), object()
-                for check, opens in ((one, 4), (other, 5), (one, 6)):
-                    for _ in range(3):  # The statements of one check share the connection opened for it.
-                        self.assertEqual(values(await self.reader.rows(NOTES, (), check)), ["first", "second"])
-                    self.assertEqual(len(opened), opens)
-                # Also within a check, a file that has visibly changed is opened again.
-                self.writer.execute("DELETE FROM note WHERE value='first'")
-                self.assertEqual(values(await self.reader.rows(NOTES, (), one)), ["second"])
-                self.assertEqual(len(opened), 7)
-                self.writer.execute("INSERT INTO note VALUES('first')")
-            self.assertEqual(await self.notes(), ["second", "first"])
-            opened.clear()
-            status = os.stat(self.path)
-            changed = max(status.st_mtime_ns, status.st_ctime_ns) / 1e9
-            with mock.patch.object(runtime_access, "_now", lambda: changed + STAMP_STEP / 2):
-                for _ in range(3):
-                    self.assertEqual(await self.notes(), ["second", "first"])
+            for _ in range(3):  # Reads that belong to no check.
+                self.assertEqual(await self.notes(), ["first", "second"])
             self.assertEqual(len(opened), 3)
-            with mock.patch.object(runtime_access, "_now", lambda: changed + STAMP_STEP * 2):
-                for _ in range(5):
-                    self.assertEqual(await self.notes(), ["second", "first"])
-            # Opened once more, on a look the file's times can be relied on, and kept.
-            self.assertEqual(len(opened), 4)
+            one, other = object(), object()
+            for check, opens in ((one, 4), (other, 5), (one, 6)):
+                for _ in range(3):  # The statements of one check share the connection opened for it.
+                    self.assertEqual(values(await self.reader.rows(NOTES, (), check)), ["first", "second"])
+                self.assertEqual(len(opened), opens)
+            # Also within a check, a file that has visibly changed is opened again.
+            self.writer.execute("DELETE FROM note WHERE value='first'")
+            self.assertEqual(values(await self.reader.rows(NOTES, (), one)), ["second"])
+            self.assertEqual(len(opened), 7)
+            clock.wait(STAMP_STEP * 0.9)
+            for _ in range(3):
+                self.assertEqual(await self.notes(), ["second"])
+            self.assertEqual(len(opened), 10)
+            clock.wait(STAMP_STEP * 0.1)
+            for _ in range(5):
+                self.assertEqual(await self.notes(), ["second"])
+            # Opened once more, on times seen for a whole step, and kept.
+            self.assertEqual(len(opened), 11)
+            clock.wait(STAMP_STEP * 10)
+            self.writer.execute("INSERT INTO note VALUES('first')")
+            # Times that have just moved start their own step, however long the earlier ones were seen.
+            for _ in range(3):
+                self.assertEqual(await self.notes(), ["second", "first"])
+            self.assertEqual(len(opened), 14)
+            clock.wait(STAMP_STEP)
+            for _ in range(3):
+                self.assertEqual(await self.notes(), ["second", "first"])
+            self.assertEqual(len(opened), 15)
 
-    @unittest.skipIf(os.name == "nt", "a file's times can all be set back here")
-    async def test_a_file_written_just_now_with_an_old_time_of_change_is_not_relied_on_either(self):
-        long_ago = time.time() - 86400
-        os.utime(self.path, (long_ago, long_ago))
-        written = os.stat(self.path).st_ctime_ns / 1e9
+    async def test_the_step_is_counted_while_the_reader_is_idle_too(self):
+        clock = Clock(self)
         opened = []
         with policy_connections(opened.append), mock.patch.object(runtime_access, "_STAMP_STEP", STAMP_STEP), \
-                mock.patch.object(runtime_access, "_now", lambda: written + STAMP_STEP / 2):
+                mock.patch.object(runtime_access, "_IDLE_RELEASE", 0.05):
+            self.assertEqual(await self.notes(), ["first", "second"])
+            self.assertTrue(await ended(self.worker._thread))
+            self.assertIsNone(self.worker.connection._connection)
+            clock.wait(STAMP_STEP)
             for _ in range(3):
                 self.assertEqual(await self.notes(), ["first", "second"])
-        self.assertEqual(len(opened), 3)
+        self.assertEqual(len(opened), 2)
+
+    @unittest.skipIf(os.name == "nt", "a file's times can all be set back here")
+    async def test_a_file_written_just_now_with_an_old_time_of_writing_is_not_relied_on_either(self):
+        clock = Clock(self)
+        opened = []
+        with policy_connections(opened.append), mock.patch.object(runtime_access, "_STAMP_STEP", STAMP_STEP):
+            self.assertEqual(await self.notes(), ["first", "second"])
+            clock.wait(STAMP_STEP)
+            long_ago = time.time() - 86400
+            os.utime(self.path, (long_ago, long_ago))
+            for _ in range(3):
+                self.assertEqual(await self.notes(), ["first", "second"])
+        self.assertEqual(len(opened), 4)
+
+    async def test_a_file_system_whose_clock_is_behind_is_not_relied_on_any_sooner(self):
+        """Its newest file looks ten seconds old. The step runs from when this process first saw the times."""
+        step = 2 * 10 ** 9
+        clock = Clock(self)
+        opened = []
+        with policy_connections(opened.append), mock.patch.object(runtime_access, "_STAMP_STEP", STAMP_STEP), \
+                status_of(self.path.name, times_moved(lambda ns: (ns - 5 * step) // step * step)):
+            self.writer.execute("INSERT INTO note VALUES('third')")
+            for _ in range(3):
+                self.assertEqual(await self.notes(), ["first", "second", "third"])
+            self.assertEqual(len(opened), 3)
+            clock.wait(STAMP_STEP)
+            for _ in range(3):
+                self.assertEqual(await self.notes(), ["first", "second", "third"])
+            self.assertEqual(len(opened), 4)
+
+    async def test_a_file_system_whose_clock_is_ahead_is_relied_on_after_the_same_step(self):
+        """Its files look written tomorrow. That is no reason to open for every check until tomorrow."""
+        clock = Clock(self)
+        opened = []
+        with policy_connections(opened.append), mock.patch.object(runtime_access, "_STAMP_STEP", STAMP_STEP), \
+                status_of(self.path.name, times_moved(lambda ns: ns + 86400 * 10 ** 9)):
+            for _ in range(2):
+                self.assertEqual(await self.notes(), ["first", "second"])
+            self.assertEqual(len(opened), 2)
+            clock.wait(STAMP_STEP)
+            for _ in range(3):
+                self.assertEqual(await self.notes(), ["first", "second"])
+            self.assertEqual(len(opened), 3)
+
+    async def test_each_of_the_size_the_time_of_writing_and_the_time_of_change_has_the_connection_opened_again(self):
+        first = os.stat(self.path)
+        cases = (
+            ("only the size moved", dict(st_mtime_ns=first.st_mtime_ns, st_ctime_ns=first.st_ctime_ns),
+             lambda: self.writer.executemany("INSERT INTO note VALUES(?)", [("x" * 900,) for _ in range(50)])),
+            ("only the time of writing moved", dict(st_size=first.st_size, st_ctime_ns=first.st_ctime_ns),
+             lambda: self.writer.execute("INSERT INTO note VALUES('more')")),
+            ("only the time of change moved", dict(st_size=first.st_size, st_mtime_ns=first.st_mtime_ns),
+             lambda: self.writer.execute("INSERT INTO note VALUES('more')")),
+            ("only the file itself is another",
+             dict(st_size=first.st_size, st_mtime_ns=first.st_mtime_ns, st_ctime_ns=first.st_ctime_ns),
+             lambda: os.replace(replacement, self.path)),
+        )
+        replacement = self.path.with_name("next.sqlite3")
+        self.create(replacement, "third")
+        for name, unmoved, write in cases:
+            if name == "only the time of change moved" and not KEPT_ON_THIS_HOST:
+                continue  # This host has no such time.
+            if name == "only the file itself is another" and not OPEN_FILES_CAN_BE_RENAMED:
+                continue
+            opened = []
+            with self.subTest(name), policy_connections(opened.append), \
+                    status_of(self.path.name, lambda status: Shown(status, **unmoved)):
+                await self.notes()
+                await self.notes()
+                opens = len(opened)
+                await asyncio.sleep(0.05)
+                write()
+                await self.notes()
+                self.assertEqual(len(opened), opens + 1)
+
+    def test_the_connection_is_kept_only_where_a_time_moves_with_every_write(self):
+        self.assertTrue(runtime_access._moves_with_every_write("posix"))
+        self.assertFalse(runtime_access._moves_with_every_write("nt"))
+        self.assertEqual(KEPT_ON_THIS_HOST, os.name != "nt")
+
+    async def test_where_no_time_moves_with_every_write_every_check_opens_its_own_connection(self):
+        """As before the connection was kept: nothing on such a host tells that a file was written over."""
+        opened = []
+        looked = mock.Mock(side_effect=AssertionError("the files were looked at"))
+        with policy_connections(opened.append), mock.patch.object(runtime_access, "_TRUE_CHANGE_TIME", False), \
+                mock.patch.object(runtime_access._PolicyConnection, "_look", looked):
+            for _ in range(3):  # Reads that belong to no check.
+                self.assertEqual(await self.notes(), ["first", "second"])
+            self.assertEqual(len(opened), 3)
+            one, other = object(), object()
+            for check, opens in ((one, 4), (other, 5), (one, 6)):
+                for _ in range(3):  # The statements of one check share the connection opened for it.
+                    self.assertEqual(values(await self.reader.rows(NOTES, (), check)), ["first", "second"])
+                self.assertEqual(len(opened), opens)
+            with self.assertRaises(sqlite3.OperationalError):
+                await self.reader.rows("SELECT missing FROM nowhere", (), one)
+            # A statement that failed closed the connection of its check, here too.
+            self.assertEqual(values(await self.reader.rows(NOTES, (), one)), ["first", "second"])
+            self.assertEqual(len(opened), 7)
+        looked.assert_not_called()
+
+    @unittest.skipUnless(OPEN_FILES_CAN_BE_RENAMED, "an open database cannot be replaced here")
+    async def test_a_file_put_in_place_while_a_statement_runs_is_the_one_the_next_statement_reads(self):
+        """What the connection was opened on is what was seen before it was opened, not after it answered."""
+        replacement = self.path.with_name("next.sqlite3")
+        self.create(replacement, "third")
+        pending = [lambda: os.replace(replacement, self.path)]
+
+        class Overtaken(sqlite3.Connection):
+            def execute(self, sql, parameters=()):
+                cursor = super().execute(sql, parameters)
+                if sql == NOTES and pending:
+                    pending.pop()()
+                return cursor
+
+        with policy_connections(factory=Overtaken):
+            self.assertEqual(await self.notes(), ["first", "second"])
+            self.assertEqual(await self.notes(), ["third"])
 
     async def test_a_lock_reported_with_an_extended_code_is_waited_for_like_any_other(self):
         tried = []
 
         class Recovering(sqlite3.Connection):
             def execute(self, sql, parameters=()):
+                if sql != NOTES:
+                    return super().execute(sql, parameters)
                 tried.append(sql)
                 if len(tried) <= 2:
                     error = sqlite3.OperationalError("database is locked")
@@ -919,6 +1140,7 @@ class ChangedFilesTests(unittest.IsolatedAsyncioTestCase):
         ("the database file is overwritten", lambda path, other: copy_over(other, path), False),
         ("the database file is renamed into place", lambda path, other: rename_over(other, path), False),
         ("the log is removed", lambda path, other: os.remove(beside(path, "-wal")), False),
+        ("the log is emptied", lambda path, other: os.truncate(beside(path, "-wal"), 0), False),
         ("the log is overwritten",
          lambda path, other: copy_over(beside(other, "-wal"), beside(path, "-wal")), False),
         ("the log is renamed into place",
@@ -938,6 +1160,8 @@ class ChangedFilesTests(unittest.IsolatedAsyncioTestCase):
          lambda path, other: [copy_over(other, path), os.remove(beside(path, "-wal")),
                               os.remove(beside(path, "-shm"))], False),
         ("nothing is changed and another process writes", lambda path, other: None, True),
+        ("the log is replaced by a copy of itself and another process writes",
+         lambda path, other: rename_over(beside(path, "-wal"), beside(path, "-wal")), True),
         ("the log is removed and another process writes",
          lambda path, other: os.remove(beside(path, "-wal")), True),
         ("the index is removed and another process writes",
@@ -1001,7 +1225,11 @@ class ChangedFilesTests(unittest.IsolatedAsyncioTestCase):
                 if another_process_writes:
                     await asyncio.to_thread(self.in_a_process_of_its_own, WRITE_IN_A_PROCESS_OF_ITS_OWN, str(path))
                 here_before = self.on_a_connection_of_its_own(path)
-                kept = await self.on_the_kept_connection(reader)
+                opened = []
+                with policy_connections(opened.append):
+                    kept = await self.on_the_kept_connection(reader)
+                # How often the kept connection was opened again for that read.
+                self.opens = len(opened)
                 here = self.on_a_connection_of_its_own(path)
                 elsewhere = await asyncio.to_thread(
                     self.in_a_process_of_its_own, READ_IN_A_PROCESS_OF_ITS_OWN,
@@ -1032,7 +1260,7 @@ class ChangedFilesTests(unittest.IsolatedAsyncioTestCase):
                             self.assertEqual(kept, elsewhere)
 
     async def test_a_longer_log_of_another_database_written_over_the_log_is_read_as_a_new_connection_reads_it(self):
-        """Same file and no shorter: only the log's header tells that it is another log."""
+        """Same file and no shorter: only what is in it tells that it is another log."""
         def change(path, other):
             self.assertGreater(os.path.getsize(beside(other, "-wal")), os.path.getsize(beside(path, "-wal")))
             copy_over(beside(other, "-wal"), beside(path, "-wal"))
@@ -1048,6 +1276,7 @@ class ChangedFilesTests(unittest.IsolatedAsyncioTestCase):
                     self.assertEqual(kept, here_before)
                 else:
                     self.assertEqual(kept, elsewhere)
+                self.assertEqual(self.opens, 1)  # Another log under the same name: opened again.
 
     async def test_a_log_written_over_with_an_earlier_copy_of_itself_is_read_as_a_new_connection_reads_it(self):
         """Same file, same header, fewer commits: the pages the kept connection has read are no longer there."""
@@ -1099,6 +1328,96 @@ class ChangedFilesTests(unittest.IsolatedAsyncioTestCase):
                         self.assertEqual(kept, here_before)
                     if folded:
                         self.assertEqual(kept, ["old"])
+                    self.assertEqual(self.opens, 1)  # A file that was written: opened again.
+
+    async def test_a_database_file_written_over_without_a_time_moving_is_read_as_a_new_connection_reads_it(self):
+        """Nothing that can be looked at has changed, so the same connection answers: it kept no page of the file."""
+        for writer_stays in (True, False):
+            with self.subTest(writer_stays=writer_stays):
+                first = []
+                with status_of("policy.sqlite3", lambda status: (first or first.append(status) or first)[0]):
+                    here_before, kept, here, elsewhere = await self.answers(
+                        lambda path, other: copy_over(other, path), folded=True,
+                        writer_stays=writer_stays, another_process_writes=False)
+                self.assertEqual((here_before, kept, here, elsewhere), (["old"],) * 4)
+                self.assertEqual(self.opens, 0)
+
+    async def test_a_second_write_through_a_memory_mapping_is_read_as_a_new_connection_reads_it(self):
+        """A mapping that is already written to takes further writes without the file's times moving."""
+        for writer_stays in (True, False):
+            with self.subTest(writer_stays=writer_stays), tempfile.TemporaryDirectory() as directory:
+                path, other = Path(directory) / "policy.sqlite3", Path(directory) / "other.sqlite3"
+                self.database(other, "old", folded=True).close()
+                writer = self.database(path, "old", "new", folded=True)
+                earlier, now = other.read_bytes(), path.read_bytes()
+                self.assertEqual(len(earlier), len(now))
+                reader = _PolicyReader(path)
+                with open(path, "r+b") as file, closing(mmap.mmap(file.fileno(), 0)) as mapping:
+                    try:
+                        mapping[:] = now  # The first write through the mapping.
+                        await asyncio.sleep(0.05)
+                        self.assertEqual(await self.on_the_kept_connection(reader), ["old", "new"])
+                        self.assertEqual(await self.on_the_kept_connection(reader), ["old", "new"])
+                        if not writer_stays:
+                            writer.close()
+                            writer = None
+                        mapping[:] = earlier
+                        here_before = self.on_a_connection_of_its_own(path)
+                        kept = await self.on_the_kept_connection(reader)
+                        self.assertEqual((here_before, kept, self.on_a_connection_of_its_own(path)), (["old"],) * 3)
+                    finally:
+                        await reader.close()
+                        if writer is not None:
+                            writer.close()
+
+    async def test_a_log_written_over_with_an_earlier_copy_of_the_same_length_is_read_as_a_new_connection_reads_it(self):
+        """Same file, same header, same length. What the index counts in the log is no longer in it."""
+        for writer_stays in (True, False):
+            with self.subTest(writer_stays=writer_stays), tempfile.TemporaryDirectory() as directory:
+                path = Path(directory) / "policy.sqlite3"
+                log = beside(path, "-wal")
+                writer = self.database(path, "old", folded=False)
+                writer.execute("PRAGMA wal_autocheckpoint=0")
+                writer.execute("CREATE TABLE filler(value TEXT)")
+                writer.execute("BEGIN")
+                writer.executemany("INSERT INTO filler VALUES(?)", [("x" * 500,) for _ in range(2000)])
+                writer.execute("COMMIT")
+                busy, frames, moved = writer.execute("PRAGMA wal_checkpoint(PASSIVE)").fetchone()
+                self.assertEqual((busy, frames), (0, moved))
+                writer.execute("INSERT INTO note VALUES('between')")  # Starts the log over; its length stays.
+                reader = _PolicyReader(path)
+                try:
+                    # The copy is taken after a check and before a commit that a check follows.
+                    self.assertEqual(await self.on_the_kept_connection(reader), ["old", "between"])
+                    earlier = log.read_bytes()
+                    writer.execute("INSERT INTO note VALUES('new')")
+                    self.assertEqual(os.path.getsize(log), len(earlier))
+                    self.assertEqual(await self.on_the_kept_connection(reader), ["old", "between", "new"])
+                    self.assertEqual(await self.on_the_kept_connection(reader), ["old", "between", "new"])
+                    if not writer_stays:
+                        writer.close()
+                        writer = None
+                    file = os.stat(log).st_ino
+                    with open(log, "r+b") as target:
+                        target.write(earlier)
+                    self.assertEqual((os.stat(log).st_ino, os.path.getsize(log)), (file, len(earlier)))
+                    here_before = self.on_a_connection_of_its_own(path)
+                    kept = await self.on_the_kept_connection(reader)
+                    self.assertNotEqual(kept, ["old", "between", "new"])
+                    self.assertEqual(kept, self.on_a_connection_of_its_own(path))
+                    if writer_stays:
+                        self.assertEqual(kept, here_before)
+                    else:
+                        self.assertEqual(kept, await asyncio.to_thread(
+                            self.in_a_process_of_its_own, READ_IN_A_PROCESS_OF_ITS_OWN,
+                            path.as_uri() + "?mode=ro", NOTES))
+                finally:
+                    await reader.close()
+                    if writer is not None:
+                        try:
+                            writer.close()
+                        except sqlite3.Error:
+                            pass  # Its log was written over under it.
 
 
 DEVICE = b"\x44" * 32

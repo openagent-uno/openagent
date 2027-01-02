@@ -91,11 +91,25 @@ _LOCK_WAIT = 5.0
 _LOCK_PAUSES = (0.001, 0.002, 0.005, 0.01, 0.015, 0.02, 0.025, 0.025, 0.025, 0.05, 0.05, 0.1)
 # A reader nobody has asked for this long gives its thread and file back.
 _IDLE_RELEASE = 5.0
-# File systems stamp a file's changes in steps; the coarsest in common use
-# are this long (seconds). See _PolicyConnection._look.
+# A file's times move in steps; the coarsest in common use are this long
+# (seconds). See _PolicyConnection._look.
 _STAMP_STEP = 2.0
-# The clock those stamps are compared with.
-_now = time.time
+# What those seconds are counted on: a clock of this process that only goes
+# forward. No clock of a file system is compared with it.
+_clock = time.monotonic
+
+
+def _moves_with_every_write(host: str) -> bool:
+    """Whether a file's ``st_ctime`` on this kind of host moves whenever it is written or its times are set.
+
+    POSIX says so. Windows reports the time of creation in its place, and a
+    writer can put the time of writing back, so a file written over in place
+    can look untouched there.
+    """
+    return host != "nt"
+
+
+_TRUE_CHANGE_TIME = _moves_with_every_write(os.name)
 
 
 def _inode(path: str) -> tuple[int, int] | None:
@@ -106,19 +120,72 @@ def _inode(path: str) -> tuple[int, int] | None:
     return status.st_dev, status.st_ino
 
 
-def _log_start(path: str) -> tuple[tuple[int, int, bytes] | None, int]:
-    """Which write-ahead log this is (the file, and the header naming its generation) and its length."""
-    try:
-        descriptor = os.open(path, os.O_RDONLY | getattr(os, "O_BINARY", 0))
-    except OSError:
-        return None, 0
-    try:
-        status = os.fstat(descriptor)
-        return (status.st_dev, status.st_ino, os.read(descriptor, 32)), status.st_size
-    except OSError:
-        return None, 0
-    finally:
-        os.close(descriptor)
+# A write-ahead log is a header of this many bytes and then frames: a frame
+# header of this many bytes and one page. Bytes 8 to 12 of the log's header
+# are the page size and bytes 16 to 24 the salts of its generation, which
+# every frame written since the log was started repeats at bytes 8 to 16.
+_LOG_HEADER = 32
+_FRAME_HEADER = 24
+
+
+class _Log:
+    """A write-ahead log as it was last looked at.
+
+    ``file`` says which file it is. ``end`` is the last frame written to it
+    since it was started and ``last`` that frame's header, whose checksum
+    sums the log's header and every frame before it. SQLite only ever adds
+    frames after that one, until it starts the log over with other salts.
+    So a log whose frame ``end`` reads differently was started over, or
+    written over in place by something else.
+    """
+
+    __slots__ = ("file", "end", "last")
+
+    def __init__(self, file: tuple[int, int] | None = None, end: int = 0, last: bytes = b""):
+        self.file, self.end, self.last = file, end, last
+
+    def now(self, path: str) -> tuple[_Log, bool]:
+        """The log at ``path`` now, and whether it still holds the frame this one ended with."""
+        try:
+            descriptor = os.open(path, os.O_RDONLY | getattr(os, "O_BINARY", 0))
+        except OSError:
+            return _Log(), True
+        try:
+            status = os.fstat(descriptor)
+            file = (status.st_dev, status.st_ino)
+            seen = self.end if file == self.file else 0
+            header = os.read(descriptor, _LOG_HEADER)
+            page = int.from_bytes(header[8:12], "big")
+            if len(header) < _LOG_HEADER or not 512 <= page <= 65536:
+                return _Log(file), not seen  # No frame is left in it.
+            salts = header[16:24]
+
+            def frame(number: int) -> bytes:
+                """The header of a frame of this generation, or nothing."""
+                os.lseek(descriptor, _LOG_HEADER + (number - 1) * (page + _FRAME_HEADER), os.SEEK_SET)
+                found = os.read(descriptor, _FRAME_HEADER)
+                return found if len(found) == _FRAME_HEADER and found[8:16] == salts else b""
+
+            held = not seen or frame(seen) == self.last
+            end = seen if held else 0
+            # The frames of this generation are the first ones of the file.
+            # Most looks find none after the last one seen.
+            frames = (status.st_size - _LOG_HEADER) // (page + _FRAME_HEADER)
+            step = 1
+            while end + step <= frames and frame(end + step):
+                end, step = end + step, step * 2
+            beyond = min(end + step, frames + 1)
+            while beyond - end > 1:
+                middle = (end + beyond) // 2
+                if frame(middle):
+                    end = middle
+                else:
+                    beyond = middle
+            return _Log(file, end, frame(end) if end else b""), held
+        except OSError:
+            return _Log(), True
+        finally:
+            os.close(descriptor)
 
 
 class _PolicyConnection:
@@ -133,40 +200,69 @@ class _PolicyConnection:
         self._files: tuple | None = None
         self._settled = False
         self._check: object | None = None
-        self._log_length = 0
+        # The database file as last seen and when it was first seen so, on
+        # ``_clock``. Kept while the connection is closed.
+        self._stamp: tuple | None = None
+        self._stamp_seen = 0.0
+        # The log as last seen, and how often it was found written over.
+        self._log_seen = _Log()
+        self._log_written_over = 0
         # Held while the connection is swapped, so an interrupt from another
         # thread never reaches a connection that is being closed.
         self._guard = threading.Lock()
 
-    def _look(self) -> tuple[tuple | None, bool, int]:
-        """What the database path leads to now, whether that can be relied on, and the log's length.
+    def _look(self) -> tuple[tuple | None, bool]:
+        """What the database path leads to now, and whether a connection opened on it can be kept.
 
-        A connection keeps the pages it has read and the files it has opened.
-        SQLite keeps them current for changes made through SQLite. It cannot
-        for a database file written by anything else, or for a write-ahead
-        log or index that was removed or put in place under its name: a new
-        connection would read those, so this one is not used again. The
-        database file is known by its identity, size and times of change.
-        The log, which every commit appends to, is known by its identity and
-        its header, which changes when a log is started over; its index by
-        identity alone. A log of one header only grows, so one that is
-        shorter than it was has been written over with an earlier copy.
+        A connection keeps the files it has opened and the schema it has
+        read from them; ``rows`` sees to it that it keeps no page. A new
+        connection opens whatever the three names lead to and reads the
+        schema again, so this one is not used again when a name leads to
+        another file, or when the database file was written by anything.
 
-        Times of change move in steps. A file written twice within one step
-        shows the same times after the second write, so a look taken within
-        a step of the last change proves nothing about the next one: the
-        connection opened on it serves the check it was opened for, as a
-        connection of that check's own did, and no other.
+        The database file is known by its identity, size, time of writing
+        and time of change. The log is known by its identity, and is not
+        the same log once the last frame seen in it reads differently
+        (``_Log``). Its index is known by identity alone. The index is only looked at from
+        outside, never opened: its locks are the process's, and closing any
+        descriptor of the file would drop the ones SQLite holds for every
+        connection of this process.
+
+        The index says which frames of the log count, and every connection
+        to the database, here or in another process, reads through the same
+        one for as long as any of them stays open. A log written over in
+        place leaves it saying what it said. A connection opened for the
+        check reads through it all the same while another connection is
+        open, as the database owner's is; with none open it would build the
+        index again from the log. Opening again on a log that was written
+        over is what gives this connection that second answer too.
+
+        Looked at from this thread alone, the log is as SQLite left it at
+        some moment before the look. A log seen started over, or in the
+        middle of a transaction that is then undone, costs one more open.
+
+        Times move in steps. A file written twice within one step shows the
+        same times after the second write, so times seen for less than a
+        step prove nothing about the next write: the connection opened on
+        them serves the check it was opened for, as a connection of that
+        check's own did, and no other. The step is counted by this process
+        from when it first saw those times, so a file system whose clock is
+        ahead of or behind this host's changes nothing.
         """
         try:
             main = os.stat(self._path)
         except OSError:
-            return None, False, 0
-        log, length = _log_start(self._log)
-        files = (main.st_dev, main.st_ino, main.st_size, main.st_mtime_ns, main.st_ctime_ns,
-                 log, _inode(self._index))
-        changed = max(main.st_mtime_ns, main.st_ctime_ns) / 1e9
-        return files, _now() - changed >= _STAMP_STEP, length
+            self._stamp = None
+            return None, False
+        stamp = (main.st_dev, main.st_ino, main.st_size, main.st_mtime_ns, main.st_ctime_ns)
+        now = _clock()
+        if stamp != self._stamp:
+            self._stamp, self._stamp_seen = stamp, now
+        self._log_seen, held = self._log_seen.now(self._log)
+        if not held:
+            self._log_written_over += 1
+        files = (stamp, self._log_seen.file, self._log_written_over, _inode(self._index))
+        return files, now - self._stamp_seen >= _STAMP_STEP
 
     def discard(self) -> None:
         with self._guard:
@@ -182,10 +278,19 @@ class _PolicyConnection:
                 self._connection.interrupt()
 
     def rows(self, read: _Read) -> list[sqlite3.Row]:
-        current, settled, length = self._look()
-        relied_on = self._settled or (read.check is not None and read.check is self._check)
-        if (self._connection is None or current is None or current != self._files
-                or length < self._log_length or not relied_on):
+        same_check = read.check is not None and read.check is self._check
+        if _TRUE_CHANGE_TIME:
+            current, settled = self._look()
+            kept = (self._connection is not None and current is not None and current == self._files
+                    and (self._settled or same_check))
+        else:
+            # A database file written over in place can look untouched on
+            # this host, and the schema read from it would then no longer be
+            # its schema: the connection serves one check, as the connection
+            # a check opened for itself.
+            current, settled = None, False
+            kept = self._connection is not None and same_check
+        if not kept:
             self.discard()
             # A missing or unreadable file fails here, as a fresh open did.
             # The wait for a lock is the loop below, which a check that no
@@ -195,7 +300,6 @@ class _PolicyConnection:
             with self._guard:
                 self._connection, self._files = connection, current
             self._settled, self._check = settled, read.check
-        self._log_length = length
         try:
             # Time spent queued behind other reads is part of this read's wait.
             deadline = read.asked + _LOCK_WAIT
@@ -219,6 +323,11 @@ class _PolicyConnection:
                 # A transaction left open would hold every later read at the
                 # state it started from. The connection is not used again.
                 raise sqlite3.ProgrammingError("a policy read may not open a transaction")
+            # Every page this statement read is given up. The next statement
+            # reads each page it needs from the files, as a connection opened
+            # for it would: nothing written to them in between, by whatever
+            # means, is answered from memory.
+            self._connection.execute("PRAGMA shrink_memory").close()
             return rows
         except BaseException:
             self.discard()
@@ -376,17 +485,28 @@ class _PolicyReader:
       and sees everything committed before it started. (An unfinished
       statement or an open transaction would pin the connection to an older
       snapshot for every later read.)
-    * No row, decision or identity is remembered. Every check reads again.
+    * No row, decision or identity is remembered, and no page of the
+      database: the connection gives up its pages after every statement.
+      Every check reads again, from the files. What the connection does
+      keep is the files it opened and the schema it read from them.
     * The connection is opened again before a statement when the database
       path, its write-ahead log or the log's index lead to other files, when
       the database file was written by anything since the connection was
-      opened, and after a statement that failed. A database file written
-      less than ``_STAMP_STEP`` seconds ago is opened for every check: once
-      for the statements of one ``_PolicyReads``, which is what a check had
-      when it opened its own connection. See ``_PolicyConnection._look``.
-      Not noticed: a write-ahead log overwritten in place with an earlier
-      copy of itself, the database file left alone, once a commit has made
-      that log as long as it was before.
+      opened, and after a statement that failed. A database file whose times
+      this process has seen for less than ``_STAMP_STEP`` seconds is opened
+      for every check: once for the statements of one ``_PolicyReads``,
+      which is what a check had when it opened its own connection. See
+      ``_PolicyConnection._look``.
+    * Where the host has no time that moves with every write (Windows), the
+      connection is opened for every check, as it was before it was kept.
+    * Not noticed, so answered with the schema read earlier: a database
+      file written over in place with another database that has a different
+      schema under the same schema number, by a write that moves neither
+      the size nor a time (a second write through a memory mapping another
+      process already holds; a file system without a time of change, when
+      the writer puts the time of writing back; a file-system clock set
+      back onto the same instant). An earlier copy of this database is not
+      such a file: its rows are read from it as from any other.
     * A statement waits for a writer's lock no longer than it did on a
       connection of its own, counted from when the check asked. Checks that
       queued behind one such wait do not each wait again, and none is failed

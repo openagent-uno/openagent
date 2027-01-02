@@ -430,6 +430,24 @@ class GatewayStopTests(unittest.IsolatedAsyncioTestCase):
         # A connection still open here, even a read-only one, would have kept the log on disk.
         self.assertFalse(log.exists())
 
+    async def test_the_parts_of_the_gateway_can_still_be_authorized_while_they_stop(self):
+        """The policy connection closes after them: a part that stops may still ask who is allowed."""
+        answered = []
+
+        def asking_first(part, name):
+            stop = getattr(part, name)
+
+            async def stopping(*args, **kwargs):
+                answered.append((name, [row["one"] for row in await self.reader.rows("SELECT 1 AS one")]))
+                return await stop(*args, **kwargs)
+
+            return mock.patch.object(part, name, stopping)
+
+        with asking_first(self.gateway.sessions, "shutdown"), asking_first(self.gateway.capabilities, "close_all"):
+            await self.gateway.stop()
+        self.assertEqual(answered, [("shutdown", [1]), ("close_all", [1])])
+        await self.policy_connection_is_closed()
+
     async def test_a_gateway_stop_that_runs_out_of_time_still_closes_the_policy_connection(self):
         async def never():
             await asyncio.Event().wait()

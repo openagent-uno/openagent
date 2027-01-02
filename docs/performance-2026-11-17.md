@@ -219,9 +219,11 @@ operational database: a new thread, a file open and a parse of the whole
 schema before the first row. The authorizer now keeps one read-only
 connection and reads each statement to its end in one step on a single
 thread. The coordinator's device lookup is executed and fetched in one step
-as well. No permission result, row or device state is cached: each check
-still reads the session, its grants and the device roster when it runs, and
-still checks the device at its start and at its end.
+as well. No permission result, row or device state is cached, and no page of
+the database: each check still reads the session, its grants and the device
+roster from the files when it runs, and still checks the device at its start
+and at its end. On Windows the connection is opened for every check, as
+before.
 
 One thousand sequential checks on a real operational database (a Linux
 virtual machine on a desktop computer that was running other jobs, median of
@@ -229,19 +231,22 @@ three rounds, two runs):
 
 | Check | Before | After |
 |---|---:|---:|
-| Owner reads a run, device check stubbed | 2.29–2.79 ms | 0.20–0.22 ms |
-| Owner publishes a run, device check stubbed | 2.46–2.79 ms | 0.36–0.40 ms |
-| Owner reads a run, live device roster | 2.88–3.11 ms | 0.45–0.47 ms |
-| Owner publishes a run, live device roster | 3.15–3.91 ms | 0.56–0.62 ms |
-| Device lookup alone | 0.20–0.22 ms | 0.10 ms |
+| Owner reads a run, device check stubbed | 2.09–2.21 ms | 0.20–0.22 ms |
+| Owner publishes a run, device check stubbed | 2.34–2.43 ms | 0.39–0.40 ms |
+| Owner reads a run, live device roster | 2.50–2.57 ms | 0.40–0.42 ms |
+| Owner publishes a run, live device roster | 2.81–2.87 ms | 0.58–0.60 ms |
+| Device lookup alone | 0.16–0.17 ms | 0.09 ms |
 
 A traced five-message chat against a scripted model, on a running server
-with a connected client on the same machine, made 104–114 authorizer calls
-for a plain message and 154–164 for one with two tool calls. Their summed
-time per plain message had a median of 321 ms before and 124 ms after (two
-chats each, eight plain messages each). The median session read fell from
-4.5 ms to 0.9 ms, 35–45 per plain message. The median device lookup fell
-from 0.74 ms to 0.36 ms. At 153–174 per plain message on the shared database
+with a connected client on the same machine, made 104–109 authorizer calls
+for a plain message and 154–159 for one with two tool calls. Their summed
+time per plain message had a median of 375 ms before and 240 ms after (two
+chats each, eight plain messages each, beside another test run on the same
+machine). The first two messages of a chat fall in the two seconds after the
+first check, when the connection is opened for each check (314–531 ms);
+the later plain messages took 115–166 ms. The median session read fell from
+5.0 ms to 1.7 ms, 35–40 per plain message. The median device lookup fell
+from 0.83 ms to 0.37 ms. At 153–164 per plain message on the shared database
 connection, device lookups are now the larger share. Summed times count
 overlapping checks twice, so they bound the cost and do not state the delay
 of a message.
@@ -251,32 +256,42 @@ concurrent checks failed after 5.0 s in total before and after, and a check
 asked 0.05 s into the lock, behind a cancelled one, was answered within
 0.1 s of the lock's release in both.
 
-Before every statement the kept connection looks at the database file, its
-write-ahead log and the log's index (4.2 µs, against 1.0 µs for one file
-status) and is opened again when they are not the files it opened: see
-"Session authorization" in `runtime-and-verification.md`. Opening costs
-about 1 ms on this schema. For two seconds after the database file changes
-the connection is opened once for each check, which is what every check did
-before. The table is a participant with a grant publishing a run, device
-check stubbed, same machine, one fixed hash seed (the number of statements
-of this check depends on it):
+After every statement the connection gives up the pages it read, which adds
+about 2.5 µs to a one-row read (4.6 µs against 2.0 µs in a bare loop).
+Before every statement it looks at the database file, its write-ahead log
+and the log's index (6.5 µs, against 1.0 µs for one file status) and is
+opened again when they are not the files it opened: see "Session
+authorization" in `runtime-and-verification.md`. Opening costs about 1 ms on
+this schema. For two seconds after the first check and after every change of
+the database file the connection is opened once for each check, which is
+what every check did before. The table is a participant with a grant
+publishing a run, device check stubbed, same machine, one fixed hash seed
+(the number of statements of this check depends on it):
 
 | Milliseconds per check | Connection per check | Kept connection |
 |---|---:|---:|
-| Write-ahead log, nothing written | 2.47 | 0.71–0.86 |
-| Write-ahead log, after a commit | 2.35 | 0.81, not opened again |
-| Write-ahead log, a commit every 100 ms | 2.57 | 0.71, not opened again |
-| Write-ahead log, two seconds after a checkpoint | 2.2–2.4 | 1.6, opened for each check |
-| Write-ahead log, from two seconds after a checkpoint | 2.3 | 0.70, opened once more at the next commit |
-| Rollback journal, nothing written | 2.47 | 0.74 |
-| Rollback journal, two seconds after a commit | 2.95 | 1.7, opened for each check |
-| Rollback journal, a commit every 100 ms | 13.4 | 2.0, opened for each check |
+| Two seconds after the first check | 2.1–2.4 | 1.8–2.3, opened for each check |
+| Write-ahead log, nothing written | 2.23 | 0.75 |
+| Write-ahead log, after a commit | 2.2–2.8 | 0.73–0.79, not opened again |
+| Write-ahead log, a commit every 100 ms | 2.27 | 0.75, not opened again |
+| Write-ahead log, two seconds after a checkpoint | 2.2–2.7 | 1.5–1.6, opened for each check |
+| Write-ahead log, from two seconds after a checkpoint | 2.3–2.4 | 0.69–0.73 |
+| Rollback journal, nothing written | 2.35 | 0.73 |
+| Rollback journal, two seconds after a commit | 2.2–2.4 | 1.5–1.6, opened for each check |
+| Rollback journal, a commit every 100 ms | 17.9 | 1.70, opened for each check |
 
 In write-ahead mode, which the operational database uses, a commit does not
-touch the database file and the connection is kept through it. In two traced
-twelve-message chats a plain message opened the policy database 2–8 times
-for its 40–50 session reads, and a message with two tool calls 3–59 times
-for 54–64.
+touch the database file and the connection is kept through it. It is opened
+once more at the first commit after a checkpoint that left the log in place,
+because that commit starts the log over, and not after a checkpoint that
+emptied the log. With a commit every 100 ms in rollback-journal mode one
+commit of the connection-per-check run was refused as locked.
+In two traced twelve-message chats on a running server the policy connection
+was opened 48–49 times for the first message (the two seconds after the
+first check), 2–3 times for a later plain message (13 for one of sixteen)
+and 11–59 times for a message with two tool calls, whose writes are followed
+by a checkpoint and the two seconds after it. Before, every one of the 40–59
+session reads of a message opened its own.
 
 Regression tests (`tests/test_runtime_policy_connection.py`,
 `tests/test_live_device_lookup.py`) cover a grant removed by another
@@ -290,13 +305,23 @@ another thread, a close that runs out of time, checks after closing, an idle
 and a dropped authorizer, and one database open for twenty checks. They
 compare the kept connection with a connection opened for the check, in the
 same process and in a process of its own, after the database file, its log
-or the log's index is overwritten, renamed into place or removed, with the
-log folded or not and with or without another connection on the database,
-and they run the authorizer behind the gateway's own device check against a
-real roster. `tests/test_runtime_service.py` closes a real runtime service
-and stops a real gateway: the policy connection is closed last, also when a
-part fails to close or the stop runs out of time.
-`scripts/qualify_policy_connection_mutations.py` lists 45 source mutations,
-among them a statement left open, rows remembered between reads, a file
-written over in place that is not noticed and a cancelled check that is run
-anyway, and checks that each fails a test.
+or the log's index is overwritten, renamed into place, emptied or removed,
+with the log folded or not and with or without another connection on the
+database. They do the same after changes that nothing outside the files
+shows: a log written over in place with an earlier copy of the same length,
+a database file written over while its size and times are held still, and a
+second write through a memory mapping. They cover the two seconds counted
+on the process's own clock (file systems whose clock is behind or ahead, an
+idle reader), each of the file's size and times on its own, a file put in
+place while a statement runs, and the host without a time that moves with
+every write. They run the authorizer behind the gateway's own device check
+against a real roster.
+`tests/test_runtime_service.py` closes a real runtime service
+and stops a real gateway: the policy connection is closed last, after parts
+that still ask it while they stop, also when a part fails to close or the
+stop runs out of time.
+`scripts/qualify_policy_connection_mutations.py` lists 58 source mutations,
+among them a statement left open, rows remembered between reads, pages kept
+from one statement to the next, a file written over in place that is not
+noticed and a cancelled check that is run anyway, and checks that each fails
+a test.
