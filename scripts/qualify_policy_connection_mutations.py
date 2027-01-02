@@ -43,6 +43,12 @@ LOG = "            file = (status.st_dev, status.st_ino)\n"
 SEEN = "        if stamp != self._stamp:\n            self._stamp, self._stamp_seen = stamp, now\n"
 SAME_CHECK = "read.check is not None and read.check is self._check"
 RELEASE = '            self._connection.execute("PRAGMA shrink_memory").close()\n'
+LOOK_AT_INDEX = ("    try:\n"
+                 "        status = os.stat(path)\n"
+                 "    except OSError:\n"
+                 "        return None\n"
+                 "    return status.st_dev, status.st_ino\n")
+LOOK_AT_DATABASE = "            main = os.stat(self._path)\n"
 CLOSE_FIRST = ("        try:\n"
                "            if self.project_tasks is not None:\n"
                "                await self.project_tasks.close()\n")
@@ -66,12 +72,47 @@ MUTATIONS = (
     ("the connection can write although its address still ends in mode=ro", ACCESS,
      'self._uri = path.as_uri() + "?mode=ro"', 'self._uri = path.as_uri() + "?mode=rw&unused=?mode=ro"'),
     ("pages read for one statement answer the next", ACCESS, RELEASE, ""),
+    ("pages read by a statement that found no row answer the next", ACCESS,
+     RELEASE, "            if rows:\n    " + RELEASE),
+    ("pages read by the later statements of a check answer the next", ACCESS,
+     RELEASE, "            if not same_check:\n    " + RELEASE),
+    ("a connection that cannot give up its pages is used all the same", ACCESS,
+     RELEASE, "            try:\n    " + RELEASE + "            except sqlite3.Error:\n                pass\n"),
+    ("looking at the log index opens and closes it, which drops the locks of the process on it", ACCESS,
+     LOOK_AT_INDEX,
+     "    try:\n"
+     "        descriptor = os.open(path, os.O_RDONLY)\n"
+     "    except OSError:\n"
+     "        return None\n"
+     "    try:\n"
+     "        status = os.fstat(descriptor)\n"
+     "    finally:\n"
+     "        os.close(descriptor)\n"
+     "    return status.st_dev, status.st_ino\n"),
+    ("looking at the log index leaves a descriptor of it open every time", ACCESS,
+     LOOK_AT_INDEX,
+     "    try:\n"
+     "        status = os.fstat(os.open(path, os.O_RDONLY))\n"
+     "    except OSError:\n"
+     "        return None\n"
+     "    return status.st_dev, status.st_ino\n"),
+    ("looking at the database file opens and closes it, which drops the locks of the process on it", ACCESS,
+     LOOK_AT_DATABASE,
+     "            descriptor = os.open(self._path, os.O_RDONLY)\n"
+     "            try:\n"
+     "                main = os.fstat(descriptor)\n"
+     "            finally:\n"
+     "                os.close(descriptor)\n"),
     ("a replaced or missing file is not noticed", ACCESS,
      "            kept = (self._connection is not None and current is not None and current == self._files\n"
      "                    and (self._settled or same_check))\n",
      "            kept = self._connection is not None\n"),
     ("a database file put in place under the name is not noticed", ACCESS,
      STAMP, STAMP.replace("main.st_dev, main.st_ino, ", "")),
+    ("a database file is known by its number alone, whatever the device", ACCESS,
+     STAMP, STAMP.replace("main.st_dev, ", "")),
+    ("a file that could not be looked at keeps the times seen before", ACCESS,
+     "            self._stamp = None\n            return None, False\n", "            return None, False\n"),
     ("a database file of another size is not noticed", ACCESS, STAMP, STAMP.replace(" main.st_size,", "")),
     ("a database file with another time of writing is not noticed", ACCESS,
      STAMP, STAMP.replace(" main.st_mtime_ns,", "")),
@@ -81,6 +122,19 @@ MUTATIONS = (
      FILES, FILES.replace("self._log_seen.file", "None")),
     ("a write-ahead log put in place under the name is not noticed", ACCESS,
      LOG, LOG.replace("(status.st_dev, status.st_ino)", "(0, 0)")),
+    ("a write-ahead log is known by its number alone, whatever the device", ACCESS,
+     LOG, LOG.replace("(status.st_dev, status.st_ino)", "(status.st_ino,)")),
+    ("a write-ahead log that is gone is taken for the one seen before", ACCESS,
+     "        except OSError:\n            return _Log(), True\n        try:\n",
+     "        except OSError:\n            return self, True\n        try:\n"),
+    ("the last frame seen in a log is compared without its checksum", ACCESS,
+     "            held = not seen or frame(seen) == self.last\n",
+     "            held = not seen or frame(seen)[:16] == self.last[:16]\n"),
+    ("a log written over a second time is taken for the log it was after the first", ACCESS,
+     "            self._log_written_over += 1\n", "            self._log_written_over = 1\n"),
+    ("only the first hundred frames of a log are looked at", ACCESS,
+     "            frames = (status.st_size - _LOG_HEADER) // (page + _FRAME_HEADER)\n",
+     "            frames = min(100, (status.st_size - _LOG_HEADER) // (page + _FRAME_HEADER))\n"),
     ("a write-ahead log started over or written over in the same file is not noticed", ACCESS,
      "            held = not seen or frame(seen) == self.last\n", "            held = True\n"),
     ("a write-ahead log is looked at only as far as it went when it was first seen", ACCESS,
@@ -92,6 +146,8 @@ MUTATIONS = (
      "                return _Log(file), True\n"),
     ("a log index removed or put in place is not noticed", ACCESS,
      FILES, FILES.replace("_inode(self._index)", "None")),
+    ("a log index is known by its number alone, whatever the device", ACCESS,
+     LOOK_AT_INDEX, LOOK_AT_INDEX.replace("return status.st_dev, status.st_ino", "return status.st_ino")),
     ("the files are looked at after the statement, not before the connection is opened", ACCESS,
      RELEASE + "            return rows\n",
      RELEASE + "            if _TRUE_CHANGE_TIME:\n                self._files = self._look()[0]\n            return rows\n"),

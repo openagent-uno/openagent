@@ -240,14 +240,32 @@ Not noticed:
   read with the schema read earlier. An earlier copy of the same database is
   not such a file: where its schema differs, so does its schema number, and
   SQLite reads the schema again.
-- With no other connection open, which the server never has: a log written
-  over in place with a copy taken after the last check, when a commit
-  followed that copy and no check followed the commit. The kept connection
-  then reads through the index it holds, which counts frames that the log
-  no longer has.
-- A change that a file system reports late because it answers a file's
-  status from a cache, as a network file system may. Write-ahead mode needs
-  a local file system in any case.
+- With no other connection open, which the server never has: whatever is
+  written over the log or its index in place without the look seeing it.
+  The kept connection goes on reading through the index it holds, where a
+  connection opened for the check would build the index again from the log,
+  and the two can answer differently. The look sees a log whose last frame
+  seen reads differently. It does not see:
+  - a log written over with a copy taken after the last check, when a
+    commit followed that copy and no check followed the commit. The index
+    counts frames that the log no longer has;
+  - a log emptied by a truncating checkpoint and then written over with an
+    earlier log. No frame had been seen in the empty log, so there is
+    nothing to compare, and the index counts none of the frames now in it:
+    the kept connection reads the database file alone;
+  - the index written over in place with an earlier copy of itself. It
+    counts fewer frames than the log has, and the kept connection reads the
+    earlier state, a grant removed since included.
+
+  While another connection is open, a connection opened for the check reads
+  through that same index and answers as the kept one does in all three.
+- A file system that answers from a cache, as a network file system may. A
+  connection opened for the check has the file system ask its server again
+  when it opens the files. The kept connection opens nothing: its look at
+  the files' status and its reads of their pages can both be answered from
+  the cache for as long as the file system keeps attributes (its attribute
+  cache time), so a change made from another host can go unseen for that
+  long. Write-ahead mode needs a local file system in any case.
 
 The connection holds the database file open until the authorizer has been
 idle for five seconds or is closed, also where it is opened for every check.

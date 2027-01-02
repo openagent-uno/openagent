@@ -303,14 +303,27 @@ fails while fetching, a locked database, cancellation of a running, a
 lock-waiting and a queued check, closing with checks in flight and from
 another thread, a close that runs out of time, checks after closing, an idle
 and a dropped authorizer, and one database open for twenty checks. They
-compare the kept connection with a connection opened for the check, in the
-same process and in a process of its own, after the database file, its log
-or the log's index is overwritten, renamed into place, emptied or removed,
-with the log folded or not and with or without another connection on the
-database. They do the same after changes that nothing outside the files
+compare the kept connection with a connection opened for the check after
+the database file is overwritten or renamed into place, after its log is
+overwritten, renamed into place, emptied or removed, and after the log's
+index is removed or renamed into place (the index is overwritten only
+together with the other two files), with the log folded or not. While
+another connection of the process stays on the database, the comparison is
+with a connection opened in that process. When the kept connection is the
+only one, it is with a process of its own, first while the kept connection
+is still open and then after it has been closed, when nothing else is on
+the database. They do the same after changes that nothing outside the files
 shows: a log written over in place with an earlier copy of the same length,
-a database file written over while its size and times are held still, and a
-second write through a memory mapping. They cover the two seconds counted
+near its start and 150 frames in, a database file written over while its
+size and times are held still, and a second write through a memory mapping.
+They check that every statement gives up its pages, also one that found no
+row and the later ones of a check, and that a connection which cannot give
+them up fails the read. They check that twenty looks leave the process's
+locks and its count of descriptors as they were: another process is refused
+the write lock during the owner's transaction, in write-ahead and in
+rollback-journal mode. They cover a log that is gone, two logs that differ
+in the checksum of their last frame alone, a file with the same number on
+another device, and a file that could not be looked at. They cover the two seconds counted
 on the process's own clock (file systems whose clock is behind or ahead, an
 idle reader), each of the file's size and times on its own, a file put in
 place while a statement runs, and the host without a time that moves with
@@ -320,7 +333,7 @@ against a real roster.
 and stops a real gateway: the policy connection is closed last, after parts
 that still ask it while they stop, also when a part fails to close or the
 stop runs out of time.
-`scripts/qualify_policy_connection_mutations.py` lists 58 source mutations,
+`scripts/qualify_policy_connection_mutations.py` lists 72 source mutations,
 among them a statement left open, rows remembered between reads, pages kept
 from one statement to the next, a file written over in place that is not
 noticed and a cancelled check that is run anyway, and checks that each fails

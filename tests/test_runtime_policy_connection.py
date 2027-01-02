@@ -87,6 +87,14 @@ def status_of(name, shown):
         yield
 
 
+def open_descriptors():
+    """How many descriptors this process holds, where the system lists them."""
+    for listing in ("/proc/self/fd", "/dev/fd"):
+        if os.path.isdir(listing):
+            return len(os.listdir(listing))
+    raise unittest.SkipTest("this system does not list the descriptors of a process")
+
+
 class Request(dict):
     def __init__(self, gateway, handle, device=None, epoch=1):
         certificate = SimpleNamespace(network_id="network", handle=handle, device_pubkey=device,
@@ -982,6 +990,52 @@ class PolicyReaderTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(await self.notes(), ["first", "second"])
         self.assertEqual(tried, [NOTES] * 3)
 
+    async def test_a_connection_that_cannot_give_up_its_pages_fails_the_read_and_is_not_used_again(self):
+        """Pages it still held would answer the next statement in place of the files."""
+        opened, failures = [], [sqlite3.OperationalError("out of memory")]
+
+        class Holding(sqlite3.Connection):
+            def execute(self, sql, parameters=()):
+                if failures and "shrink_memory" in sql:
+                    raise failures.pop()
+                return super().execute(sql, parameters)
+
+        with policy_connections(opened.append, Holding):
+            with self.assertRaisesRegex(sqlite3.OperationalError, "out of memory"):
+                await self.reader.rows(NOTES)
+            self.assertIsNone(self.worker.connection._connection)
+            self.assertEqual(await self.notes(), ["first", "second"])
+            self.assertEqual(len(opened), 2)
+
+    async def test_a_file_that_could_not_be_looked_at_starts_its_step_over_when_it_is_back(self):
+        """What it was while it could not be seen is not known, whatever its times say afterwards."""
+        clock = Clock(self)
+        opened, hidden = [], []
+
+        def shown(status):
+            if hidden:
+                raise PermissionError(13, "Permission denied")
+            return status
+
+        with policy_connections(opened.append), mock.patch.object(runtime_access, "_STAMP_STEP", STAMP_STEP), \
+                status_of(self.path.name, shown):
+            await self.notes()
+            clock.wait(STAMP_STEP)
+            for _ in range(3):
+                self.assertEqual(await self.notes(), ["first", "second"])
+            self.assertEqual(len(opened), 2)
+            hidden.append(True)
+            self.assertEqual(await self.notes(), ["first", "second"])  # Opened for this read alone.
+            self.assertEqual(len(opened), 3)
+            hidden.clear()
+            for opens in (4, 5, 6):
+                self.assertEqual(await self.notes(), ["first", "second"])
+                self.assertEqual(len(opened), opens)
+            clock.wait(STAMP_STEP)
+            for _ in range(3):
+                self.assertEqual(await self.notes(), ["first", "second"])
+            self.assertEqual(len(opened), 7)
+
     async def test_a_close_that_runs_out_of_time_still_closes_and_the_next_close_waits_for_it(self):
         reported = []
         self.assertEqual(await self.notes(), ["first", "second"])
@@ -1111,6 +1165,30 @@ except sqlite3.Error:
 """
 
 
+# Refused while another process is in a write transaction, in either journal mode.
+TAKE_THE_WRITE_LOCK_IN_A_PROCESS_OF_ITS_OWN = """
+import json, sqlite3, sys
+connection = sqlite3.connect(sys.argv[1], isolation_level=None, timeout=0)
+try:
+    connection.execute("BEGIN IMMEDIATE")
+    connection.execute("INSERT INTO note VALUES('taken')")
+    connection.execute("COMMIT")
+    print(json.dumps("taken"))
+except sqlite3.OperationalError as error:
+    print(json.dumps(str(error)))
+"""
+# Ends without closing, so the log stays as the statements left it.
+WRITE_AND_LEAVE_THE_LOG_IN_A_PROCESS_OF_ITS_OWN = """
+import os, sqlite3, sys
+connection = sqlite3.connect(sys.argv[1], isolation_level=None)
+connection.execute("PRAGMA wal_autocheckpoint=0")
+for statement in sys.argv[2:]:
+    connection.execute(statement).fetchall()
+sys.stdout.flush()
+os._exit(0)
+"""
+
+
 def beside(path, suffix):
     return Path(str(path) + suffix)
 
@@ -1234,6 +1312,12 @@ class ChangedFilesTests(unittest.IsolatedAsyncioTestCase):
                 elsewhere = await asyncio.to_thread(
                     self.in_a_process_of_its_own, READ_IN_A_PROCESS_OF_ITS_OWN,
                     path.as_uri() + "?mode=ro", NOTES)
+                # With the kept connection closed as well: when the writer has
+                # gone too, nothing is on the database and that process is alone.
+                await reader.close()
+                self.alone = await asyncio.to_thread(
+                    self.in_a_process_of_its_own, READ_IN_A_PROCESS_OF_ITS_OWN,
+                    path.as_uri() + "?mode=ro", NOTES)
                 return here_before, kept, here, elsewhere
             finally:
                 await reader.close()
@@ -1258,6 +1342,170 @@ class ChangedFilesTests(unittest.IsolatedAsyncioTestCase):
                             self.assertEqual(kept, here_before)
                         else:
                             self.assertEqual(kept, elsewhere)
+                            self.assertEqual(kept, self.alone)
+
+    @unittest.skipUnless(OPEN_FILES_CAN_BE_RENAMED, "an open log cannot be removed here")
+    async def test_a_log_that_is_gone_is_not_taken_for_the_one_seen_before(self):
+        """The very next read finds no log under the name; a connection opened after it would create one."""
+        for folded in (True, False):
+            with self.subTest(log_folded=folded), tempfile.TemporaryDirectory() as directory:
+                path = Path(directory) / "policy.sqlite3"
+                writer = self.database(path, "old", "new", folded=folded)
+                reader = _PolicyReader(path)
+                try:
+                    self.assertEqual(await self.on_the_kept_connection(reader), ["old", "new"])
+                    os.remove(beside(path, "-wal"))
+                    opened = []
+                    with policy_connections(opened.append):
+                        kept = await self.on_the_kept_connection(reader)
+                    self.assertEqual(len(opened), 1)
+                    self.assertEqual(kept, self.on_a_connection_of_its_own(path))
+                finally:
+                    await reader.close()
+                    try:
+                        writer.close()
+                    except sqlite3.Error:
+                        pass  # Its log was removed under it.
+
+    @unittest.skipUnless(os.name == "posix", "a lock belongs to the open file here, not to the process")
+    async def test_looking_at_the_files_leaves_the_locks_of_the_process_alone(self):
+        """A POSIX process that closes any descriptor of a file loses every lock it holds on that file.
+
+        SQLite holds its locks on the database file and on the log's index
+        for all the connections of the process. Were the look to open one of
+        the two, the owner's write transaction would no longer keep another
+        process out.
+        """
+        for mode in ("wal", "delete"):
+            with self.subTest(journal_mode=mode), tempfile.TemporaryDirectory() as directory:
+                path = Path(directory) / "policy.sqlite3"
+                owner = sqlite3.connect(path, isolation_level=None)
+                owner.execute(f"PRAGMA journal_mode={mode}")
+                owner.execute("CREATE TABLE note(value TEXT)")
+                owner.execute("INSERT INTO note VALUES('old')")
+                reader = _PolicyReader(path)
+                take = (self.in_a_process_of_its_own, TAKE_THE_WRITE_LOCK_IN_A_PROCESS_OF_ITS_OWN, str(path))
+                try:
+                    self.assertEqual(await self.on_the_kept_connection(reader), ["old"])
+                    owner.execute("BEGIN IMMEDIATE")
+                    owner.execute("INSERT INTO note VALUES('new')")
+                    descriptors, opened = open_descriptors(), []
+                    with policy_connections(opened.append):
+                        for _ in range(20):
+                            self.assertEqual(await self.on_the_kept_connection(reader), ["old"])
+                    self.assertEqual(opened, [])  # Twenty looks, and the connection they found unchanged.
+                    self.assertEqual(open_descriptors(), descriptors)
+                    self.assertEqual(await asyncio.to_thread(*take), "database is locked")
+                    owner.execute("COMMIT")
+                    self.assertEqual(await self.on_the_kept_connection(reader), ["old", "new"])
+                    self.assertEqual(await asyncio.to_thread(*take), "taken")
+                    self.assertEqual(await self.on_the_kept_connection(reader), ["old", "new", "taken"])
+                finally:
+                    await reader.close()
+                    owner.close()
+
+    async def test_a_file_with_the_same_number_on_another_device_is_another_file(self):
+        """A file's number names it on its device only."""
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "policy.sqlite3"
+            writer = self.database(path, "old", folded=False)
+            reader = _PolicyReader(path)
+            moved, status_of_descriptor = [], os.fstat
+
+            def elsewhere(status):
+                return Shown(status, st_dev=status.st_dev + 1) if moved else status
+
+            looks = (("the database file", lambda: status_of(path.name, elsewhere)),
+                     ("the log", lambda: mock.patch.object(
+                         os, "fstat", lambda descriptor: elsewhere(status_of_descriptor(descriptor)))),
+                     ("the index", lambda: status_of(path.name + "-shm", elsewhere)))
+            try:
+                for name, look in looks:
+                    opened = []
+                    del moved[:]
+                    with self.subTest(name), policy_connections(opened.append), look():
+                        for _ in range(2):
+                            self.assertEqual(await self.on_the_kept_connection(reader), ["old"])
+                        opens = len(opened)
+                        moved.append(True)
+                        for _ in range(2):
+                            self.assertEqual(await self.on_the_kept_connection(reader), ["old"])
+                        self.assertEqual(len(opened), opens + 1)
+            finally:
+                await reader.close()
+                writer.close()
+
+    async def test_every_statement_gives_up_the_pages_it_read(self):
+        """Also one that found no row, and also every later one of the same check.
+
+        The database file is written over in place while its size and times
+        are held still, so the same connection answers, from the file.
+        """
+        nothing = "SELECT value FROM note WHERE value='absent'"
+        check = object()
+        cases = (("after a statement that found no row", [(nothing, None)], None),
+                 ("after a statement that found rows and one that found none", [(NOTES, None), (nothing, None)], None),
+                 ("after the second statement of a check", [(NOTES, check), (NOTES, check)], check),
+                 ("after the third statement of a check", [(NOTES, check), (nothing, check), (NOTES, check)], check))
+        for name, before, then in cases:
+            with self.subTest(name), tempfile.TemporaryDirectory() as directory:
+                path, other = Path(directory) / "policy.sqlite3", Path(directory) / "other.sqlite3"
+                self.database(other, "old", folded=True).close()
+                writer = self.database(path, "old", "new", folded=True)
+                earlier = other.read_bytes()
+                self.assertEqual(len(earlier), os.path.getsize(path))
+                reader = _PolicyReader(path)
+                first, opened = [], []
+                try:
+                    with status_of(path.name, lambda status: (first or first.append(status) or first)[0]), \
+                            policy_connections(opened.append):
+                        for sql, belongs_to in before:
+                            await asyncio.wait_for(reader.rows(sql, (), belongs_to), 60)
+                        with open(path, "r+b") as file:
+                            file.write(earlier)
+                        self.assertEqual(values(await asyncio.wait_for(reader.rows(NOTES, (), then), 60)), ["old"])
+                    self.assertEqual(len(opened), 1)  # The connection of the statements before.
+                finally:
+                    await reader.close()
+                    writer.close()
+
+    async def test_a_log_whose_last_frame_alone_reads_differently_is_another_log_each_time(self):
+        """Two logs that differ in the checksum of their last frame and in nothing else the look reads."""
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "policy.sqlite3"
+            log = beside(path, "-wal")
+
+            def leave(*statements):
+                self.in_a_process_of_its_own(WRITE_AND_LEAVE_THE_LOG_IN_A_PROCESS_OF_ITS_OWN, str(path), *statements)
+                return log.read_bytes()
+
+            def write_over(content):
+                with open(log, "r+b") as file:
+                    file.write(content)
+                    file.truncate()
+
+            start = await asyncio.to_thread(leave, "PRAGMA journal_mode=WAL", "CREATE TABLE note(value TEXT)",
+                                            "INSERT INTO note VALUES('old')")
+            one = await asyncio.to_thread(leave, "INSERT INTO note VALUES('one')")
+            write_over(start)
+            two = await asyncio.to_thread(leave, "INSERT INTO note VALUES('two')")
+            page = int.from_bytes(one[8:12], "big")
+            last = len(one) - page - 24
+            self.assertEqual((len(one), one[:last + 16]), (len(two), two[:last + 16]))
+            self.assertNotEqual(one[last + 16:last + 24], two[last + 16:last + 24])
+            write_over(one)
+            reader = _PolicyReader(path)
+            try:
+                self.assertEqual(await self.on_the_kept_connection(reader), ["old", "one"])
+                for content, notes in ((two, ["old", "two"]), (one, ["old", "one"]), (two, ["old", "two"])):
+                    write_over(content)
+                    opened = []
+                    with policy_connections(opened.append):
+                        for _ in range(2):
+                            self.assertEqual(await self.on_the_kept_connection(reader), notes)
+                    self.assertEqual(len(opened), 1)
+            finally:
+                await reader.close()
 
     async def test_a_longer_log_of_another_database_written_over_the_log_is_read_as_a_new_connection_reads_it(self):
         """Same file and no shorter: only what is in it tells that it is another log."""
@@ -1372,8 +1620,11 @@ class ChangedFilesTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_a_log_written_over_with_an_earlier_copy_of_the_same_length_is_read_as_a_new_connection_reads_it(self):
         """Same file, same header, same length. What the index counts in the log is no longer in it."""
-        for writer_stays in (True, False):
-            with self.subTest(writer_stays=writer_stays), tempfile.TemporaryDirectory() as directory:
+        # Also far into a log: the frame compared is the last one seen, wherever it is.
+        for writer_stays, commits in ((True, 0), (False, 0), (True, 150), (False, 150)):
+            more = [f"more {number}" for number in range(commits)]
+            with self.subTest(writer_stays=writer_stays, commits=commits), \
+                    tempfile.TemporaryDirectory() as directory:
                 path = Path(directory) / "policy.sqlite3"
                 log = beside(path, "-wal")
                 writer = self.database(path, "old", folded=False)
@@ -1385,15 +1636,17 @@ class ChangedFilesTests(unittest.IsolatedAsyncioTestCase):
                 busy, frames, moved = writer.execute("PRAGMA wal_checkpoint(PASSIVE)").fetchone()
                 self.assertEqual((busy, frames), (0, moved))
                 writer.execute("INSERT INTO note VALUES('between')")  # Starts the log over; its length stays.
+                for note in more:
+                    writer.execute("INSERT INTO note VALUES(?)", (note,))
                 reader = _PolicyReader(path)
                 try:
                     # The copy is taken after a check and before a commit that a check follows.
-                    self.assertEqual(await self.on_the_kept_connection(reader), ["old", "between"])
+                    self.assertEqual(await self.on_the_kept_connection(reader), ["old", "between", *more])
                     earlier = log.read_bytes()
                     writer.execute("INSERT INTO note VALUES('new')")
                     self.assertEqual(os.path.getsize(log), len(earlier))
-                    self.assertEqual(await self.on_the_kept_connection(reader), ["old", "between", "new"])
-                    self.assertEqual(await self.on_the_kept_connection(reader), ["old", "between", "new"])
+                    self.assertEqual(await self.on_the_kept_connection(reader), ["old", "between", *more, "new"])
+                    self.assertEqual(await self.on_the_kept_connection(reader), ["old", "between", *more, "new"])
                     if not writer_stays:
                         writer.close()
                         writer = None
@@ -1402,8 +1655,11 @@ class ChangedFilesTests(unittest.IsolatedAsyncioTestCase):
                         target.write(earlier)
                     self.assertEqual((os.stat(log).st_ino, os.path.getsize(log)), (file, len(earlier)))
                     here_before = self.on_a_connection_of_its_own(path)
-                    kept = await self.on_the_kept_connection(reader)
-                    self.assertNotEqual(kept, ["old", "between", "new"])
+                    opened = []
+                    with policy_connections(opened.append):
+                        kept = await self.on_the_kept_connection(reader)
+                    self.assertEqual(len(opened), 1)  # A log written over: opened again.
+                    self.assertNotEqual(kept, ["old", "between", *more, "new"])
                     self.assertEqual(kept, self.on_a_connection_of_its_own(path))
                     if writer_stays:
                         self.assertEqual(kept, here_before)
